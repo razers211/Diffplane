@@ -84,9 +84,9 @@ def test_rolling_out_helper(setup):
 def test_every_intent_write_route_is_frozen_during_a_rollout():
     from fastapi.routing import APIRoute
 
-    from orchestrator.app import _intent_unfrozen
+    from orchestrator.app import _intent_unfrozen, api_routes
 
-    writes = [r for r in app.routes if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
+    writes = [r for r in api_routes() if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
               and r.path.split("/")[1] in ("segments", "services")]
     assert {r.path for r in writes} >= {"/segments", "/services", "/segments/{site}/{vni}/routing"}
     for route in writes:
@@ -98,11 +98,11 @@ def test_trunk_and_lifecycle_routes_are_frozen_too():
     what deploys reach."""
     from fastapi.routing import APIRoute
 
-    from orchestrator.app import _intent_unfrozen
+    from orchestrator.app import _intent_unfrozen, api_routes
 
     paths = {"/devices/{name}/trunks", "/devices/{name}/trunks/{trunk}", "/devices/{name}/management", "/devices/{name}",
              "/fabrics/{site}/spines", "/fabrics/{site}/leaf-pairs", "/fabrics/{site}/switches"}
-    routes = [r for r in app.routes if isinstance(r, APIRoute) and r.path in paths
+    routes = [r for r in api_routes() if isinstance(r, APIRoute) and r.path in paths
               and r.methods & {"POST", "PUT", "DELETE"}]
     assert len(routes) == 8
     for route in routes:

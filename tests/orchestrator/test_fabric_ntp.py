@@ -56,7 +56,7 @@ def test_api_sets_ntp(monkeypatch):
     app.dependency_overrides[get_netbox] = lambda: nb
     app.dependency_overrides[app_module._intent_unfrozen] = unfrozen
     app.dependency_overrides[app_module.get_accounts] = lambda: type("A", (), {"sessions": None})()
-    monkeypatch.setattr(app_module, "audit", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr("orchestrator.deps.audit", lambda *_args, **_kwargs: asyncio.sleep(0))
     try:
         client = TestClient(app)
         response = client.put("/fabrics/example/ntp", json={"servers": ["192.0.2.7"], "vpn_instance": "_management_vpn_"})
@@ -148,7 +148,7 @@ def test_the_fabric_api_turns_syslog_on_without_showing_what_it_owns(monkeypatch
     app.dependency_overrides[get_netbox] = lambda: nb
     app.dependency_overrides[app_module._intent_unfrozen] = unfrozen
     app.dependency_overrides[app_module.get_accounts] = lambda: type("A", (), {"sessions": None})()
-    monkeypatch.setattr(app_module, "audit", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr("orchestrator.deps.audit", lambda *_args, **_kwargs: asyncio.sleep(0))
     try:
         client = TestClient(app)
         response = client.put("/fabrics/example/syslog", json={"enabled": True, "host": "172.24.10.52"})

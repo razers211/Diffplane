@@ -32,6 +32,32 @@ Everything has been tested on a single lab switch. Help is welcome with:
 - more switch models (`seed/ports.py`) and software releases;
 - queueing under load and NetStream on Eth-Trunk links.
 
+## Code redesign
+
+In order, one step at a time, each with the full test suite passing and nothing visible changing
+for users.
+
+1. **API split by area (done).** `orchestrator/app.py` holds start-up and middleware;
+   `orchestrator/deps.py` the shared dependencies; `orchestrator/routers/` the routes, in their
+   original order.
+2. **Intent in the platform database.** Routing, microsegmentation, QoS, DC links, overrides and
+   SNMP are JSON documents kept in NetBox config contexts. Move them to versioned tables in the
+   platform database and keep NetBox for what it models well (devices, cables, IPAM). Drafts,
+   rollback and the audit trail then read one store. Needs a migration of every existing fabric
+   and a period where both stores are compared; generators keep reading the same values.
+3. **Annet as a library.** Call Annet in-process instead of as a subprocess: no parsing of its
+   output (it exits 0 when a device fails), no gnetcli port collisions, no start-up cost per run.
+   Annet stays pinned; its internal API is not stable, so this needs a test per call.
+4. **One typed API client for the GUI.** Generate the GUI's client from the orchestrator's
+   OpenAPI schema instead of hand-written fetch helpers, so a changed endpoint fails the type
+   check.
+5. **Read-path services in Go.** The collector, the syslog receiver, the flow aggregator and the
+   image server are small, I/O-bound and standalone; Go fits them (gnetcli, GoFlow2 and
+   Prometheus are Go already) and builds them to small static binaries. Each one is replaced
+   alone, behind the same metrics, tables and ports, and run side by side with the Python one
+   before the switch. Measure the memory and CPU it saves first: if the gain is small, skip it.
+   The orchestrator, the generators and the rulebook stay Python: Annet is a Python library.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

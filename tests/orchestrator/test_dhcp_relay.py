@@ -118,7 +118,7 @@ def test_the_api_sets_the_pool_and_the_relay(monkeypatch):
     app.dependency_overrides[get_netbox] = lambda: nb
     app.dependency_overrides[app_module._intent_unfrozen] = unfrozen
     app.dependency_overrides[app_module.get_accounts] = lambda: type("A", (), {"sessions": None})()
-    monkeypatch.setattr(app_module, "audit", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr("orchestrator.deps.audit", lambda *_args, **_kwargs: asyncio.sleep(0))
     try:
         client = TestClient(app, base_url="https://testserver")
         assert client.put("/fabrics/example/relay-pool", json={"prefix": "10.10.8.0/24"}).status_code == 200

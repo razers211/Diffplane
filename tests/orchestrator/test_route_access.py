@@ -8,7 +8,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from orchestrator import db
-from orchestrator.app import _intent_unfrozen, app, current_account, current_user, get_accounts
+from orchestrator.app import _intent_unfrozen, api_routes, app, current_account, current_user, get_accounts
 from orchestrator.auth import ROLES
 
 # Reachable without a session: health, signing in and out, first-time setup. (/metrics answers
@@ -18,7 +18,7 @@ PUBLIC = {("GET", "/health"), ("POST", "/auth/login"), ("POST", "/auth/logout"),
 
 
 def _routes():
-    for route in app.routes:
+    for route in api_routes():
         if isinstance(route, APIRoute):
             for method in sorted(route.methods - {"HEAD"}):
                 yield method, route

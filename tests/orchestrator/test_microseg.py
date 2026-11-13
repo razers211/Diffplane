@@ -156,7 +156,7 @@ def test_the_api_sets_groups_and_contracts_and_checks_the_software(monkeypatch):
     overrides = {get_netbox: lambda: nb, app_module._intent_unfrozen: unfrozen, app_module._microseg_reader: Reader,
                  app_module.get_accounts: lambda: type("A", (), {"sessions": None})()}
     app.dependency_overrides.update(overrides)
-    monkeypatch.setattr(app_module, "audit", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr("orchestrator.deps.audit", lambda *_args, **_kwargs: asyncio.sleep(0))
     try:
         client = TestClient(app)
         assert client.put("/fabrics/example/microsegmentation/mode", json={"mode": "learn"}).status_code == 200

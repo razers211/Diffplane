@@ -33,7 +33,7 @@ views (topology, health, control plane, capacity).
   its default route, or AAA local users, except the opt-in switch-login feature (RADIUS domain
   and platform-made local accounts, under `commit trial`).
 - **Every intent write path** goes through the shared freeze check (`INTENT_WRITE` in
-  `orchestrator/app.py`), so it is refused while a deploy rolls out and can be staged for a
+  `orchestrator/deps.py`), so it is refused while a deploy rolls out and can be staged for a
   change window.
 - **Verify, do not guess, vendor syntax.** If unsure of a VRP command or of how Annet's Huawei
   rulebook handles a block, say so and add a lab test for it instead of inventing behaviour.

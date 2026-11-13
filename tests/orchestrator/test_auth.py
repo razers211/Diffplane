@@ -182,9 +182,9 @@ def test_routes_check_the_role(accounts, role, method, path, allowed):
 def test_every_write_route_needs_operator_or_approver():
     from fastapi.routing import APIRoute
 
-    from orchestrator.app import ADMIN, APPROVE, OPERATE
+    from orchestrator.app import ADMIN, APPROVE, OPERATE, api_routes
 
-    writes = [r for r in app.routes if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
+    writes = [r for r in api_routes() if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
               and not r.path.startswith("/auth/") and r.path != "/setup"]   # /setup: its one-time code
     assert len(writes) > 10
     for route in writes:

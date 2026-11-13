@@ -82,6 +82,9 @@ active services only on the leader. See [operations](operations.md#high-availabi
 
 ```
 orchestrator/     API, job runner, NetBox client, checks, read-path views
+  app.py          start-up, middleware, the routers in order, the GUI
+  deps.py         shared dependencies: clients, sign-in, roles, fabric limits, INTENT_WRITE
+  routers/        the API routes by area (segments, jobs, fabrics, policies, ...)
 generators/       Annet generators, one module per concern
 rulebook/         custom Annet rules and ordering for VRP
 collector/        read-only state collection (NETCONF)

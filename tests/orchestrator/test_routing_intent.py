@@ -130,7 +130,7 @@ def test_api_sets_and_reads_device_routing(monkeypatch):
     app.dependency_overrides[get_netbox] = lambda: nb
     app.dependency_overrides[app_module._intent_unfrozen] = unfrozen
     app.dependency_overrides[app_module.get_accounts] = lambda: type("A", (), {"sessions": None})()
-    monkeypatch.setattr(app_module, "audit", lambda *_args, **_kwargs: asyncio.sleep(0))
+    monkeypatch.setattr("orchestrator.deps.audit", lambda *_args, **_kwargs: asyncio.sleep(0))
     try:
         client = TestClient(app)
         response = client.put("/routing/example/devices/leaf1+leaf2", json=example_routing())
