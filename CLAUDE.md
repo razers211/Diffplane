@@ -116,11 +116,17 @@ known-hosts patch, NetBox 4.4.10, PostgreSQL, Redis, Prometheus, Alertmanager, C
 React + TypeScript (Vite; dependencies pinned exactly in `gui/package.json`). Everything runs in
 Docker Compose (`deploy/`); `deploy/ha/` for two servers and a witness.
 
+The GUI calls the API only through `gui/src/api.ts`, naming each route as the OpenAPI schema does
+(`get<T>("/fabrics/{site}/checks", { path: { site } })`), so a route changed or removed in the API
+fails the type check. After changing a route: `python -m orchestrator.openapi > gui/openapi.json`,
+then `npm run api-types` in `gui/` (writes `gui/src/schema.d.ts`); `pytest` and `npm test` fail
+while either copy is stale. Answers stay typed by hand (the API declares no response models).
+
 ## Tests
 
 ```sh
 pytest                                  # Python: unit, golden and patch tests
-cd gui && npm ci && npx tsc --noEmit -p . && npx vitest run
+cd gui && npm ci && npx tsc --noEmit -p . && npm test
 ```
 
 ## Working agreements

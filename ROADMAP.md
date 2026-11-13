@@ -50,9 +50,10 @@ for users.
 3. **Annet as a library (done).** A pool of worker processes loads Annet once and calls its
    command functions, results handed back as data instead of parsed from its output; a stuck
    run is killed with its gnetcli server. Annet stays pinned; a test runs each command with it.
-4. **One typed API client for the GUI.** Generate the GUI's client from the orchestrator's
-   OpenAPI schema instead of hand-written fetch helpers, so a changed endpoint fails the type
-   check.
+4. **One typed API client for the GUI (done).** Every call names its route as the orchestrator's
+   OpenAPI schema does, with types generated from it (openapi-typescript), so a changed or removed
+   endpoint, or a method it does not take, fails the type check. Answers are still typed by hand:
+   giving the API response models would let them be generated too.
 5. **Read-path services in Go.** The collector, the syslog receiver, the flow aggregator and the
    image server are small, I/O-bound and standalone; Go fits them (gnetcli, GoFlow2 and
    Prometheus are Go already) and builds them to small static binaries. Each one is replaced

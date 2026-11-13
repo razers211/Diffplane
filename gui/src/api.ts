@@ -7,6 +7,33 @@ import type { DeviceRouting, ImportReport, RoutingDocument, RoutingTarget } from
 import type { Contract, GbpService, Microseg, MicrosegMode, SwitchState } from "./microseg";
 import type { QosMark, QosView } from "./qos";
 import type { DciDocument, DciLink, DciSegment, DciSide } from "./dci";
+import type { paths } from "./schema";
+
+// Every call names its route as the orchestrator's OpenAPI schema does (src/schema.d.ts, made from
+// openapi.json), so a route changed or removed in the API, or called with a method it does not take,
+// fails the type check. Path parameters fill its "{name}"s. Answers are typed by hand below: the
+// API declares no response models.
+type Method = "get" | "post" | "put" | "patch" | "delete";
+type Route<M extends Method> = {
+  [P in keyof paths]: [NonNullable<paths[P][M]>] extends [never] ? never : P;
+}[keyof paths];
+type Query = Record<string, string | number | boolean | null | undefined> | URLSearchParams;
+interface Parts { path?: Record<string, string | number>; query?: Query; body?: unknown }
+// FastAPI's `:path` parameters (a port name, an overrides path): each piece encoded, the slashes kept.
+const SLASHED = new Set(["port", "path"]);
+
+/** The URL of a route: its parameters encoded in place, then the query (unset values left out). */
+export function url(route: string, { path, query }: Parts = {}): string {
+  const filled = route.replace(/\{(\w+)\}/g, (_, name: string) => {
+    if (path?.[name] === undefined) throw new Error(`${route}: no value for ${name}`);
+    const value = String(path[name]);
+    return SLASHED.has(name) ? value.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(value);
+  });
+  const search = query instanceof URLSearchParams ? String(query) : Object.entries(query ?? {})
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join("&");
+  return search ? `${filled}?${search}` : filled;
+}
 
 export type LinkStatus = "ok" | "missing" | "mismatch" | "unverified" | "unexpected";
 export type EndCheck = LinkStatus;
@@ -118,7 +145,7 @@ export interface DeployJob {
 export interface CheckFinding { severity: "error" | "warning"; check: string; text: string; objects: string[] }
 export interface FabricChecks { fabric: string; findings: CheckFinding[]; blocking: boolean; link_state?: string }
 export interface DeployChecks { fabrics: FabricChecks[]; blocking: boolean; at?: string }
-export const fetchChecks = (site: string) => get<FabricChecks>(`/fabrics/${encodeURIComponent(site)}/checks`);
+export const fetchChecks = (site: string) => get<FabricChecks>("/fabrics/{site}/checks", { path: { site } });
 
 export interface AuditEvent {
   at: string;
@@ -132,7 +159,7 @@ export interface AuditEvent {
 // Raised on 401 so the app can show the login page.
 export const UNAUTHORIZED = "fabric:unauthorized";
 
-async function get<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     credentials: "same-origin",
     ...init,
@@ -163,29 +190,28 @@ async function get<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-const query = (site?: string) => (site ? `?site=${encodeURIComponent(site)}` : "");
+const get = <T>(route: Route<"get">, parts?: Parts) => request<T>(url(route, parts));
+const send = <T>(method: string, route: string, parts: Parts = {}) =>
+  request<T>(url(route, parts), {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: parts.body === undefined ? undefined : JSON.stringify(parts.body),
+  });
+const post = <T>(route: Route<"post">, parts?: Parts) => send<T>("POST", route, parts);
+const put = <T>(route: Route<"put">, parts?: Parts) => send<T>("PUT", route, parts);
+const patch = <T>(route: Route<"patch">, parts?: Parts) => send<T>("PATCH", route, parts);
+const del = <T>(route: Route<"delete">, parts?: Parts) => send<T>("DELETE", route, parts);
 
-export const fetchDevices = (site?: string) => get<Device[]>(`/devices${query(site)}`);
-export const fetchTopology = (site?: string) => get<Topology>(`/topology${query(site)}`);
+export const fetchDevices = (site?: string) => get<Device[]>("/devices", { query: { site: site || undefined } });
+export const fetchTopology = (site?: string) => get<Topology>("/topology", { query: { site: site || undefined } });
 export const fetchConfig = (device: string) =>
-  get<{ device: string; config: string }>(`/devices/${encodeURIComponent(device)}/config`);
+  get<{ device: string; config: string }>("/devices/{name}/config", { path: { name: device } });
 
 export const fetchDiffJobs = () => get<DiffJob[]>("/diff-jobs");
-export const fetchDiffJob = (id: number) => get<DiffJob>(`/diff-jobs/${id}`);
-export const fetchDeviceDiff = (device: string) => get<DiffSnapshot>(`/devices/${encodeURIComponent(device)}/diff`);
+export const fetchDiffJob = (id: number) => get<DiffJob>("/diff-jobs/{job_id}", { path: { job_id: id } });
+export const fetchDeviceDiff = (device: string) => get<DiffSnapshot>("/devices/{name}/diff", { path: { name: device } });
 export const startDiffJob = (scope: { site?: string; devices?: string[] }) =>
-  get<{ id: number }>("/diff-jobs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(scope),
-  });
-
-const post = <T>(path: string, body?: unknown) =>
-  get<T>(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  post<{ id: number }>("/diff-jobs", { body: scope });
 
 export type Role = "viewer" | "operator" | "approver" | "admin";
 /** Fabrics an account is limited to: null reaches every fabric; else site -> may approve deploys there. */
@@ -197,8 +223,8 @@ export interface Me {
 }
 export const fetchMe = () => get<Me>("/auth/me");
 export const fetchSetup = () => get<{ needed: boolean }>("/setup");
-export const claimSetup = (code: string, username: string, password: string) => post<Me>("/setup", { code, username, password });
-export const changeMyPassword = (current: string, next: string) => post<object>("/auth/password", { current, new: next });
+export const claimSetup = (code: string, username: string, password: string) => post<Me>("/setup", { body: { code, username, password } });
+export const changeMyPassword = (current: string, next: string) => post<object>("/auth/password", { body: { current, new: next } });
 
 // -- settings (admins) -------------------------------------------------------------------
 export interface SettingRow {
@@ -210,47 +236,44 @@ export interface SettingsView {
   applied?: string | null;   // after a change: what went wrong applying it (Alertmanager's reload), if anything
 }
 export const fetchAlertReceiver = () => get<{ receiver: string; chosen: string; problem: string | null }>("/alerts/receiver");
-export const sendTestAlert = () => post<{ sent: boolean; receiver: string }>("/alerts/test", {});
+export const sendTestAlert = () => post<{ sent: boolean; receiver: string }>("/alerts/test", { body: {} });
 export const fetchSettings = () => get<SettingsView>("/settings");
 export const saveSetting = (key: string, value: string) =>
-  get<SettingsView>(`/settings/${encodeURIComponent(key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
-export const resetSetting = (key: string) => get<SettingsView>(`/settings/${encodeURIComponent(key)}`, { method: "DELETE" });
+  put<SettingsView>("/settings/{key}", { path: { key }, body: { value } });
+export const resetSetting = (key: string) => del<SettingsView>("/settings/{key}", { path: { key } });
 
 // -- accounts (admins) -------------------------------------------------------------------
 export interface Account { username: string; role: Role; active: boolean; created_at: string; fabrics: FabricLimits; source: "local" | "ldap" | "radius" }
 export const fetchUsers = () => get<Account[]>("/users");
-export const createUser = (body: { username: string; password: string; role: Role }) => post<Account>("/users", body);
+export const createUser = (body: { username: string; password: string; role: Role }) => post<Account>("/users", { body });
 export const changeUser = (name: string, body: { role?: Role; password?: string; fabrics?: FabricLimits }) =>
-  get<object>(`/users/${encodeURIComponent(name)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-export const deleteUser = (name: string) => get<object>(`/users/${encodeURIComponent(name)}`, { method: "DELETE" });
+  patch<object>("/users/{name}", { path: { name }, body });
+export const deleteUser = (name: string) => del<object>("/users/{name}", { path: { name } });
 export const login = (username: string, password: string) =>
-  post<Me>("/auth/login", { username, password });
+  post<Me>("/auth/login", { body: { username, password } });
 export const logout = () => post<object>("/auth/logout");
 
 export const fetchDeployJobs = () => get<DeployJob[]>("/deploy-jobs");
-export const fetchDeployJob = (id: number) => get<DeployJob>(`/deploy-jobs/${id}`);
+export const fetchDeployJob = (id: number) => get<DeployJob>("/deploy-jobs/{job_id}", { path: { job_id: id } });
 export const requestDeploy = (scope: { site?: string; devices?: string[]; generators?: string[] }) =>
-  post<{ id: number }>("/deploy-jobs", scope);
+  post<{ id: number }>("/deploy-jobs", { body: scope });
 export const approveDeploy = (id: number, window?: { start: string; end: string }) =>
-  post<{ id: number }>(`/deploy-jobs/${id}/approve`, window ? { window_start: window.start, window_end: window.end } : undefined);
-export const cancelDeploy = (id: number) => post<object>(`/deploy-jobs/${id}/cancel`);
+  post<{ id: number }>("/deploy-jobs/{job_id}/approve", { path: { job_id: id }, body: window ? { window_start: window.start, window_end: window.end } : undefined });
+export const cancelDeploy = (id: number) => post<object>("/deploy-jobs/{job_id}/cancel", { path: { job_id: id } });
 
 // -- change windows ---------------------------------------------------------------------
-const fabricPath = (site: string) => `/fabrics/${encodeURIComponent(site)}`;
-export const fetchChangeSets = (site: string) => get<ChangeSet[]>(`${fabricPath(site)}/change-sets`);
-export const fetchChangeSet = (site: string, id: number) => get<ChangeSet>(`${fabricPath(site)}/change-sets/${id}`);
-export const createChangeSet = (site: string) => post<ChangeSet>(`${fabricPath(site)}/change-sets`);
+export const fetchChangeSets = (site: string) => get<ChangeSet[]>("/fabrics/{site}/change-sets", { path: { site } });
+export const fetchChangeSet = (site: string, id: number) => get<ChangeSet>("/fabrics/{site}/change-sets/{change_set_id}", { path: { site, change_set_id: id } });
+export const createChangeSet = (site: string) => post<ChangeSet>("/fabrics/{site}/change-sets", { path: { site } });
 export const discardChangeSet = (site: string, id: number) =>
-  get<ChangeSet>(`${fabricPath(site)}/change-sets/${id}`, { method: "DELETE" });
-export const deployChangeSet = (site: string, id: number) => post<{ job_id: number }>(`${fabricPath(site)}/change-sets/${id}/deploy`);
+  del<ChangeSet>("/fabrics/{site}/change-sets/{change_set_id}", { path: { site, change_set_id: id } });
+export const deployChangeSet = (site: string, id: number) => post<{ job_id: number }>("/fabrics/{site}/change-sets/{change_set_id}/deploy", { path: { site, change_set_id: id } });
 export interface UsualWindow { days: string[]; start: string; minutes: number; zone: string }
 export interface Span { start: string; end: string }
 export interface UsualWindowView { usual: UsualWindow | null; next: Span | null; upcoming: Span[] }
-export const fetchUsualWindow = (site: string) => get<UsualWindowView>(`${fabricPath(site)}/usual-window`);
+export const fetchUsualWindow = (site: string) => get<UsualWindowView>("/fabrics/{site}/usual-window", { path: { site } });
 export const saveUsualWindow = (site: string, usual: UsualWindow | null) =>
-  get<UsualWindowView>(`${fabricPath(site)}/usual-window`, {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: usual ? JSON.stringify(usual) : undefined,
-  });
+  put<UsualWindowView>("/fabrics/{site}/usual-window", { path: { site }, body: usual ?? undefined });
 export const fetchAudit = () => get<AuditEvent[]>("/audit");
 
 // -- switch software --------------------------------------------------------------------
@@ -265,7 +288,7 @@ export function uploadImage(file: File, sha256: string, onProgress: (share: numb
   const params = new URLSearchParams({ name: file.name, ...(sha256.trim() ? { sha256: sha256.trim() } : {}) });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/images?${params}`);
+    xhr.open("POST", url("/images" satisfies Route<"post">, { query: params }));
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.setRequestHeader("Accept", "application/json");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
@@ -285,7 +308,7 @@ export function uploadImage(file: File, sha256: string, onProgress: (share: numb
   });
 }
 export async function deleteImage(id: number): Promise<void> {
-  const response = await fetch(`/images/${id}`, { method: "DELETE", credentials: "same-origin" });
+  const response = await fetch(url("/images/{image_id}" satisfies Route<"delete">, { path: { image_id: id } }), { method: "DELETE", credentials: "same-origin" });
   if (!response.ok) throw new Error(`${response.status}: ${(await response.json().catch(() => ({}))).detail ?? response.statusText}`);
 }
 /** A download running now: what the image server has sent of it; rate in bytes/s. */
@@ -295,10 +318,10 @@ export type UpgradeJob = DeployJob & {
   progress?: DownloadProgress | null;   // only from GET /upgrade-jobs/<id>
 };
 export const fetchUpgradeJobs = () => get<UpgradeJob[]>("/upgrade-jobs");
-export const fetchUpgradeJob = (id: number) => get<UpgradeJob>(`/upgrade-jobs/${id}`);
+export const fetchUpgradeJob = (id: number) => get<UpgradeJob>("/upgrade-jobs/{job_id}", { path: { job_id: id } });
 export const requestUpgrade = (body: { devices: string[]; system: number | null; patch: number | null }) =>
-  post<{ id: number }>("/upgrade-jobs", body);
-export const approveUpgrade = (id: number) => post<{ id: number }>(`/upgrade-jobs/${id}/approve`);
+  post<{ id: number }>("/upgrade-jobs", { body });
+export const approveUpgrade = (id: number) => post<{ id: number }>("/upgrade-jobs/{job_id}/approve", { path: { job_id: id } });
 
 export interface Segment {
   fabric: string | null; // null: from before fabrics, delete only
@@ -321,9 +344,9 @@ export interface Routing {
 export type Ipv6Hosts = "slaac" | "dhcpv6" | "none";
 export interface SegmentIpv6 { gateway: string; hosts: Ipv6Hosts; servers: RelayServer[] }
 export const setSegmentIpv6 = (site: string, vni: number, body: { enabled: boolean; hosts?: Ipv6Hosts; servers?: RelayServer[] }) =>
-  send<{ vni: number; ipv6: { hosts: Ipv6Hosts; servers: RelayServer[] } | null }>("PUT", `/segments/${q(site)}/${vni}/ipv6`, body);
+  put<{ vni: number; ipv6: { hosts: Ipv6Hosts; servers: RelayServer[] } | null }>("/segments/{site}/{vni}/ipv6", { path: { site, vni }, body });
 export const setIpv6Pool = (site: string, prefix: string) =>
-  send<{ prefix: string; relay: string }>("PUT", `/fabrics/${q(site)}/ipv6-pool`, { prefix });
+  put<{ prefix: string; relay: string }>("/fabrics/{site}/ipv6-pool", { path: { site }, body: { prefix } });
 
 // DHCP relay of a routed segment: each server in the segment's own VPN instance, behind its
 // firewall (`service`) or in a peered segment (`segment`, VNI).
@@ -334,9 +357,9 @@ export interface Relay {
   loopbacks?: Record<string, string>; // switch -> its relay address
 }
 export const setRelay = (site: string, vni: number, servers: RelayServer[]) =>
-  send<{ vni: number; relay: Relay | null }>("PUT", `/segments/${q(site)}/${vni}/relay`, { servers });
+  put<{ vni: number; relay: Relay | null }>("/segments/{site}/{vni}/relay", { path: { site, vni }, body: { servers } });
 export const setRelayPool = (site: string, prefix: string) =>
-  send<{ prefix: string }>("PUT", `/fabrics/${q(site)}/relay-pool`, { prefix });
+  put<{ prefix: string }>("/fabrics/{site}/relay-pool", { path: { site }, body: { prefix } });
 
 export interface Service {
   name: string;
@@ -370,46 +393,34 @@ export interface Port {
   segments: { vni: number; vid: number | null }[];
 }
 
-const send = <T>(method: string, path: string, body?: unknown) =>
-  get<T>(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-
-const q = encodeURIComponent;
-export const fetchSegments = (site: string) => get<Segment[]>(`/segments?site=${q(site)}`);
-export const fetchNextBdId = (site: string) => get<{ bd_id: number }>(`/segments/next-bd-id?site=${q(site)}`);
-export const fetchPorts = (device: string) => get<Port[]>(`/devices/${encodeURIComponent(device)}/ports`);
+export const fetchSegments = (site: string) => get<Segment[]>("/segments", { query: { site } });
+export const fetchNextBdId = (site: string) => get<{ bd_id: number }>("/segments/next-bd-id", { query: { site } });
+export const fetchPorts = (device: string) => get<Port[]>("/devices/{name}/ports", { path: { name: device } });
 export const createSegment = (site: string, name: string, vni: number, bd_id: number) =>
-  send<Segment>("POST", "/segments", { site, name, vni, bd_id });
-export const deleteSegment = (site: string, vni: number) => send<object>("DELETE", `/segments/${q(site)}/${vni}`);
+  post<Segment>("/segments", { body: { site, name, vni, bd_id } });
+export const deleteSegment = (site: string, vni: number) => del<object>("/segments/{site}/{vni}", { path: { site, vni } });
 export const renameSegment = (site: string, vni: number, name: string) =>
-  send<{ routed: boolean; vpn_instance?: string; replaces?: string; intent_updated: string[] }>(
-    "PATCH", `/segments/${q(site)}/${vni}`, { name });
+  patch<{ routed: boolean; vpn_instance?: string; replaces?: string; intent_updated: string[] }>("/segments/{site}/{vni}", { path: { site, vni }, body: { name } });
 export const attachSegment = (site: string, vni: number, device: string, iface: string, vid: number | null) =>
-  send<{ ports: string[] }>("POST", `/segments/${q(site)}/${vni}/attachments`, { device, interface: iface, vid });
+  post<{ ports: string[] }>("/segments/{site}/{vni}/attachments", { path: { site, vni }, body: { device, interface: iface, vid } });
 export const changeAttachment = (site: string, vni: number, device: string, iface: string, vid: number | null) =>
-  send<{ ports: string[] }>("PATCH", `/segments/${q(site)}/${vni}/attachments`, { device, interface: iface, vid });
+  patch<{ ports: string[] }>("/segments/{site}/{vni}/attachments", { path: { site, vni }, body: { device, interface: iface, vid } });
 export const detachSegment = (site: string, vni: number, device: string, iface: string) =>
-  send<{ ports: string[] }>(
-    "DELETE",
-    `/segments/${q(site)}/${vni}/attachments?device=${q(device)}&interface=${q(iface)}`,
-  );
-export const fetchServices = (site: string) => get<Service[]>(`/services?site=${q(site)}`);
+  del<{ ports: string[] }>("/segments/{site}/{vni}/attachments", { path: { site, vni }, query: { device, interface: iface } });
+export const fetchServices = (site: string) => get<Service[]>("/services", { query: { site } });
 export const createService = (site: string, service: Service) =>
-  send<Service>("POST", "/services", { site, ...service });
+  post<Service>("/services", { body: { site, ...service } });
 export const setServiceAsn = (site: string, name: string, asn: number | null) =>
-  send<Service>("PATCH", `/services/${q(site)}/${q(name)}`, { asn });
+  patch<Service>("/services/{site}/{name}", { path: { site, name }, body: { asn } });
 export const setServiceIpv6 = (site: string, name: string, ipv6: ServiceIpv6 | null) =>
-  send<Service>("PUT", `/services/${q(site)}/${q(name)}/ipv6`, ipv6);
+  put<Service>("/services/{site}/{name}/ipv6", { path: { site, name }, body: ipv6 });
 export const deleteService = (site: string, name: string) =>
-  send<object>("DELETE", `/services/${q(site)}/${q(name)}`);
+  del<object>("/services/{site}/{name}", { path: { site, name } });
 export const setRouting = (
   site: string,
   vni: number,
   body: { routed: boolean; prefix_length?: number; firewall?: string | null; peers?: number[] },
-) => send<object>("PUT", `/segments/${q(site)}/${vni}/routing`, body);
+) => put<object>("/segments/{site}/{vni}/routing", { path: { site, vni }, body });
 
 export type DriftState = "in_sync" | "out_of_sync" | "error" | "unknown";
 
@@ -449,19 +460,19 @@ export interface InterfaceTraffic {
 }
 
 export const fetchFaceplate = (device: string) =>
-  get<{ device: string; model: string | null; ports: FacePort[] }>(`/devices/${encodeURIComponent(device)}/faceplate`);
+  get<{ device: string; model: string | null; ports: FacePort[] }>("/devices/{name}/faceplate", { path: { name: device } });
 export const fetchInterfaces = (device: string) =>
-  get<{ device: string; interfaces: InterfaceTraffic[] }>(`/devices/${encodeURIComponent(device)}/interfaces`);
+  get<{ device: string; interfaces: InterfaceTraffic[] }>("/devices/{name}/interfaces", { path: { name: device } });
 
 // -- routing intent -----------------------------------------------------------------
 
-export const fetchRoutingDocument = (site: string) => get<RoutingDocument>(`/routing?site=${q(site)}`);
-export const fetchRoutingTargets = (site: string) => get<RoutingTarget[]>(`/routing/${q(site)}/targets`);
-export const fetchImports = (site: string) => get<ImportReport[]>(`/routing/${q(site)}/imports`);
+export const fetchRoutingDocument = (site: string) => get<RoutingDocument>("/routing", { query: { site } });
+export const fetchRoutingTargets = (site: string) => get<RoutingTarget[]>("/routing/{site}/targets", { path: { site } });
+export const fetchImports = (site: string) => get<ImportReport[]>("/routing/{site}/imports", { path: { site } });
 export const saveRouting = (site: string, target: string, routing: DeviceRouting) =>
-  send<RoutingDocument>("PUT", `/routing/${q(site)}/devices/${q(target)}`, routing);
+  put<RoutingDocument>("/routing/{site}/devices/{device}", { path: { site, device: target }, body: routing });
 export const importNow = (site: string, device: string) =>
-  send<ImportReport>("POST", `/routing/${q(site)}/devices/${q(device)}/import`);
+  post<ImportReport>("/routing/{site}/devices/{device}/import", { path: { site, device } });
 
 // -- fabric architecture ------------------------------------------------------------
 
@@ -499,21 +510,21 @@ export interface Syslog {
   host: string | null; // the receiver (the southbound VIP in HA), reached over MEth in _management_vpn_
   port: number | null;
 }
-export const saveSyslog = (site: string, s: Syslog) => send<Syslog>("PUT", `/fabrics/${q(site)}/syslog`, s);
-export const fetchArchitecture = (site: string) => get<FabricArchitecture>(`/fabrics/${q(site)}`);
-export const saveNetStream = (site: string, n: NetStream) => send<NetStream>("PUT", `/fabrics/${q(site)}/netstream`, n);
-export const saveNtp = (site: string, ntp: Ntp) => send<Ntp>("PUT", `/fabrics/${q(site)}/ntp`, ntp);
+export const saveSyslog = (site: string, s: Syslog) => put<Syslog>("/fabrics/{site}/syslog", { path: { site }, body: s });
+export const fetchArchitecture = (site: string) => get<FabricArchitecture>("/fabrics/{site}", { path: { site } });
+export const saveNetStream = (site: string, n: NetStream) => put<NetStream>("/fabrics/{site}/netstream", { path: { site }, body: n });
+export const saveNtp = (site: string, ntp: Ntp) => put<Ntp>("/fabrics/{site}/ntp", { path: { site }, body: ntp });
 // fabric settings set in the GUI, deploys allowed per fabric, deleting a fabric
-export const saveSnmp = (site: string, location: string, contact: string) => send<object>("PUT", `/fabrics/${q(site)}/snmp`, { location, contact });
-export const saveGatewayMac = (site: string, mac: string) => send<{ mac: string }>("PUT", `/fabrics/${q(site)}/gateway-mac`, { mac });
+export const saveSnmp = (site: string, location: string, contact: string) => put<object>("/fabrics/{site}/snmp", { path: { site }, body: { location, contact } });
+export const saveGatewayMac = (site: string, mac: string) => put<{ mac: string }>("/fabrics/{site}/gateway-mac", { path: { site }, body: { mac } });
 export const setDeploysAllowed = (site: string, allowed: boolean, confirm = "") =>
-  send<{ deploys_allowed: boolean }>("PUT", `/fabrics/${q(site)}/deploys`, { allowed, confirm });
+  put<{ deploys_allowed: boolean }>("/fabrics/{site}/deploys", { path: { site }, body: { allowed, confirm } });
 export interface FabricDeletion {
   fabric: string; name: string; devices: string[]; active: string[]; cables: number; segments: number; services: number;
   prefixes: number; addresses: number; yaml: string | null; blocker: string | null;
 }
-export const fetchFabricDeletion = (site: string) => get<FabricDeletion>(`/fabrics/${q(site)}/deletion`);
-export const deleteFabric = (site: string, confirm: string) => send<FabricDeletion>("DELETE", `/fabrics/${q(site)}`, { confirm });
+export const fetchFabricDeletion = (site: string) => get<FabricDeletion>("/fabrics/{site}/deletion", { path: { site } });
+export const deleteFabric = (site: string, confirm: string) => del<FabricDeletion>("/fabrics/{site}", { path: { site }, body: { confirm } });
 
 export interface Fabric {
   site: string;
@@ -522,13 +533,13 @@ export interface Fabric {
 }
 export const fetchFabrics = () => get<Fabric[]>("/fabrics");
 
-export const fetchOverview = (site?: string) => get<OverviewData>(`/overview${query(site)}`);
+export const fetchOverview = (site?: string) => get<OverviewData>("/overview", { query: { site: site || undefined } });
 
 // -- traffic on the map and per-port history -------------------------------------
 
 export type FabricTraffic = Record<string, Record<string, { in_bps?: number; out_bps?: number }>>;
 export const fetchTraffic = (site?: string) =>
-  get<{ interfaces: FabricTraffic; telemetry: { ok: boolean; error: string | null } }>(`/traffic${query(site)}`);
+  get<{ interfaces: FabricTraffic; telemetry: { ok: boolean; error: string | null } }>("/traffic", { query: { site: site || undefined } });
 
 export interface HistoryPoint {
   t: number; // unix seconds
@@ -536,9 +547,7 @@ export interface HistoryPoint {
   out_bps: number | null;
 }
 export const fetchHistory = (device: string, iface: string, minutes: number) =>
-  get<{ device: string; interface: string; minutes: number; step: number; points: HistoryPoint[] }>(
-    `/devices/${encodeURIComponent(device)}/history?interface=${encodeURIComponent(iface)}&minutes=${minutes}`,
-  );
+  get<{ device: string; interface: string; minutes: number; step: number; points: HistoryPoint[] }>("/devices/{name}/history", { path: { name: device }, query: { interface: iface, minutes } });
 
 // -- Eth-Trunks from the GUI -----------------------------------------------------------
 
@@ -559,11 +568,11 @@ export interface DeviceTrunks {
   pair_free_ports: string[] | null; // free on both devices of the pair
   next_number: number;
 }
-export const fetchTrunks = (device: string) => get<DeviceTrunks>(`/devices/${q(device)}/trunks`);
+export const fetchTrunks = (device: string) => get<DeviceTrunks>("/devices/{name}/trunks", { path: { name: device } });
 export const createTrunk = (device: string, body: { number: number; members: string[]; mlag: boolean }) =>
-  send<unknown>("POST", `/devices/${q(device)}/trunks`, body);
+  post<unknown>("/devices/{name}/trunks", { path: { name: device }, body });
 export const deleteTrunk = (device: string, trunk: string) =>
-  send<unknown>("DELETE", `/devices/${q(device)}/trunks/${q(trunk)}`);
+  del<unknown>("/devices/{name}/trunks/{trunk}", { path: { name: device, trunk } });
 
 // -- location ----------------------------------------------------------------------------
 
@@ -588,20 +597,20 @@ export interface Placement {
   position: number | null;
   face: "front" | "rear" | null;
 }
-export const fetchRacks = (site: string) => get<FabricRacks>(`/fabrics/${q(site)}/racks`);
+export const fetchRacks = (site: string) => get<FabricRacks>("/fabrics/{site}/racks", { path: { site } });
 export const addRack = (site: string, body: { location: string; rack: string; u_height: number }) =>
-  send<unknown>("POST", `/fabrics/${q(site)}/racks`, body);
+  post<unknown>("/fabrics/{site}/racks", { path: { site }, body });
 export const deleteRack = (site: string, location: string, rack: string) =>
-  send<unknown>("DELETE", `/fabrics/${q(site)}/racks?location=${q(location)}&rack=${q(rack)}`);
+  del<unknown>("/fabrics/{site}/racks", { path: { site }, query: { location, rack } });
 export const placeDevice = (device: string, place: Placement) =>
-  send<Placement>("PUT", `/devices/${q(device)}/location`, place);
+  put<Placement>("/devices/{name}/location", { path: { name: device }, body: place });
 
 // -- switch lifecycle --------------------------------------------------------------------
 
 export const activateDevice = (device: string, body: { address: string; interface: string }) =>
-  send<{ device: string; status: string; address: string; pinned: boolean }>("PUT", `/devices/${q(device)}/management`, body);
+  put<{ device: string; status: string; address: string; pinned: boolean }>("/devices/{name}/management", { path: { name: device }, body });
 export const decommissionDevice = (device: string) =>
-  send<{ device: string; status: string; freed: string[] }>("DELETE", `/devices/${q(device)}/management`);
+  del<{ device: string; status: string; freed: string[] }>("/devices/{name}/management", { path: { name: device } });
 
 export interface BuildOptions {
   fabric: string;
@@ -615,12 +624,12 @@ export interface BuildOptions {
 }
 export interface SpineLink { spine_port: string; leaf: string; leaf_port: string }
 export interface Uplink { leaf: string; leaf_port: string; spine: string; spine_port: string }
-export const fetchBuildOptions = (site: string) => get<BuildOptions>(`/fabrics/${q(site)}/build`);
+export const fetchBuildOptions = (site: string) => get<BuildOptions>("/fabrics/{site}/build", { path: { site } });
 export const addSpine = (site: string, body: { name: string; model: string; links: SpineLink[] }) =>
-  send<{ devices: string[]; changes: string[] }>("POST", `/fabrics/${q(site)}/spines`, body);
+  post<{ devices: string[]; changes: string[] }>("/fabrics/{site}/spines", { path: { site }, body });
 export const addLeafPair = (site: string, body: {
   leaves: string[]; model: string; role: string; peer_link_trunk: number; peer_link_members: string[]; uplinks: Uplink[];
-}) => send<{ devices: string[]; changes: string[] }>("POST", `/fabrics/${q(site)}/leaf-pairs`, body);
+}) => post<{ devices: string[]; changes: string[] }>("/fabrics/{site}/leaf-pairs", { path: { site }, body });
 
 export interface KeyInfo { key: string; type: string; sha256: string; md5: string }
 export interface HostKeyOffer {
@@ -632,10 +641,10 @@ export interface HostKeyOffer {
   same_on_both_ports: boolean;
   unsupported: Record<string, string[]>;
 }
-export const fetchHostKeys = (device: string) => send<HostKeyOffer>("POST", `/devices/${q(device)}/hostkeys/fetch`);
+export const fetchHostKeys = (device: string) => post<HostKeyOffer>("/devices/{name}/hostkeys/fetch", { path: { name: device } });
 export const pinHostKeys = (device: string, keys: string[]) =>
-  send<{ device: string; fingerprints: string[] }>("PUT", `/devices/${q(device)}/hostkeys`, { keys });
-export const forgetHostKeys = (device: string) => send<unknown>("DELETE", `/devices/${q(device)}/hostkeys`);
+  put<{ device: string; fingerprints: string[] }>("/devices/{name}/hostkeys", { path: { name: device }, body: { keys } });
+export const forgetHostKeys = (device: string) => del<unknown>("/devices/{name}/hostkeys", { path: { name: device } });
 
 // -- what a switch is, read from it -------------------------------------------------------------
 
@@ -649,13 +658,13 @@ export interface SwitchReadResult {
   device: string; model: string; version: string; patch: string; serial: string; was_model: string | null;
   added: string[]; retyped: string[]; removed: string[]; blocked: string[]; skipped: string[]; changed: boolean;
 }
-export const fetchSwitchHardware = (device: string) => get<SwitchHardware>(`/devices/${q(device)}/inventory`);
-export const readSwitch = (device: string) => send<SwitchReadResult>("POST", `/devices/${q(device)}/inventory`);
+export const fetchSwitchHardware = (device: string) => get<SwitchHardware>("/devices/{name}/inventory", { path: { name: device } });
+export const readSwitch = (device: string) => post<SwitchReadResult>("/devices/{name}/inventory", { path: { name: device } });
 
 export const fetchRemoval = (device: string) =>
-  get<{ devices: string[]; links: string[]; unpair: string | null }>(`/devices/${q(device)}/removal`);
+  get<{ devices: string[]; links: string[]; unpair: string | null }>("/devices/{name}/removal", { path: { name: device } });
 export const removeDevice = (device: string) =>
-  send<{ devices: string[]; links: string[] }>("DELETE", `/devices/${q(device)}`);
+  del<{ devices: string[]; links: string[] }>("/devices/{name}", { path: { name: device } });
 
 // -- zero-touch provisioning ----------------------------------------------------------
 
@@ -673,14 +682,14 @@ export interface ZtpRegistration {
 }
 export const fetchZtp = () => get<{ registrations: Record<string, ZtpRegistration>; configured: boolean }>("/ztp");
 export const registerZtp = (device: string, body: { mac: string; address: string; gateway: string; interface?: string }) =>
-  send<ZtpRegistration>("PUT", `/devices/${q(device)}/ztp`, body);
-export const unregisterZtp = (device: string) => send<unknown>("DELETE", `/devices/${q(device)}/ztp`);
+  put<ZtpRegistration>("/devices/{name}/ztp", { path: { name: device }, body });
+export const unregisterZtp = (device: string) => del<unknown>("/devices/{name}/ztp", { path: { name: device } });
 export const fetchZtpFiles = (device: string) =>
-  get<{ device: string; intermediate: string; config: string }>(`/devices/${q(device)}/ztp/files`);
+  get<{ device: string; intermediate: string; config: string }>("/devices/{name}/ztp/files", { path: { name: device } });
 export const approveZtp = (device: string, keys: string[]) =>
-  send<{ device: string; address: string; fingerprints: string[] }>("POST", `/devices/${q(device)}/ztp/approve`, { keys });
+  post<{ device: string; address: string; fingerprints: string[] }>("/devices/{name}/ztp/approve", { path: { name: device }, body: { keys } });
 export const addSwitches = (site: string, body: unknown) =>
-  send<{ devices: string[]; active: string[]; changes: string[]; gateway_pair: string[] | null }>("POST", `/fabrics/${q(site)}/switches`, body);
+  post<{ devices: string[]; active: string[]; changes: string[]; gateway_pair: string[] | null }>("/fabrics/{site}/switches", { path: { site }, body });
 
 // -- new fabric and switch inventory ---------------------------------------------------
 
@@ -688,14 +697,14 @@ export interface InventorySwitch { serial: string; name: string; model: string |
 export const fetchInventory = () => get<InventorySwitch[]>("/inventory");
 export const fetchModels = () => get<string[]>("/inventory/models");
 export const addInventory = (body: { serial: string; model: string; mac: string | null }) =>
-  send<InventorySwitch>("POST", "/inventory", body);
+  post<InventorySwitch>("/inventory", { body });
 export const updateInventory = (serial: string, body: { serial: string; model: string; mac: string | null }) =>
-  send<InventorySwitch>("PUT", `/inventory/${q(serial)}`, body);
-export const removeInventory = (serial: string) => send<{ removed: string }>("DELETE", `/inventory/${q(serial)}`);
+  put<InventorySwitch>("/inventory/{serial}", { path: { serial }, body });
+export const removeInventory = (serial: string) => del<{ removed: string }>("/inventory/{serial}", { path: { serial } });
 
 export type Pools = Record<"loopback" | "vtep" | "p2p" | "mlag_bypass" | "gateways", string>;
 export interface AddressPlan { prefixes: Pools; gateway_mac: string; bypass_vlan: number; models: Record<string, string[]> }
-export const proposeAddressPlan = (supernet: string) => send<AddressPlan>("POST", "/fabrics/address-plan", { supernet });
+export const proposeAddressPlan = (supernet: string) => post<AddressPlan>("/fabrics/address-plan", { body: { supernet } });
 export interface NewFabricSettings {
   name: string;
   asn: number;
@@ -709,7 +718,7 @@ export interface NewFabricSettings {
   snmp_contact: string | null;
 }
 export const createFabric = (settings: NewFabricSettings, switches: unknown) =>
-  send<{ site: string; devices: string[]; active: string[]; gateway_pair: string[] | null }>("POST", "/fabrics", { settings, switches });
+  post<{ site: string; devices: string[]; active: string[]; gateway_pair: string[] | null }>("/fabrics", { body: { settings, switches } });
 
 // -- route view: read from the switch when asked, nothing stored ------------------------
 
@@ -737,11 +746,10 @@ export interface BgpSimulation {
   export: (BgpRoute & { simulated: Simulated; advertised: boolean; ibgp_rule: boolean })[];
   import: (BgpRoute & { simulated: Simulated })[];
 }
-const vpnQuery = (vpn: string | null) => (vpn ? `vpn=${q(vpn)}` : "");
-export const fetchRoutes = (device: string) => get<{ device: string; routes: RibRoute[] }>(`/devices/${q(device)}/routes`);
-export const fetchBgp = (device: string, vpn: string | null) => get<BgpView>(`/devices/${q(device)}/bgp?${vpnQuery(vpn)}`);
+export const fetchRoutes = (device: string) => get<{ device: string; routes: RibRoute[] }>("/devices/{name}/routes", { path: { name: device } });
+export const fetchBgp = (device: string, vpn: string | null) => get<BgpView>("/devices/{name}/bgp", { path: { name: device }, query: { vpn: vpn || undefined } });
 export const fetchBgpSimulation = (device: string, vpn: string | null, peer: string) =>
-  get<BgpSimulation>(`/devices/${q(device)}/bgp/simulation?peer=${q(peer)}&${vpnQuery(vpn)}`);
+  get<BgpSimulation>("/devices/{name}/bgp/simulation", { path: { name: device }, query: { peer, vpn: vpn || undefined } });
 
 // -- import an existing fabric: sessions live in the orchestrator's memory -----------------
 
@@ -783,18 +791,18 @@ export interface ImportPlan {
   misfits: Record<string, string[]>;
 }
 export interface ImportPreview { plan?: ImportPlan; patches?: Record<string, string>; error?: string }
-export const startImport = (addresses: string[]) => send<ImportSession>("POST", "/imports", { addresses });
+export const startImport = (addresses: string[]) => post<ImportSession>("/imports", { body: { addresses } });
 export const approveImportKeys = (id: string, address: string, keys: string[]) =>
-  send<ImportSession>("POST", `/imports/${q(id)}/approve`, { address, keys });
-export const readImport = (id: string) => send<ImportSession>("POST", `/imports/${q(id)}/read`);
+  post<ImportSession>("/imports/{import_id}/approve", { path: { import_id: id }, body: { address, keys } });
+export const readImport = (id: string) => post<ImportSession>("/imports/{import_id}/read", { path: { import_id: id } });
 export const previewImport = (id: string, choices: ImportChoices) =>
-  send<ImportPreview>("POST", `/imports/${q(id)}/preview`, choices);
+  post<ImportPreview>("/imports/{import_id}/preview", { path: { import_id: id }, body: choices });
 export const writeImport = (id: string, choices: ImportChoices) =>
-  send<{ site: string; devices: string[]; misfits: Record<string, string[]> }>("POST", `/imports/${q(id)}/write`, choices);
+  post<{ site: string; devices: string[]; misfits: Record<string, string[]> }>("/imports/{import_id}/write", { path: { import_id: id }, body: choices });
 
 // a leaf's role (leaf <-> border-leaf), its M-LAG peer with it
 export const setDeviceRole = (name: string, role: "leaf" | "border-leaf") =>
-  send<{ devices: string[]; role: string; changed: boolean }>("PUT", `/devices/${encodeURIComponent(name)}/role`, { role });
+  put<{ devices: string[]; role: string; changed: boolean }>("/devices/{name}/role", { path: { name }, body: { role } });
 
 // -- config backups ----------------------------------------------------------------------
 export interface ConfigVersion {
@@ -802,13 +810,13 @@ export interface ConfigVersion {
   job_id: number | null; requested_by: string | null; lines: number;
 }
 export const fetchConfigVersions = (name: string) =>
-  get<{ versions: ConfigVersion[]; problem: string | null; keep_days: number; keep_last: number }>(`/devices/${encodeURIComponent(name)}/configs`);
+  get<{ versions: ConfigVersion[]; problem: string | null; keep_days: number; keep_last: number }>("/devices/{name}/configs", { path: { name } });
 export const fetchConfigVersion = (name: string, id: number) =>
-  get<ConfigVersion & { config: string }>(`/devices/${encodeURIComponent(name)}/configs/${id}`);
+  get<ConfigVersion & { config: string }>("/devices/{name}/configs/{version_id}", { path: { name, version_id: id } });
 export const fetchConfigDiff = (name: string, older: number, newer: number) =>
-  get<{ older: ConfigVersion; newer: ConfigVersion; diff: string }>(`/devices/${encodeURIComponent(name)}/configs/${older}/diff/${newer}`);
+  get<{ older: ConfigVersion; newer: ConfigVersion; diff: string }>("/devices/{name}/configs/{older}/diff/{newer}", { path: { name, older, newer } });
 export const backUpConfig = (name: string) =>
-  send<ConfigVersion & { new: boolean }>("POST", `/devices/${encodeURIComponent(name)}/configs`);
+  post<ConfigVersion & { new: boolean }>("/devices/{name}/configs", { path: { name } });
 
 // -- rollback points ---------------------------------------------------------------------
 export interface RollbackPoint {
@@ -817,14 +825,14 @@ export interface RollbackPoint {
 }
 export interface RollbackOperation { kind: string; text: string }
 export interface RollbackPlan { fabric: string; snapshot: RollbackPoint; scope: "fabric" | string[]; operations: RollbackOperation[]; notes: string[] }
-export const fetchRollbackPoints = (site: string) => get<RollbackPoint[]>(`/fabrics/${encodeURIComponent(site)}/intent-snapshots`);
+export const fetchRollbackPoints = (site: string) => get<RollbackPoint[]>("/fabrics/{site}/intent-snapshots", { path: { site } });
 export interface RollbackResult extends RollbackPlan {
   done: string[]; failed: { text: string; error: string } | null; remaining: string[];
 }
 export const applyRollback = (site: string, id: number, expected: number, device?: string) =>
-  send<RollbackResult>("POST", `/fabrics/${encodeURIComponent(site)}/intent-snapshots/${id}/rollback`, { device: device ?? null, expected });
+  post<RollbackResult>("/fabrics/{site}/intent-snapshots/{snapshot_id}/rollback", { path: { site, snapshot_id: id }, body: { device: device ?? null, expected } });
 export const previewRollback = (site: string, id: number, device?: string) =>
-  get<RollbackPlan>(`/fabrics/${encodeURIComponent(site)}/intent-snapshots/${id}/rollback${device ? `?device=${encodeURIComponent(device)}` : ""}`);
+  get<RollbackPlan>("/fabrics/{site}/intent-snapshots/{snapshot_id}/rollback", { path: { site, snapshot_id: id }, query: { device: device || undefined } });
 
 // -- directory sign-in -------------------------------------------------------------------
 export interface DirectoryView {
@@ -837,7 +845,7 @@ export interface DirectoryTestResult {
 }
 export const fetchDirectory = () => get<DirectoryView>("/directory");
 export const testDirectory = (username: string, password: string) =>
-  post<DirectoryTestResult>("/directory/test", { username, password });
+  post<DirectoryTestResult>("/directory/test", { body: { username, password } });
 
 // -- control plane -----------------------------------------------------------------------
 export interface BgpPeerRow {
@@ -854,7 +862,7 @@ export interface ControlPlane {
   tunnels: { source: string; destination: string; up: boolean; switch: string | null }[];
   macs: Record<string, number>;
 }
-export const fetchControlPlane = (name: string) => get<ControlPlane>(`/devices/${encodeURIComponent(name)}/control-plane`);
+export const fetchControlPlane = (name: string) => get<ControlPlane>("/devices/{name}/control-plane", { path: { name } });
 
 // -- hardware ----------------------------------------------------------------------------
 export type OpticLevel = "ok" | "warning" | "alarm" | "unused";
@@ -874,7 +882,7 @@ export interface Hardware {
   memory: { slot: string; usage: number; threshold: number | null; ok: boolean }[];
   sensors: { slot: string; sensor: string; celsius: number; normal: boolean | null; thresholds: Record<string, number>; ok: boolean }[];
 }
-export const fetchHardware = (name: string) => get<Hardware>(`/devices/${encodeURIComponent(name)}/hardware`);
+export const fetchHardware = (name: string) => get<Hardware>("/devices/{name}/hardware", { path: { name } });
 
 // -- health and timeline -------------------------------------------------------------------
 export type HealthLevel = "good" | "warning" | "critical";
@@ -887,7 +895,7 @@ export interface FabricHealth {
   reasons: { points: number; text: string }[]; others_below_good: number;
   switches: Scored[]; links: Scored[]; segments: Scored[]; planned: string[];
 }
-export const fetchHealth = (site: string) => get<FabricHealth>(`/fabrics/${encodeURIComponent(site)}/health`);
+export const fetchHealth = (site: string) => get<FabricHealth>("/fabrics/{site}/health", { path: { site } });
 
 export interface TimelineEvent {
   at: string; site: string | null; device: string | null; kind: string; subject: string; state: string;
@@ -896,7 +904,7 @@ export interface TimelineEvent {
 }
 export const fetchEvents = (filters: { site?: string; device?: string; kind?: string; since?: string; limit?: number }) => {
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-  return get<TimelineEvent[]>(`/events?${query}`);
+  return get<TimelineEvent[]>("/events", { query });
 };
 
 // -- capacity ------------------------------------------------------------------------------
@@ -917,9 +925,9 @@ export interface PortCapacity extends CapacityPort {
   daily: { day: string; p95_bps: number }[];
 }
 export const fetchCapacity = (site: string, days: number) =>
-  get<FabricCapacity>(`/fabrics/${encodeURIComponent(site)}/capacity?days=${days}`);
+  get<FabricCapacity>("/fabrics/{site}/capacity", { path: { site }, query: { days } });
 export const fetchPortCapacity = (device: string, iface: string, days: number) =>
-  get<PortCapacity>(`/devices/${encodeURIComponent(device)}/capacity?interface=${encodeURIComponent(iface)}&days=${days}`);
+  get<PortCapacity>("/devices/{name}/capacity", { path: { name: device }, query: { interface: iface, days } });
 
 // -- path trace ------------------------------------------------------------------------------
 export type TraceResult = "delivered" | "gateway" | "firewall" | "isp" | "drop" | "unknown";
@@ -944,8 +952,8 @@ export interface Reach {
 }
 export interface KnownHost { value: string; kind: "host" | "mac" | "gateway" | "service"; label: string }
 export const fetchReach = (site: string, source: string, destination: string, proto?: string, port?: number) =>
-  get<Reach>(`/fabrics/${q(site)}/reach?from=${q(source)}&to=${q(destination)}${proto ? `&proto=${q(proto)}` : ""}${port ? `&port=${port}` : ""}`);
-export const fetchKnownHosts = (site: string) => get<{ hosts: KnownHost[]; unread: string[] }>(`/fabrics/${q(site)}/reach/hosts`);
+  get<Reach>("/fabrics/{site}/reach", { path: { site }, query: { from: source, to: destination, proto: proto || undefined, port: port || undefined } });
+export const fetchKnownHosts = (site: string) => get<{ hosts: KnownHost[]; unread: string[] }>("/fabrics/{site}/reach/hosts", { path: { site } });
 
 // -- flows ---------------------------------------------------------------------------------
 export type FlowKind = "edge" | "vxlan";
@@ -958,41 +966,39 @@ export interface Flows {
   ports: (FlowSums & { switch: string; interface: string })[];
 }
 export const fetchFlows = (site: string, minutes: number, kind: FlowKind, device?: string) =>
-  get<Flows>(device ? `/devices/${encodeURIComponent(device)}/flows?minutes=${minutes}&kind=${kind}`
-    : `/fabrics/${encodeURIComponent(site)}/flows?minutes=${minutes}&kind=${kind}`);
+  device ? get<Flows>("/devices/{name}/flows", { path: { name: device }, query: { minutes, kind } })
+    : get<Flows>("/fabrics/{site}/flows", { path: { site }, query: { minutes, kind } });
 
 // -- microsegmentation: EPGs and contracts of a fabric ------------------------------------
-const ms = (site: string) => `/fabrics/${q(site)}/microsegmentation`;
-export const fetchMicroseg = (site: string) => get<Microseg>(ms(site));
-export const setMicrosegMode = (site: string, mode: MicrosegMode) => send<{ mode: MicrosegMode }>("PUT", `${ms(site)}/mode`, { mode });
+export const fetchMicroseg = (site: string) => get<Microseg>("/fabrics/{site}/microsegmentation", { path: { site } });
+export const setMicrosegMode = (site: string, mode: MicrosegMode) => put<{ mode: MicrosegMode }>("/fabrics/{site}/microsegmentation/mode", { path: { site }, body: { mode } });
 export interface GroupBody { segment: number; name: string; prefixes: string[]; macs: string[]; inside: "deny" | null }
-export const createGroup = (site: string, body: GroupBody) => send<object>("POST", `${ms(site)}/groups`, body);
-export const updateGroup = (site: string, id: number, body: GroupBody) => send<object>("PUT", `${ms(site)}/groups/${id}`, body);
-export const deleteGroup = (site: string, id: number) => send<object>("DELETE", `${ms(site)}/groups/${id}`);
+export const createGroup = (site: string, body: GroupBody) => post<object>("/fabrics/{site}/microsegmentation/groups", { path: { site }, body });
+export const updateGroup = (site: string, id: number, body: GroupBody) => put<object>("/fabrics/{site}/microsegmentation/groups/{epg}", { path: { site, epg: id }, body });
+export const deleteGroup = (site: string, id: number) => del<object>("/fabrics/{site}/microsegmentation/groups/{epg}", { path: { site, epg: id } });
 export const setEpgInside = (site: string, id: number, inside: "permit" | "deny") =>
-  send<object>("PUT", `${ms(site)}/epgs/${id}/inside`, { inside });
+  put<object>("/fabrics/{site}/microsegmentation/epgs/{epg}/inside", { path: { site, epg: id }, body: { inside } });
 export const setContract = (site: string, from: number, to: number, services: GbpService[]) =>
-  send<Contract>("PUT", `${ms(site)}/contracts`, { from, to, services });
-export const deleteContract = (site: string, from: number, to: number) => send<object>("DELETE", `${ms(site)}/contracts/${from}/${to}`);
-export const fetchSwitchMicroseg = (device: string) => get<SwitchState>(`/devices/${encodeURIComponent(device)}/microsegmentation`);
+  put<Contract>("/fabrics/{site}/microsegmentation/contracts", { path: { site }, body: { from, to, services } });
+export const deleteContract = (site: string, from: number, to: number) => del<object>("/fabrics/{site}/microsegmentation/contracts/{source}/{destination}", { path: { site, source: from, destination: to } });
+export const fetchSwitchMicroseg = (device: string) => get<SwitchState>("/devices/{name}/microsegmentation", { path: { name: device } });
 
 // -- QoS: the queue plan and DSCP marks of a fabric ------------------------------------------
-const qs = (site: string) => `/fabrics/${q(site)}/qos`;
-export const fetchQos = (site: string) => get<QosView>(qs(site));
-export const setQosEnabled = (site: string, enabled: boolean) => send<{ enabled: boolean }>("PUT", `${qs(site)}/enabled`, { enabled });
+export const fetchQos = (site: string) => get<QosView>("/fabrics/{site}/qos", { path: { site } });
+export const setQosEnabled = (site: string, enabled: boolean) => put<{ enabled: boolean }>("/fabrics/{site}/qos/enabled", { path: { site }, body: { enabled } });
 export const setQosSegment = (site: string, vni: number, mark: QosMark | null) =>
-  mark ? send<object>("PUT", `${qs(site)}/segments/${vni}`, { mark }) : send<object>("DELETE", `${qs(site)}/segments/${vni}`);
+  mark ? put<object>("/fabrics/{site}/qos/segments/{vni}", { path: { site, vni }, body: { mark } }) : del<object>("/fabrics/{site}/qos/segments/{vni}", { path: { site, vni } });
 export const setQosPort = (site: string, device: string, port: string, mark: QosMark | null) =>
-  send<object>("PUT", `${qs(site)}/ports`, { device, port, mark });
+  put<object>("/fabrics/{site}/qos/ports", { path: { site }, body: { device, port, mark } });
 
 // -- DC links: EVPN DCI between fabrics (approvers) -----------------------------------------
 export const fetchDci = () => get<DciDocument>("/dci");
 export const setDciLink = (name: string, sides: DciSide[], split_group: string) =>
-  send<DciLink>("PUT", `/dci/links/${q(name)}`, { sides, split_group });
-export const deleteDciLink = (name: string) => send<object>("DELETE", `/dci/links/${q(name)}`);
+  put<DciLink>("/dci/links/{name}", { path: { name }, body: { sides, split_group } });
+export const deleteDciLink = (name: string) => del<object>("/dci/links/{name}", { path: { name } });
 export const setDciSegment = (link: string, segment: string, vnis: Record<string, number>) =>   // DCI VNI picked by the platform
-  send<DciSegment>("PUT", `/dci/links/${q(link)}/segments/${q(segment)}`, { vnis });
-export const deleteDciSegment = (link: string, segment: string) => send<object>("DELETE", `/dci/links/${q(link)}/segments/${q(segment)}`);
+  put<DciSegment>("/dci/links/{name}/segments/{segment}", { path: { name: link, segment }, body: { vnis } });
+export const deleteDciSegment = (link: string, segment: string) => del<object>("/dci/links/{name}/segments/{segment}", { path: { name: link, segment } });
 
 // -- syslog --------------------------------------------------------------------------------
 export interface LogMessage {
@@ -1006,11 +1012,11 @@ export interface LogMessage {
 }
 export const fetchDeviceLogs = (name: string, filters: { severity?: number; text?: string; hours?: number }) => {
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-  return get<LogMessage[]>(`/devices/${q(name)}/logs?${query}`);
+  return get<LogMessage[]>("/devices/{name}/logs", { path: { name }, query });
 };
 export const fetchFabricLogs = (site: string, filters: { severity?: number; hours?: number; limit?: number }) => {   // NOC
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
-  return get<LogMessage[]>(`/fabrics/${q(site)}/logs?${query}`);
+  return get<LogMessage[]>("/fabrics/{site}/logs", { path: { site }, query });
 };
 
 // -- port settings: name, on/off and frame size of server ports and trunks ------------------
@@ -1024,12 +1030,10 @@ export interface PortAdoption {
   changes: { device: string; port: string; netbox: PortValues; switch: PortValues }[];
 }
 export interface PortValues { description: string; enabled: boolean; frame: number | null; speed: number | null }
-const portPath = (device: string, port: string) =>
-  `/devices/${encodeURIComponent(device)}/port-settings/${port.split("/").map(encodeURIComponent).join("/")}`;
-export const fetchPortSettingsManaged = (site: string) => get<{ enabled: boolean }>(`/fabrics/${encodeURIComponent(site)}/port-settings`);
-export const fetchPortAdoption = (site: string) => get<PortAdoption>(`/fabrics/${encodeURIComponent(site)}/port-settings/adoption`);
+export const fetchPortSettingsManaged = (site: string) => get<{ enabled: boolean }>("/fabrics/{site}/port-settings", { path: { site } });
+export const fetchPortAdoption = (site: string) => get<PortAdoption>("/fabrics/{site}/port-settings/adoption", { path: { site } });
 export const setPortSettingsManaged = (site: string, enabled: boolean) =>
-  send<{ enabled: boolean; adopted: string[] }>("PUT", `/fabrics/${encodeURIComponent(site)}/port-settings/enabled`, { enabled });
+  put<{ enabled: boolean; adopted: string[] }>("/fabrics/{site}/port-settings/enabled", { path: { site }, body: { enabled } });
 // -- port protection: storm control, BPDU guard and loop detection on server ports ----------
 export type ProtectionMode = "off" | "watch" | "on";
 export type ProtectionTemplate = "server" | "hypervisor";
@@ -1042,14 +1046,14 @@ export interface ProtectionView {
 export interface ProtectionTrip {
   device: string; port: string; cause: string; state: string; detail: string; reopen: number | null; text: string;
 }
-export const fetchProtection = (site: string) => get<ProtectionView>(`/fabrics/${encodeURIComponent(site)}/protection`);
+export const fetchProtection = (site: string) => get<ProtectionView>("/fabrics/{site}/protection", { path: { site } });
 export const setProtectionMode = (site: string, mode: ProtectionMode) =>
-  send<{ mode: ProtectionMode }>("PUT", `/fabrics/${encodeURIComponent(site)}/protection/mode`, { mode });
+  put<{ mode: ProtectionMode }>("/fabrics/{site}/protection/mode", { path: { site }, body: { mode } });
 export const setPortProtection = (device: string, port: string, template: ProtectionTemplate | null) =>
-  send<{ switches: string[] }>("PUT", `/devices/${encodeURIComponent(device)}/protection/${port.split("/").map(encodeURIComponent).join("/")}`, { template });
-export const fetchPortSetting = (device: string, port: string) => get<PortSetting>(portPath(device, port));
+  put<{ switches: string[] }>("/devices/{name}/protection/{port}", { path: { name: device, port }, body: { template } });
+export const fetchPortSetting = (device: string, port: string) => get<PortSetting>("/devices/{name}/port-settings/{port}", { path: { name: device, port } });
 export const savePortSetting = (device: string, port: string, change: Partial<Pick<PortSetting, "description" | "enabled" | "frame" | "speed">>) =>
-  send<PortSetting & { switches: string[] }>("PUT", portPath(device, port), change);
+  put<PortSetting & { switches: string[] }>("/devices/{name}/port-settings/{port}", { path: { name: device, port }, body: change });
 
 // -- monitoring access: v2c, SNMPv3 readers and trap targets; passwords write-only --------
 export interface SnmpReader { auth: string; priv: string }
@@ -1068,34 +1072,34 @@ export type OverrideEntry = {
   derived: string; standard: boolean; value: unknown;
 };
 export type FabricOverrides = { imported: boolean; entries: OverrideEntry[]; misfits: Record<string, string[]> };
-export const fetchOverrides = (site: string) => get<FabricOverrides>(`/fabrics/${q(site)}/overrides`);
+export const fetchOverrides = (site: string) => get<FabricOverrides>("/fabrics/{site}/overrides", { path: { site } });
 export const previewOverride = (site: string, path: string) =>
-  post<{ patches: Record<string, string> }>(`/fabrics/${q(site)}/overrides/preview`, { path });
+  post<{ patches: Record<string, string> }>("/fabrics/{site}/overrides/preview", { path: { site }, body: { path } });
 export const makeStandard = (site: string, path: string) =>
-  send<{ path: string }>("DELETE", `/fabrics/${q(site)}/overrides/${path.split("/").map(q).join("/")}`);
+  del<{ path: string }>("/fabrics/{site}/overrides/{path}", { path: { site, path } });
 export type SwitchLogin = { enabled: boolean; domain: string; servers: string[]; key_set: boolean; accounts: { name: string; level: number }[] };
-export const fetchSwitchLogin = (site: string) => get<SwitchLogin>(`/fabrics/${q(site)}/switch-login`);
+export const fetchSwitchLogin = (site: string) => get<SwitchLogin>("/fabrics/{site}/switch-login", { path: { site } });
 export const setSwitchLogin = (site: string, body: { enabled: boolean; domain: string; servers: string[]; key?: string }) =>
-  send<SwitchLogin>("PUT", `/fabrics/${q(site)}/switch-login`, body);
+  put<SwitchLogin>("/fabrics/{site}/switch-login", { path: { site }, body });
 export const addSwitchAccount = (site: string, name: string, level: number, password: string) =>
-  send<SwitchLogin>("PUT", `/fabrics/${q(site)}/switch-accounts/${q(name)}`, { level, password });
-export const removeSwitchAccount = (site: string, name: string) => send<SwitchLogin>("DELETE", `/fabrics/${q(site)}/switch-accounts/${q(name)}`);
-export const fetchOspfAuth = (site: string) => get<OspfAuth>(`/fabrics/${q(site)}/ospf-auth`);
-export const setOspfAuth = (site: string, enabled: boolean) => send<OspfAuth>("PUT", `/fabrics/${q(site)}/ospf-auth`, { enabled });
-export const rollOspfKey = (site: string, action: "add" | "send" | "retire") => post<OspfAuth>(`/fabrics/${q(site)}/ospf-auth/roll`, { action });
-export const fetchSnmpState = (site: string) => get<SnmpSwitchState[]>(`/fabrics/${q(site)}/snmp/state`);
-export const fetchSnmpAccess = (site: string) => get<SnmpAccess>(`/fabrics/${q(site)}/snmp`);
-export const setSnmpV2c = (site: string, on: boolean) => send<SnmpAccess>("PUT", `/fabrics/${q(site)}/snmp/v2c`, { on });
+  put<SwitchLogin>("/fabrics/{site}/switch-accounts/{name}", { path: { site, name }, body: { level, password } });
+export const removeSwitchAccount = (site: string, name: string) => del<SwitchLogin>("/fabrics/{site}/switch-accounts/{name}", { path: { site, name } });
+export const fetchOspfAuth = (site: string) => get<OspfAuth>("/fabrics/{site}/ospf-auth", { path: { site } });
+export const setOspfAuth = (site: string, enabled: boolean) => put<OspfAuth>("/fabrics/{site}/ospf-auth", { path: { site }, body: { enabled } });
+export const rollOspfKey = (site: string, action: "add" | "send" | "retire") => post<OspfAuth>("/fabrics/{site}/ospf-auth/roll", { path: { site }, body: { action } });
+export const fetchSnmpState = (site: string) => get<SnmpSwitchState[]>("/fabrics/{site}/snmp/state", { path: { site } });
+export const fetchSnmpAccess = (site: string) => get<SnmpAccess>("/fabrics/{site}/snmp", { path: { site } });
+export const setSnmpV2c = (site: string, on: boolean) => put<SnmpAccess>("/fabrics/{site}/snmp/v2c", { path: { site }, body: { on } });
 export const setSnmpReader = (site: string, name: string, r: SnmpReader) =>
-  send<SnmpAccess>("PUT", `/fabrics/${q(site)}/snmp/readers/${q(name)}`, r);
-export const deleteSnmpReader = (site: string, name: string) => send<SnmpAccess>("DELETE", `/fabrics/${q(site)}/snmp/readers/${q(name)}`);
+  put<SnmpAccess>("/fabrics/{site}/snmp/readers/{name}", { path: { site, name }, body: r });
+export const deleteSnmpReader = (site: string, name: string) => del<SnmpAccess>("/fabrics/{site}/snmp/readers/{name}", { path: { site, name } });
 export const setSnmpPasswords = (site: string, name: string, auth: string, priv: string) =>
-  send<{ reader: string; stored: boolean }>("PUT", `/fabrics/${q(site)}/snmp/readers/${q(name)}/passwords`, { auth, priv });
+  put<{ reader: string; stored: boolean }>("/fabrics/{site}/snmp/readers/{name}/passwords", { path: { site, name }, body: { auth, priv } });
 export const setSnmpTrap = (site: string, name: string, t: SnmpTrap) =>
-  send<SnmpAccess>("PUT", `/fabrics/${q(site)}/snmp/traps/${q(name)}`, t);
-export const deleteSnmpTrap = (site: string, name: string) => send<SnmpAccess>("DELETE", `/fabrics/${q(site)}/snmp/traps/${q(name)}`);
-export const copySnmpAccess = (site: string, source: string) => post<SnmpAccess>(`/fabrics/${q(site)}/snmp/copy`, { source });
-export const fetchPasswordJob = (id: number) => get<DeployJob>(`/snmp-password-jobs/${id}`);
+  put<SnmpAccess>("/fabrics/{site}/snmp/traps/{name}", { path: { site, name }, body: t });
+export const deleteSnmpTrap = (site: string, name: string) => del<SnmpAccess>("/fabrics/{site}/snmp/traps/{name}", { path: { site, name } });
+export const copySnmpAccess = (site: string, source: string) => post<SnmpAccess>("/fabrics/{site}/snmp/copy", { path: { site }, body: { source } });
+export const fetchPasswordJob = (id: number) => get<DeployJob>("/snmp-password-jobs/{job_id}", { path: { job_id: id } });
 export const fetchPasswordJobs = () => get<DeployJob[]>("/snmp-password-jobs");
-export const requestPasswordJob = (site: string, readers: string[]) => post<{ id: number }>("/snmp-password-jobs", { site, readers });
-export const approvePasswordJob = (id: number) => post<{ id: number }>(`/snmp-password-jobs/${id}/approve`);
+export const requestPasswordJob = (site: string, readers: string[]) => post<{ id: number }>("/snmp-password-jobs", { body: { site, readers } });
+export const approvePasswordJob = (id: number) => post<{ id: number }>("/snmp-password-jobs/{job_id}/approve", { path: { job_id: id } });
