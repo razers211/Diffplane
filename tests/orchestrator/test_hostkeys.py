@@ -183,12 +183,19 @@ def test_runner_checks_the_pin_before_connecting(tmp_path):
 
     annet = runner(tmp_path)
     annet.before_connect = before_connect
-    run(annet.gen("leaf1"))
-    run(annet.diff("leaf1"))
-    run(annet.patch("leaf1"))
-    run(annet.deploy("leaf1"))
-    with pytest.raises(AnnetError, match="no pinned"):
-        run(annet.diff("unpinned"))
+
+    async def every():   # one event loop: the runner's workers belong to it
+        try:
+            await annet.gen("leaf1")
+            await annet.diff("leaf1")
+            await annet.patch("leaf1")
+            await annet.deploy("leaf1")
+            with pytest.raises(AnnetError, match="no pinned"):
+                await annet.diff("unpinned")
+        finally:
+            await annet.close()
+
+    run(every())
     assert calls == ["leaf1", "leaf1", "leaf1", "unpinned"]   # not for gen: it connects to nothing
 
 

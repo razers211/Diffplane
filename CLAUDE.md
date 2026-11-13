@@ -90,8 +90,14 @@ Custom Annet rules live in `rulebook/` (module `rulebook.texts`), each file star
 `%inherit_from=annet.rulebook.texts.huawei`. Every rule has a patch test in `tests/rulebook/`
 that runs Annet's patching with a CE6881H hardware view.
 
-`annet gen/diff/patch` exit 0 even when a device fails; `orchestrator/annet.py` treats any
-unlabelled section, "No devices found" or an ERROR log line as a failure.
+Annet runs in a pool of worker processes (`orchestrator/annet_worker.py`, at most 8): each loads
+Annet, the generators and the rulebook once and runs Annet's own command functions, results handed
+back as data. Annet succeeds even when a device fails, so `orchestrator/annet.py` treats a failed
+result, a result for another device, "No devices found" or an ERROR log record as a failure. A
+worker that times out is killed with its gnetcli server; one started before `generators/` or
+`rulebook/` changed is replaced. Each run carries the platform's current settings.
+`tests/orchestrator/test_annet_worker.py` runs each command with the pinned Annet: rerun it before
+changing Annet's version.
 
 ## Orchestrator
 

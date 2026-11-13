@@ -1,14 +1,20 @@
-"""Run Annet as a subprocess.
+"""Run Annet for the orchestrator, in a pool of worker processes (orchestrator/annet_worker.py).
 
-A subprocess keeps Annet's process-wide state (connectors, generator imports) out of
-the API process and lets long runs be cancelled. It runs in the repository root (the
-container's /app, or ANNET_WORKDIR) so the `generators` package named in the Annet
-context is importable.
+A worker loads Annet, the generators and the rulebook once and runs one command at a time through
+Annet's own command functions, handing results back as data: no text is parsed, and no start-up
+cost is paid per run. Keeping Annet out of the API process keeps its process-wide state
+(connectors, generator imports) out of it and lets a stuck run be killed: a worker that times out
+is killed with its gnetcli server and replaced. A worker started before generators/ or rulebook/
+changed is replaced before its next run, so a changed generator applies without a restart.
+Workers run in the repository root (the container's /app, or ANNET_WORKDIR) so the `generators`
+package named in the Annet context is importable.
 """
 
 import asyncio
+import json
 import os
 import re
+import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -23,12 +29,16 @@ TRANSCRIPT_TAIL = 30
 
 DEVICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
-# Commands that reach a switch through gnetcli. Each Annet process starts its own gnetcli_server, by
+# Commands that reach a switch through gnetcli. Each run starts its own gnetcli_server, by
 # default on the fixed 127.0.0.1:50051, so two at once failed ("bind: address already in use").
 # deploy/annet/context.yml gives each server a free port of its own instead (port 0),
 # so runs may overlap; PARALLEL bounds how many at once.
 CONNECTING = ("diff", "patch", "deploy", "show")
-PARALLEL = 8   # Annet processes connecting to switches at once (each about 90 MB at its peak)
+PARALLEL = 8   # runs connecting to switches at once (each worker about 90 MB at its peak)
+WORKERS = PARALLEL   # worker processes at most, connecting or not
+IDLE_SECONDS = 600   # an idle worker is stopped after this
+REPLY_LIMIT = 256 * 1024 * 1024   # one reply line (a running config is a few hundred KB)
+CODE_DIRS = ("generators", "rulebook")   # a change here replaces the workers started before it
 
 
 class AnnetError(Exception):
@@ -41,7 +51,7 @@ class AnnetRunner:
         deploy_timeout: float = 600.0, logs_dir: Path | None = None,
         before_connect: Callable[[str], Awaitable[None]] | None = None,
     ):
-        self.command = command or [sys.executable, "-m", "annet"]
+        self.command = command or [sys.executable, "-m", "orchestrator.annet_worker"]
         self.cwd = cwd or Path(os.environ.get("ANNET_WORKDIR", ".")).resolve()
         self.timeout = timeout
         self.deploy_timeout = deploy_timeout
@@ -50,6 +60,8 @@ class AnnetRunner:
         # orchestrator checks its SSH host key is pinned (orchestrator/hostkeys.py).
         self.before_connect = before_connect
         self._gnetcli = asyncio.Semaphore(PARALLEL)   # switch-connecting runs at once (CONNECTING)
+        self._workers = asyncio.Semaphore(WORKERS)    # taken after _gnetcli, never before it
+        self._idle: list[_Worker] = []
 
     async def _connecting(self, device: str) -> None:
         self._check(device)
@@ -73,13 +85,12 @@ class AnnetRunner:
         """`annet show current`: the device's running config, fetched over SSH (pinned host key).
         It holds secrets: callers parse it in memory and never store or return it (import)."""
         await self._connecting(device)
-        stdout, stderr = await self._run("show", "current", device)
-        _raise_on_annet_errors("show current", device, stderr)
-        sections = parse_sections(stdout)
-        for label, body in sections:
-            if label != f"{device}.cfg":
+        reply = await self._run("show", "current", device)
+        _raise_on_annet_errors("show current", device, reply)
+        for label, _body, failed in reply["items"]:
+            if failed or label != f"{device}.cfg":
                 raise AnnetError(f"annet show current failed for {label}")   # body may hold secrets: not shown
-        return "".join(body for _, body in sections)
+        return "".join(body for _, body, _ in reply["items"])
 
     async def patch(self, device: str, generators: list[str] | None = None) -> str:
         """`annet patch`: the commands a deploy would send. Empty when nothing to do."""
@@ -87,22 +98,22 @@ class AnnetRunner:
         output = await self._labelled("patch", device, ".patch", "--no-progress", *_gens(generators))
         return output.strip("\n") + "\n" if output.strip() else ""
 
-    async def deploy(self, device: str, generators: list[str] | None = None, excluded: str | None = None) -> str:
-        """`annet deploy` without its interactive confirmation: the approval happened in the GUI."""
+    async def deploy(self, device: str, generators: list[str] | None = None, excluded: str | None = None) -> None:
+        """`annet deploy` without its interactive confirmation: the approval happened in the GUI.
+        Annet checks the diff is empty afterwards; anything left is a failure."""
         await self._connecting(device)
         started = time.time()
         try:
-            stdout, stderr = await self._run(
+            reply = await self._run(
                 "deploy", "--no-ask-deploy", "--no-progress", "--no-label", "--no-color", *_gens(generators),
                 *(["-G", excluded] if excluded else []), device, timeout=self.deploy_timeout,
             )
-            _raise_on_annet_errors("deploy", device, stderr)
+            _raise_on_annet_errors("deploy", device, reply)
         except AnnetError as exc:
             # The device's error alone does not say which command it rejected.
             if transcript := deploy_transcript(self.logs_dir, device, started):
                 raise AnnetError(f"{exc}\n\nlast lines of the deploy transcript:\n{transcript}") from exc
             raise
-        return stdout
 
     async def commands(self, device: str, ip: str, steps: list) -> list[str]:
         """Send switch commands outside a config patch (orchestrator/switch_cli.py) through a gnetcli
@@ -129,47 +140,97 @@ class AnnetRunner:
             raise AnnetError(f"invalid device name: {device!r}")
 
     async def _labelled(self, command: str, device: str, suffix: str, *options: str) -> str:
-        """Run a command that prints labelled sections and return the device's section.
+        """Run a command that gives labelled results and return the device's.
 
-        Annet exits 0 even when a device fails: the failure is printed as a section
-        labelled with the bare device name, and "No devices found" only goes to the log.
-        Both must be errors here; read as empty output they would mean "no changes".
+        Annet succeeds even when a device fails: the failure is a result labelled with the bare
+        device name, and "No devices found" only goes to the log. Both must be errors here;
+        read as empty output they would mean "no changes".
         """
-        stdout, stderr = await self._run(command, "--no-color", *options, device)
-        _raise_on_annet_errors(command, device, stderr)
-        sections = parse_sections(stdout)
-        for label, body in sections:
-            if label != f"{device}{suffix}":
+        reply = await self._run(command, "--no-color", *options, device)
+        _raise_on_annet_errors(command, device, reply)
+        for label, body, failed in reply["items"]:
+            if failed or label != f"{device}{suffix}":
                 raise AnnetError(f"annet {command} failed for {label}:\n{body.strip()[-2000:]}")
-        return "".join(body for _, body in sections)
+        return "".join(body for _, body, _ in reply["items"])
 
-    async def _run(self, *args: str, timeout: float | None = None) -> tuple[str, str]:
+    async def _run(self, *args: str, timeout: float | None = None) -> dict:
         if args[0] in CONNECTING:
             async with self._gnetcli:
-                return await self._spawn(*args, timeout=timeout)
-        return await self._spawn(*args, timeout=timeout)
+                return await self._call(list(args), timeout)
+        return await self._call(list(args), timeout)
 
-    async def _spawn(self, *args: str, timeout: float | None = None) -> tuple[str, str]:
-        # Exact host filter: "leaf1" must not also match "leaf10".
-        env = {**os.environ, "NETBOX_EXACT_HOST_FILTER": "true"}
+    async def _call(self, argv: list[str], timeout: float | None) -> dict:
+        """One command on a free worker: {"code", "items": [[label, text, failed]], "errors"}."""
+        async with self._workers:
+            worker = await self._take()
+            # Exact host filter: "leaf1" must not also match "leaf10". The environment goes with
+            # each run, so a setting changed in the platform applies to the next one.
+            request = {"argv": argv, "env": {**os.environ, "NETBOX_EXACT_HOST_FILTER": "true"}}
+            try:
+                with measure(f"annet-{argv[0]}"):
+                    worker.process.stdin.write(json.dumps(request).encode() + b"\n")
+                    await worker.process.stdin.drain()
+                    line = await asyncio.wait_for(worker.process.stdout.readline(), timeout or self.timeout)
+                if not line:
+                    raise AnnetError(f"annet {argv[0]} failed: the worker stopped "
+                                     f"(exit code {await worker.process.wait()})")
+                reply = json.loads(line)
+            except asyncio.TimeoutError:
+                # Kill it with its gnetcli server: a stuck run blocked later ones.
+                await worker.kill()
+                raise AnnetError(f"annet {argv[0]} timed out after {timeout or self.timeout:.0f}s") from None
+            except BaseException:
+                await worker.kill()
+                raise
+            worker.used = time.monotonic()
+            self._idle.append(worker)
+        if reply["code"] != 0:
+            raise AnnetError(f"annet {argv[0]} failed: " + "\n".join(reply["errors"])[-2000:])
+        return reply
+
+    async def _take(self) -> "_Worker":
+        """An idle worker on the current code, else a new one; stale and long-idle ones are stopped."""
+        code, now = _code_version(self.cwd), time.monotonic()
+        keep = []
+        for worker in self._idle:
+            if worker.code == code and now - worker.used < IDLE_SECONDS and worker.process.returncode is None:
+                keep.append(worker)
+            else:
+                await worker.kill()
+        self._idle = keep
+        if self._idle:
+            return self._idle.pop()
         process = await asyncio.create_subprocess_exec(
-            *self.command, *args,
-            cwd=self.cwd,
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            *self.command, cwd=self.cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,   # Annet's own log can quote configs: errors come in the reply
+            start_new_session=True, limit=REPLY_LIMIT,
         )
-        try:
-            with measure(f"annet-{args[0]}"):
-                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout or self.timeout)
-        except asyncio.TimeoutError:
-            # Kill it: a stuck annet/gnetcli process blocked later runs.
-            process.kill()
-            await process.wait()
-            raise AnnetError(f"annet {args[0]} timed out after {timeout or self.timeout:.0f}s")
-        if process.returncode != 0:
-            raise AnnetError(f"annet {args[0]} failed: {stderr.decode(errors='replace').strip()[-2000:]}")
-        return stdout.decode(), stderr.decode(errors="replace")
+        return _Worker(process, code)
+
+    async def close(self) -> None:
+        for worker in self._idle:
+            await worker.kill()
+        self._idle = []
+
+
+class _Worker:
+    def __init__(self, process: asyncio.subprocess.Process, code: tuple):
+        self.process, self.code, self.used = process, code, time.monotonic()
+
+    async def kill(self) -> None:
+        """The worker and everything it started (its gnetcli server), in its own process group."""
+        if self.process.returncode is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        await self.process.wait()
+
+
+def _code_version(root: Path) -> tuple:
+    """Changes when a file of the generators or the rulebook changes, is added or removed."""
+    files = [p for d in CODE_DIRS for p in (root / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    return len(files), max((p.stat().st_mtime_ns for p in files), default=0)
 
 
 def deploy_transcript(logs_dir: Path, device: str, since: float) -> str:
@@ -184,27 +245,10 @@ def deploy_transcript(logs_dir: Path, device: str, since: float) -> str:
     return "\n".join(lines[-TRANSCRIPT_TAIL:])
 
 
-LABEL = re.compile(r"^# -{20} (.+) -{20}$")
-
-
-def parse_sections(stdout: str) -> list[tuple[str, str]]:
-    """Split Annet's labelled output into (label, body). Text outside any section is an error."""
-    sections: list[tuple[str, list[str]]] = []
-    for line in stdout.splitlines(keepends=True):
-        match = LABEL.match(line.rstrip("\n"))
-        if match:
-            sections.append((match.group(1), []))
-        elif sections:
-            sections[-1][1].append(line)
-        elif line.strip():
-            raise AnnetError(f"unexpected annet output: {stdout.strip()[-2000:]}")
-    return [(label, "".join(body)) for label, body in sections]
-
-
-def _raise_on_annet_errors(command: str, device: str, stderr: str) -> None:
-    if "No devices found" in stderr:
+def _raise_on_annet_errors(command: str, device: str, reply: dict) -> None:
+    errors = reply["errors"]
+    if any("No devices found" in line for line in errors):
         raise AnnetError(f"annet {command}: {device} was not found in NetBox")
-    errors = [line for line in stderr.splitlines() if " ERROR " in line]
     if errors:
         raise AnnetError(f"annet {command} reported errors for {device}:\n" + "\n".join(errors[-20:]))
 

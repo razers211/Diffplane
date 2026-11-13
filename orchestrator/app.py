@@ -159,6 +159,7 @@ async def lifespan(app: FastAPI):
         await app.state.backup_scheduler.stop()
     if engine is not None:
         await engine.dispose()
+    await app.state.annet.close()
     await app.state.netbox.aclose()
     if app.state.prometheus:
         await app.state.prometheus.aclose()

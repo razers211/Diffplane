@@ -47,9 +47,9 @@ for users.
    from before is adopted at its first start. Still to do, when wanted: the audit trail and
    rollback reading document versions, and call sites naming the store instead of
    `extras/config-contexts`.
-3. **Annet as a library.** Call Annet in-process instead of as a subprocess: no parsing of its
-   output (it exits 0 when a device fails), no gnetcli port collisions, no start-up cost per run.
-   Annet stays pinned; its internal API is not stable, so this needs a test per call.
+3. **Annet as a library (done).** A pool of worker processes loads Annet once and calls its
+   command functions, results handed back as data instead of parsed from its output; a stuck
+   run is killed with its gnetcli server. Annet stays pinned; a test runs each command with it.
 4. **One typed API client for the GUI.** Generate the GUI's client from the orchestrator's
    OpenAPI schema instead of hand-written fetch helpers, so a changed endpoint fails the type
    check.
