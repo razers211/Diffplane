@@ -48,10 +48,11 @@ for users.
    Every config context moves (fabric settings, segments, routing, overrides, DC links); every
    version is kept. Phases: **(a) shadow (done)**: each config-context write is also recorded in
    the table `intent_documents`, existing fabrics are copied at start, and an alert fires when
-   the two stores differ; **(b) flip**: an admin setting makes the database the source, the
-   orchestrator publishing each document back into its config context so generators and Annet
-   are unchanged, with drafts on an in-memory copy of the documents; **(c)** the direct NetBox
-   reads and writes of intent are removed.
+   the two stores differ; **(b) flip (done)**: the admin setting "Intent documents are read
+   from" makes the database the source (allowed only while the stores agree, undone by setting it
+   back); NetBox then holds the published copy, so generators and Annet are unchanged, and
+   drafts work on a copy of the database's documents; **(c)** intent is written to the database
+   first and published from it, and the direct NetBox reads and writes of intent are removed.
 3. **Annet as a library.** Call Annet in-process instead of as a subprocess: no parsing of its
    output (it exits 0 when a device fails), no gnetcli port collisions, no start-up cost per run.
    Annet stays pinned; its internal API is not stable, so this needs a test per call.

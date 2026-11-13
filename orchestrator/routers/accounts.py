@@ -7,7 +7,8 @@ from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Request, Re
 from pydantic import BaseModel
 
 from orchestrator import db, drift
-from orchestrator import alerting, images
+from orchestrator import alerting, images, intent_store
+from orchestrator.netbox import NetBoxError
 from orchestrator.access import Access
 from orchestrator.directory import Directory
 from orchestrator.first_setup import FirstSetup
@@ -115,7 +116,23 @@ async def _settings_applied(request: Request, key: str, env) -> str | None:
         request.app.state.drift.state.interval = drift.interval_from_env()
     if key.startswith("ALERT_"):
         return await alerting.apply(env)
+    if key == intent_store.SETTING and request.app.state.intent_store is not None:
+        request.app.state.intent_store.attach(request.app.state.netbox)
     return None
+
+
+async def _may_flip(request: Request, key: str, value: str) -> None:
+    """The database becomes the source of intent only while it agrees with NetBox."""
+    if key != intent_store.SETTING or value != "database":
+        return
+    try:
+        differences = await request.app.state.intent_store.compare(request.app.state.netbox)
+    except NetBoxError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if differences:
+        names = ", ".join(d["name"] for d in differences)
+        raise HTTPException(status_code=409, detail=f"NetBox and the platform database differ on {names}: "
+                            "python -m orchestrator.intent_store check lists them, backfill copies what the database lacks")
 
 
 @router.get("/settings", dependencies=[LOGIN, ADMIN])
@@ -127,6 +144,7 @@ async def list_settings(settings: PlatformSettings = Depends(get_settings)) -> d
 @router.put("/settings/{key}", dependencies=[LOGIN, ADMIN])
 async def set_setting(key: str, request: Request, value: str = Body(embed=True), user: str = Depends(current_user),
                       settings: PlatformSettings = Depends(get_settings)) -> dict:
+    await _may_flip(request, key, value)
     try:
         await settings.set(key, value, user)
     except ValueError as exc:

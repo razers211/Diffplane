@@ -57,12 +57,18 @@ views (topology, health, control plane, capacity).
 - Fabric-wide settings (NTP, SNMP, gateway MAC, ...) in the config context `fabric-<site>`
   under `fabric`; routing intent and other documents are config contexts written only by the
   orchestrator.
-- Intent documents in the platform database (code redesign step 2, shadow phase): every
-  config-context write through the live NetBox client (and the seed's) is also kept as a new
-  version in the table `intent_documents`, every version kept (`orchestrator/intent_store.py`).
-  NetBox stays the source until the flip; `/metrics` exports `fabric_intent_store_differences`
-  and the alert `FabricIntentStoreDiffers` fires on any difference. The orchestrator copies every
-  context the database lacks at start; `python -m orchestrator.intent_store check|backfill`.
+- Intent documents in the platform database (code redesign step 2): every config-context
+  write through the live NetBox client (and the seed's) is also kept as a new version in the
+  table `intent_documents`, every version kept (`orchestrator/intent_store.py`). The admin
+  setting `INTENT_SOURCE` says where the platform reads intent: `netbox` (default; the
+  orchestrator copies every context the database lacks at start) or `database` (allowed only
+  while the stores agree; every `find` of config contexts is then answered from the database,
+  NetBox holds the published copy generators read, and a write the database could not record is
+  an error). Writes still go to NetBox first in both modes. `/metrics` exports
+  `fabric_intent_store_differences` and the alert `FabricIntentStoreDiffers` fires on any
+  difference; `python -m orchestrator.intent_store check|backfill|republish` (republish: NetBox
+  made equal to the database, only while the database is the source). Code keeps reading and
+  writing `extras/config-contexts` through the NetBox client, by name only.
 - Allocation: NetBox "next available" calls for IPs and prefixes. Never compute free addresses
   ourselves.
 

@@ -39,9 +39,10 @@ async def seed(path: str, force: bool = False) -> int:
     engine = None
     if settings.database_url:   # the seed's config-context writes are kept in the database too
         from orchestrator import db
-        from orchestrator.intent_store import IntentStore
+        from orchestrator.intent_store import IntentStore, saved_source
         engine = db.make_engine(settings.database_url, pooled=False)
-        netbox.on_context_write = IntentStore(db.make_sessionmaker(engine)).hook()
+        sessions = db.make_sessionmaker(engine)
+        IntentStore(sessions).attach(netbox, await saved_source(sessions))
     try:
         report = await Seeder(netbox, fabric).run()
     finally:

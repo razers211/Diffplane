@@ -66,6 +66,10 @@ class NetBoxClient:
         # async (name, context or None when deleted): told of every config-context write
         # (orchestrator/intent_store.py). A failure there is logged; the NetBox write stands.
         self.on_context_write = None
+        # async (this client) -> the config contexts as the platform database has them: set when the
+        # database is the source of intent. Reads of config contexts then never ask NetBox, which
+        # holds the published copy, and a write the database did not record is an error.
+        self.context_reads = None
 
     async def status(self) -> NetBoxStatus:
         # /api/status/ requires authentication when LOGIN_REQUIRED is on (the
@@ -89,6 +93,10 @@ class NetBoxClient:
 
     async def find(self, endpoint: str, **filters) -> list[dict]:
         """GET all objects at `endpoint` (e.g. "dcim/devices") matching `filters`, following pagination."""
+        if endpoint == CONTEXTS and self.context_reads is not None:
+            if set(filters) - {"name"}:
+                raise NetBoxError(f"config contexts are read by name only, not {sorted(filters)}")
+            return [c for c in await self.context_reads(self) if filters.get("name") in (None, c["name"])]
         if timing.shared.get() and (cut := await self._from_lists(endpoint, filters)) is not None:
             return copy.deepcopy(cut)
         return await self._find(endpoint, filters, True)
@@ -154,8 +162,17 @@ class NetBoxClient:
             return
         try:
             await self.on_context_write(name, context)
-        except Exception as exc:   # the shadow must never fail a NetBox write; compare shows the gap
+        except Exception as exc:
+            if self.context_reads is not None:   # the database is the source: the caller must know
+                raise NetBoxError(f"{name} was published to NetBox but not saved in the platform database "
+                                  f"({type(exc).__name__}: {exc}); python -m orchestrator.intent_store republish "
+                                  "puts NetBox back") from exc
+            # shadow: never fail a NetBox write; compare shows the gap
             print(f"intent store: {name} not recorded: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    async def published_contexts(self) -> list[dict]:
+        """The config contexts NetBox itself holds, whichever store is the source."""
+        return await self._find(CONTEXTS, {}, True)
 
     async def allocate_ip(self, prefix_id: int, data: dict) -> dict:
         """Create an IP address from the next available one in the prefix (NetBox picks it)."""

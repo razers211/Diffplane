@@ -204,6 +204,26 @@ Prometheus scrapes the orchestrator's `/metrics` with the bearer token `METRICS_
 re-seed) until the diff is empty. If NetBox is right, prepare and approve a deploy; the
 patch puts the switch back.
 
+## Where intent is read from
+
+Intent documents (fabric settings, segments, routing, overrides, DC links) are NetBox config
+contexts, and every version of each is also kept in the platform database. Admin › Settings ›
+**Intent documents are read from** chooses the source:
+
+- **netbox** (the default): the platform reads NetBox; the database follows.
+- **database**: the platform reads the database; NetBox holds the published copy the generators
+  read. The switch is refused while the two differ, and going back to netbox is always allowed.
+
+```sh
+sudo docker compose exec orchestrator python -m orchestrator.intent_store check      # lists differences
+sudo docker compose exec orchestrator python -m orchestrator.intent_store backfill   # copies what the database lacks
+sudo docker compose exec orchestrator python -m orchestrator.intent_store republish  # database is the source: NetBox made equal to it
+```
+
+After switching to **database**, run a diff of every fabric: it must show what it showed before.
+If the alert `FabricIntentStoreDiffers` fires afterwards, `check` names the documents and
+`republish` repairs NetBox's copy.
+
 ## Alerts
 
 Prometheus evaluates three rules (`deploy/prometheus/alerts.yml`) and sends firing alerts
