@@ -28,6 +28,7 @@ generator keeps owning it, until a verified deploy of that switch has removed it
 import ipaddress
 import re
 
+from orchestrator import documents
 from orchestrator.fabric_ntp import _context
 from orchestrator.segments import L3_VNI_OFFSET, SegmentError, Segments, _cf, _ref_id, context_name
 
@@ -42,7 +43,7 @@ def empty() -> dict:
 
 
 async def document(nb) -> dict:
-    context = await nb.find_one("extras/config-contexts", name=CONTEXT)
+    context = await documents.find(nb, CONTEXT)
     return {**empty(), **(((context or {}).get("data") or {}).get(CONTEXT) or {})}
 
 
@@ -53,13 +54,7 @@ async def _save(nb, doc: dict) -> None:
     retired_sites = {d["site"]["id"] for d in await nb.find("dcim/devices") if d["name"] in doc["retired"] and d.get("site")}
     sites = sorted(set(sites) | retired_sites)
     data = {CONTEXT: doc}
-    existing = await nb.find_one("extras/config-contexts", name=CONTEXT)
-    if existing is None:
-        await nb.create("extras/config-contexts", {
-            "name": CONTEXT, "is_active": True, "sites": sites, "data": data,
-            "description": "DC links between fabrics, written by the orchestrator; do not edit"})
-    else:
-        await nb.update("extras/config-contexts", existing["id"], {"data": data, "sites": sites})
+    await documents.put(nb, CONTEXT, data, sites)
 
 
 def owned(doc: dict) -> dict[str, dict[str, set[str]]]:
@@ -242,7 +237,7 @@ async def delete_link(nb, name: str) -> None:
 
 
 async def _segments(nb, fabric: str) -> dict[int, dict]:
-    context = await nb.find_one("extras/config-contexts", name=context_name(fabric))
+    context = await documents.find(nb, context_name(fabric))
     return {int(v): s for v, s in (((context or {}).get("data") or {}).get("segments") or {}).items()}
 
 

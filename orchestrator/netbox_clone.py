@@ -8,6 +8,7 @@ NetBox does (orchestrator/memory_netbox.py).
 
 import itertools
 
+from orchestrator import documents
 from orchestrator.memory_netbox import FakeNetBox
 
 # Parents before children, so a copy is complete at every step (the order is only for readers).
@@ -15,7 +16,7 @@ ENDPOINTS = (
     "dcim/manufacturers", "dcim/device-types", "dcim/device-roles", "dcim/sites", "dcim/locations",
     "dcim/racks", "ipam/rirs", "ipam/asns", "extras/tags", "extras/custom-fields", "ipam/vrfs",
     "ipam/prefixes", "dcim/devices", "dcim/interfaces", "ipam/ip-addresses", "dcim/cables", "vpn/l2vpns",
-    "extras/config-contexts",
+    documents.ENDPOINT,
 )
 # Rendered-only fields: the in-memory NetBox computes its own.
 _DROP = {"url", "display", "display_url", "link_peers", "link_peers_type", "connected_endpoints",

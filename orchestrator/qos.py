@@ -13,6 +13,7 @@ marked. A mark on an M-LAG trunk is written for both leaves of the pair, as segm
 """
 
 from generators.qos import MARKS
+from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
 from orchestrator.segments import SegmentError, Segments, _ref_id, context_name
 
@@ -51,7 +52,7 @@ async def set_enabled(nb, fabric: str, enabled: bool) -> dict:
 async def set_segment(nb, fabric: str, vni: int, mark: str | None) -> dict:
     """Mark everything entering the segment's bridge domain (None: no mark, hosts' DSCP trusted)."""
     doc = await document(nb, fabric)
-    context = await nb.find_one("extras/config-contexts", name=context_name(fabric))
+    context = await documents.find(nb, context_name(fabric))
     if str(vni) not in (((context or {}).get("data") or {}).get("segments") or {}):
         raise SegmentError(f"no segment {vni} in fabric {fabric}")
     segments = {k: v for k, v in doc["segments"].items() if k != str(vni)}

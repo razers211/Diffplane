@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from orchestrator import documents
 from orchestrator.routing_intent import DeviceRouting, status_of
 
 MANAGEMENT_VPN = "_management_vpn_"
@@ -484,7 +485,7 @@ class RoutingImporter:
     async def exclusions(self, fabric: str, device: str) -> Exclusions:
         from orchestrator.routing_intent import vpns_on
 
-        context = await self.nb.find_one("extras/config-contexts", name=f"fabric-{fabric}")
+        context = await documents.find(self.nb, f"fabric-{fabric}")
         settings = ((context or {}).get("data") or {}).get("fabric") or {}
         pool, pip = settings.get("loopback_prefix"), settings.get("pip_prefix")
         all_services, segments = await self.store.fabric_state(fabric)

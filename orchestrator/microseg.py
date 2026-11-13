@@ -20,6 +20,7 @@ import ipaddress
 import re
 
 from generators.microsegmentation import PROTOCOLS, contract_rules
+from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
 from orchestrator.segments import SEGMENT_NAME, SegmentError, context_name
 
@@ -46,7 +47,7 @@ async def document(nb, fabric: str) -> dict:
 
 async def _routed(nb, fabric: str) -> dict[int, dict]:
     """The fabric's routed segments as the segments context publishes them: {vni: entry}."""
-    context = await nb.find_one("extras/config-contexts", name=context_name(fabric))
+    context = await documents.find(nb, context_name(fabric))
     segments = ((context or {}).get("data") or {}).get("segments") or {}
     return {int(vni): entry for vni, entry in segments.items() if entry.get("routing")}
 
@@ -205,7 +206,7 @@ async def get(nb, fabric: str) -> dict:
 async def sync(nb, fabric: str, segments: dict) -> None:
     """Give every routed segment without an EPG its ID (called by each segment publish, with the
     `segments` it publishes)."""
-    context = await nb.find_one("extras/config-contexts", name=f"fabric-{fabric}")
+    context = await documents.find(nb, f"fabric-{fabric}")
     stored = (((context or {}).get("data") or {}).get("fabric") or {}).get(KEY)
     if stored is None:   # never set up in this fabric: nothing to number yet (set_mode does it)
         return
@@ -226,7 +227,7 @@ async def set_mode(nb, fabric: str, mode: str) -> dict:
         raise SegmentError(f"mode {mode!r}: off, learn or enforce")
     doc = await document(nb, fabric)
     await _save(nb, fabric, {**doc, "mode": mode})
-    context = await nb.find_one("extras/config-contexts", name=context_name(fabric))
+    context = await documents.find(nb, context_name(fabric))
     await sync(nb, fabric, ((context or {}).get("data") or {}).get("segments") or {})
     return {"mode": mode}
 
@@ -336,7 +337,7 @@ async def delete_contract(nb, fabric: str, source: int, destination: int) -> Non
 async def restore(nb, fabric: str, doc: dict) -> None:
     """Rollback: the document as at the rollback point, then IDs for segments routed since."""
     await _save(nb, fabric, {**empty(), **doc})
-    context = await nb.find_one("extras/config-contexts", name=context_name(fabric))
+    context = await documents.find(nb, context_name(fabric))
     await sync(nb, fabric, ((context or {}).get("data") or {}).get("segments") or {})
 
 

@@ -10,6 +10,7 @@ A fabric with a YAML in seed/fabrics comes back at the next seed: the plan says 
 
 from pathlib import Path
 
+from orchestrator import documents
 from orchestrator.routing_intent import status_of
 from orchestrator.segments import SegmentError, _cf, _ref_id
 
@@ -72,9 +73,9 @@ async def delete(nb, slug: str, confirm: str) -> dict:
     if vrf is not None and await nb.find("ipam/vrfs", id=vrf["id"]):
         await nb.delete("ipam/vrfs", vrf["id"])
     for name in CONTEXTS:
-        context = await nb.find_one("extras/config-contexts", name=f"{name}-{slug}")
+        context = await documents.find(nb, f"{name}-{slug}")
         if context is not None:
-            await nb.delete("extras/config-contexts", context["id"])
+            await documents.remove(nb, context)
     for device in devices:
         await nb.delete("dcim/devices", device["id"])          # its ports and their addresses go with it
     for rack in await nb.find("dcim/racks", site_id=site["id"]):

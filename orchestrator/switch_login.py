@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from orchestrator import documents
 from orchestrator import redact
 from orchestrator.db import Setting
 from orchestrator.netbox import NetBoxClient
@@ -72,7 +73,7 @@ async def _save(sessions, site: str, key: str, user: str) -> None:
 
 
 async def _context(nb: NetBoxClient, site: str) -> tuple[dict, dict]:
-    context = await nb.find_one("extras/config-contexts", name=f"fabric-{site}")
+    context = await documents.find(nb, f"fabric-{site}")
     if context is None:
         raise SegmentError(f"no fabric {site!r} (seed it first)")
     return context, ((context.get("data") or {}).get("fabric") or {}).get("switch_login") or {}
@@ -97,8 +98,7 @@ async def _accounts(nb: NetBoxClient, site: str) -> tuple[dict, dict]:
 
 async def _write_accounts(nb: NetBoxClient, context: dict, held: dict) -> None:
     data = dict(context.get("data") or {})
-    await nb.update("extras/config-contexts", context["id"],
-                    {"data": {**data, "fabric": {**data["fabric"], "local_accounts": held}}})
+    await documents.save(nb, context, {**data, "fabric": {**data["fabric"], "local_accounts": held}})
 
 
 def _platform_logins() -> set[str]:
@@ -183,5 +183,5 @@ async def set_login(nb: NetBoxClient, sessions, site: str, enabled: bool, domain
     else:
         return await get(nb, site)
     data = dict(context.get("data") or {})
-    await nb.update("extras/config-contexts", context["id"], {"data": {**data, "fabric": {**data["fabric"], "switch_login": login}}})
+    await documents.save(nb, context, {**data, "fabric": {**data["fabric"], "switch_login": login}})
     return await get(nb, site)

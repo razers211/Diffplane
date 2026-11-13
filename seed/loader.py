@@ -8,6 +8,7 @@ prefixes are always allocated with NetBox's "next available" endpoints.
 import ipaddress
 from dataclasses import dataclass, field
 
+from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 from seed.model import Fabric, LeafPair, Link, interface_type
 from seed import ports
@@ -255,7 +256,7 @@ class Seeder:
         )
         self._ids["site"] = site["id"]
         data = _with_asn(f.services.config_context(), f.asn, f.loopback_prefix, f.pip_prefix)
-        existing = await self.nb.find_one("extras/config-contexts", name=f"fabric-{f.slug}")
+        existing = await documents.find(self.nb, f"fabric-{f.slug}")
         if existing is not None:
             # NTP, SNMP and the gateway MAC are set in the GUI
             # once the fabric exists: the YAML's values only seed a new fabric, re-seeding keeps the GUI's.
@@ -270,7 +271,7 @@ class Seeder:
                     and current.get("gateway_pair"):
                 data["fabric"]["gateway_pair"] = current["gateway_pair"]
         await self._ensure(
-            "extras/config-contexts",
+            documents.ENDPOINT,
             {"name": f"fabric-{f.slug}"},
             {
                 "name": f"fabric-{f.slug}",   # description and is_active: the intent store's, on publishing

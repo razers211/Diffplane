@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from generators.ospf_auth import KEYCHAIN
+from orchestrator import documents
 from orchestrator import redact
 from orchestrator.db import Setting
 from orchestrator.netbox import NetBoxClient
@@ -57,7 +58,7 @@ async def _save(sessions, site: str, keys: dict[str, str], user: str) -> None:
 
 
 async def _context(nb: NetBoxClient, site: str) -> tuple[dict, dict]:
-    context = await nb.find_one("extras/config-contexts", name=f"fabric-{site}")
+    context = await documents.find(nb, f"fabric-{site}")
     if context is None:
         raise SegmentError(f"no fabric {site!r} (seed it first)")
     return context, ((context.get("data") or {}).get("fabric") or {}).get("ospf_auth") or {}
@@ -65,7 +66,7 @@ async def _context(nb: NetBoxClient, site: str) -> tuple[dict, dict]:
 
 async def _write(nb: NetBoxClient, context: dict, auth: dict) -> None:
     data = dict(context.get("data") or {})
-    await nb.update("extras/config-contexts", context["id"], {"data": {**data, "fabric": {**data["fabric"], "ospf_auth": auth}}})
+    await documents.save(nb, context, {**data, "fabric": {**data["fabric"], "ospf_auth": auth}})
 
 
 def stage(auth: dict) -> str:

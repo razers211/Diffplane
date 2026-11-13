@@ -11,6 +11,7 @@ written, and the seed never touches it.
 import ipaddress
 import re
 
+from orchestrator import documents
 from orchestrator.fabric_build import FabricBuilder
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError
@@ -41,7 +42,7 @@ def address_plan(supernet: str) -> dict[str, str]:
 async def proposed_mac(netbox: NetBoxClient) -> str:
     """A locally administered gateway MAC no other fabric uses (east took 0200-00fa-0001)."""
     used = set()
-    for context in await netbox.find("extras/config-contexts"):
+    for context in await documents.every(netbox):
         mac = (((context.get("data") or {}).get("fabric") or {}).get("gateway_mac"))
         if mac:
             used.add(mac)
@@ -103,7 +104,7 @@ async def create(netbox: NetBoxClient, settings: dict, switches: dict, imported:
     for site in await netbox.find("dcim/sites"):
         if site["slug"] == fabric.slug or (site.get("name") or "").lower() == fabric.name.lower():
             raise SegmentError(f"a site named {site.get('name') or site['slug']} already exists")
-    if await netbox.find("extras/config-contexts", name=f"fabric-{fabric.slug}"):
+    if await documents.find(netbox, f"fabric-{fabric.slug}"):
         raise SegmentError(f"fabric-{fabric.slug} already exists")
     result = await FabricBuilder(netbox, fabric.slug, new=fabric, imported=imported).add(switches)
     return {"site": fabric.slug, **result}

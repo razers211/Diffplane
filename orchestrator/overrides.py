@@ -9,6 +9,7 @@ to go to (the management network, things left alone on a switch) or needs a chan
 import asyncio
 from dataclasses import dataclass
 
+from orchestrator import documents
 from orchestrator.redact import redact
 from orchestrator.segments import SegmentError
 
@@ -86,11 +87,8 @@ def check(document: dict) -> None:
         raise SegmentError(f"unknown overrides: {', '.join(unknown)}")
 
 
-CONTEXTS = "extras/config-contexts"
-
-
 async def _context(nb, site: str) -> dict:
-    context = await nb.find_one(CONTEXTS, name=f"overrides-{site}")
+    context = await documents.find(nb, f"overrides-{site}")
     if context is None:
         raise SegmentError(f"{site} keeps nothing as found: the platform built it, or an import found nothing to keep")
     return context
@@ -125,13 +123,13 @@ def _find(path: str) -> tuple[str, str | None, Override]:
 
 
 async def view(nb, site: str) -> dict:
-    context = await nb.find_one(CONTEXTS, name=f"overrides-{site}")
+    context = await documents.find(nb, f"overrides-{site}")
     return {"imported": context is not None, "entries": entries(_document(context)),
             "misfits": ((context or {}).get("data") or {}).get("misfits") or {}}
 
 
 async def _write(nb, context: dict, document: dict) -> None:
-    await nb.update(CONTEXTS, context["id"], {"data": {**context["data"], "overrides": document}})
+    await documents.save(nb, context, {**context["data"], "overrides": document})
 
 
 async def put(nb, site: str, path: str, value) -> dict:
@@ -175,6 +173,6 @@ async def preview(nb, annet, site: str, path: str) -> dict[str, str]:
 
 
 async def restore(nb, site: str, document: dict) -> None:
-    context = await nb.find_one(CONTEXTS, name=f"overrides-{site}")
+    context = await documents.find(nb, f"overrides-{site}")
     if context is not None:
         await _write(nb, context, document)

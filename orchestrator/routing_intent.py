@@ -29,6 +29,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from generators.fabric import segment_vpn
+from orchestrator import documents
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,62}")
 COMMUNITY = re.compile(r"\d{1,5}:\d{1,5}")
@@ -511,22 +512,18 @@ class RoutingStore:
 
     async def load(self, fabric: str) -> RoutingDocument:
         await self._site(fabric)
-        context = await self.nb.find_one("extras/config-contexts", name=context_name(fabric))
+        context = await documents.find(self.nb, context_name(fabric))
         return load((context or {}).get("data"))
 
     async def save(self, fabric: str, document: RoutingDocument) -> None:
         site = await self._site(fabric)
         name = context_name(fabric)
-        existing = await self.nb.find_one("extras/config-contexts", name=name)
+        existing = await documents.find(self.nb, name)
         data = document.data()
         if existing is None:
-            await self.nb.create("extras/config-contexts", {
-                "name": name, "is_active": True, "sites": [site["id"]], "data": data,
-                "description": f"{fabric} routing intent (BGP, policies, filters, statics, OSPF); "
-                               "written by the orchestrator only",
-            })
+            await documents.create(self.nb, name, data, [site["id"]])
         elif existing.get("data") != data:
-            await self.nb.update("extras/config-contexts", existing["id"], {"data": data})
+            await documents.save(self.nb, existing, data)
 
     async def rename_vpn(self, fabric: str, old: str, new: str) -> list[str]:
         """A segment renamed: intent that names its VPN instance follows. Retired objects
@@ -616,7 +613,7 @@ class RoutingStore:
 
     async def gateways(self, fabric: str) -> set[str] | None:
         """A centralized fabric's gateway pair, or None for a symmetric fabric."""
-        context = await self.nb.find_one("extras/config-contexts", name=f"fabric-{fabric}")
+        context = await documents.find(self.nb, f"fabric-{fabric}")
         settings = (((context or {}).get("data") or {}).get("fabric") or {})
         if settings.get("architecture") != "centralized":
             return None

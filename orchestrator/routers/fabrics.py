@@ -6,6 +6,7 @@ import asyncio
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 
+from orchestrator import documents
 from orchestrator.annet import AnnetError, AnnetRunner
 from orchestrator import db, deploys, segments as segs
 from orchestrator import overrides
@@ -26,7 +27,7 @@ router = APIRouter()
 async def list_fabrics(netbox: NetBoxClient = Depends(get_netbox), access: Access = Depends(get_access)) -> list[dict]:
     """Every fabric (a NetBox site with a seeded fabric context), for the GUI's fabric picker."""
     try:
-        found, sites = await asyncio.gather(netbox.find("extras/config-contexts"), netbox.find("dcim/sites"))
+        found, sites = await asyncio.gather(documents.every(netbox), netbox.find("dcim/sites"))
         contexts = {c["name"]: c for c in found}
     except NetBoxError as exc:
         raise HTTPException(status_code=503, detail=str(exc))

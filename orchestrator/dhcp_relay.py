@@ -12,6 +12,7 @@ on each gateway leaf with one /32 from the fabric's `relay loopbacks` pool.
 
 import ipaddress
 
+from orchestrator import documents
 from orchestrator.segments import SegmentError, _cf, _ref_id, display_name
 
 MAX_SERVERS = 8
@@ -21,7 +22,7 @@ MARK = "relay loopback of "     # the interface description that says a loopback
 
 
 async def _context(nb, fabric: str) -> dict:
-    context = await nb.find_one("extras/config-contexts", name=f"fabric-{fabric}")
+    context = await documents.find(nb, f"fabric-{fabric}")
     return ((context or {}).get("data") or {}).get("fabric") or {}
 
 

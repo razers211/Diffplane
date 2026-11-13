@@ -15,6 +15,7 @@ import ipaddress
 import re
 from dataclasses import dataclass, field
 
+from orchestrator import documents
 from orchestrator.annet import PARALLEL
 from orchestrator.checks import Model, _net, _tables, vpn_of
 
@@ -442,7 +443,7 @@ async def load(nb, fabric: str) -> tuple[Fabric, list[str]]:
     store = RoutingStore(nb)
     (services, segments), document, gateways, devices, kept = await asyncio.gather(
         store.fabric_state(fabric), store.load(fabric), store.gateways(fabric), nb.find("dcim/devices", site=fabric),
-        nb.find_one("extras/config-contexts", name=f"overrides-{fabric}"))
+        documents.find(nb, f"overrides-{fabric}"))
     # an imported fabric's own names
     scheme = (((kept or {}).get("data") or {}).get("overrides") or {}).get("segments") or {}
     segments = [{**s, **({"vrf": v} if (v := (scheme.get(str(s["vni"])) or {}).get("vrf")) else {})} for s in segments]

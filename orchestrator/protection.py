@@ -17,6 +17,7 @@ or a firewall's or ISP's port or trunk (those are never protected).
 import asyncio
 
 from generators.protection import MODES, TEMPLATES
+from orchestrator import documents
 from orchestrator import port_settings
 from orchestrator.fabric_ntp import _context, _update_fabric
 from orchestrator.segments import SegmentError, Segments, _ref_id
@@ -58,7 +59,7 @@ async def _refusal(nb, device: dict, iface: dict, reason: str | None) -> str | N
 
 async def _vlan_trunks(nb, device: dict) -> set[str]:
     fabric = (device.get("site") or {}).get("slug")
-    overrides = await nb.find_one("extras/config-contexts", name=f"overrides-{fabric}")
+    overrides = await documents.find(nb, f"overrides-{fabric}")
     devices = ((((overrides or {}).get("data") or {}).get("overrides") or {}).get("devices") or {})
     return set((devices.get(device["name"]) or {}).get("vlan_trunks") or {})
 

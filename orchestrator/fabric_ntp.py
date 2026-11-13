@@ -9,6 +9,7 @@ import asyncio
 import ipaddress
 import re
 
+from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError
 
@@ -16,7 +17,7 @@ VPN_NAME = re.compile(r"[A-Za-z0-9_.-]{1,31}")
 
 
 async def _context(nb: NetBoxClient, site: str) -> dict:
-    context = await nb.find_one("extras/config-contexts", name=f"fabric-{site}")
+    context = await documents.find(nb, f"fabric-{site}")
     if context is None:
         raise SegmentError(f"no fabric {site!r} (seed it first)")
     return context
@@ -46,7 +47,7 @@ async def set_ntp(nb: NetBoxClient, site: str, servers: list[str], vpn_instance:
     fabric["ntp_servers"] = cleaned
     if vpn_instance:
         fabric["ntp_vpn_instance"] = vpn_instance
-    await nb.update("extras/config-contexts", context["id"], {"data": {**data, "fabric": fabric}})
+    await documents.save(nb, context, {**data, "fabric": fabric})
     return {"servers": cleaned, "vpn_instance": vpn_instance}
 
 
@@ -57,7 +58,7 @@ async def _update_fabric(nb: NetBoxClient, site: str, change: dict, drop: tuple[
     context = await _context(nb, site)
     data = dict(context.get("data") or {})
     fabric = {k: v for k, v in (data.get("fabric") or {}).items() if k not in drop}
-    await nb.update("extras/config-contexts", context["id"], {"data": {**data, "fabric": {**fabric, **change}}})
+    await documents.save(nb, context, {**data, "fabric": {**fabric, **change}})
 
 
 async def set_snmp(nb: NetBoxClient, site: str, location: str, contact: str) -> dict:

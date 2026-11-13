@@ -21,6 +21,7 @@ An M-LAG trunk's settings are written on both switches of its pair (off on both)
 import asyncio
 import re
 
+from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
 from seed.ports import is_copper
 from orchestrator.segments import MLAG_TAG, PEER_LINK_TAG, UNNUMBERED_TAG, SegmentError, Segments, _cf, _ref_id
@@ -52,7 +53,7 @@ async def _excluded(nb, fabric: str) -> dict[str, dict[str, str]]:
     DCI uplinks and ports carrying the management network (an import's `management`)."""
     from orchestrator import dci
 
-    overrides, links = await asyncio.gather(nb.find_one("extras/config-contexts", name=f"overrides-{fabric}"),
+    overrides, links = await asyncio.gather(documents.find(nb, f"overrides-{fabric}"),
                                             dci.document(nb))
     found: dict[str, dict[str, str]] = {}
     devices = ((((overrides or {}).get("data") or {}).get("overrides") or {}).get("devices") or {})

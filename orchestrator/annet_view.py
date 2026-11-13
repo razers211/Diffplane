@@ -21,6 +21,7 @@ from annet.generators import compile_acl_text, run_partial_generators
 from annet.types import GeneratorPartialRunArgs
 
 from generators import get_generators
+from orchestrator import documents
 
 
 class StubStorage:
@@ -116,7 +117,7 @@ def devices_from_netbox(nb, slug: str) -> list[StubDevice]:
         names = {d["id"]: d["name"] for d in await nb.find("dcim/devices")}
         # The fabric's config contexts as NetBox merges them for its devices: fabric settings
         # (seed), segments and services (orchestrator), routing intent (orchestrator).
-        contexts = {c["name"]: c["data"] for c in nb.objects.get("extras/config-contexts", {}).values()}
+        contexts = {c["name"]: c["data"] for c in nb.objects.get(documents.ENDPOINT, {}).values()}
         context = {}
         for name in (f"fabric-{fabric.slug}", f"segments-{fabric.slug}", f"routing-{fabric.slug}",
                      f"overrides-{fabric.slug}"):

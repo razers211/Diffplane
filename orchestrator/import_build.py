@@ -12,6 +12,7 @@ import_preview.py) and, later, the real fabric.
 import ipaddress
 import re
 
+from orchestrator import documents
 from orchestrator import fabric_new
 from orchestrator.fabric_import import ImportError_, ImportPlan
 from orchestrator.overrides import check as check_overrides
@@ -152,10 +153,8 @@ async def build(netbox, plan: ImportPlan, name: str, pools: dict[str, str] | Non
     slug = result["site"]
     site = await netbox.find_one("dcim/sites", slug=slug)
     if plan.overrides:
-        await netbox.create("extras/config-contexts", {
-            "name": f"{OVERRIDES}-{slug}", "is_active": True, "sites": [site["id"]],
-            "description": f"{name}: values its switches use where the platform would derive others (import)",
-            "data": {OVERRIDES: plan.overrides, "misfits": plan.misfits}})
+        await documents.create(netbox, f"{OVERRIDES}-{slug}",
+                               {OVERRIDES: plan.overrides, "misfits": plan.misfits}, [site["id"]])
     await tenants(nb, plan, slug)
     if configs:
         await routing_intent(netbox, plan, slug, configs)

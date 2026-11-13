@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 
 from generators.fabric import VPN_NAME_MAX, segment_vpn
+from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 
 MAX_ID = 16777215  # 24-bit VNI; also the bridge-domain ID range used here
@@ -141,9 +142,9 @@ class Segments:
         name = name.strip()
         if not 1 <= vni <= MAX_L2_VNI:
             raise SegmentError(f"VNI must be 1-{MAX_L2_VNI} (its L3 VNI is VNI + {L3_VNI_OFFSET:,})")
-        context = await self.nb.find_one("extras/config-contexts", name=f"fabric-{fabric}")
+        context = await documents.find(self.nb, f"fabric-{fabric}")
         asn = (((context or {}).get("data") or {}).get("fabric") or {}).get("asn")
-        overrides = await self.nb.find_one("extras/config-contexts", name=f"overrides-{fabric}")
+        overrides = await documents.find(self.nb, f"overrides-{fabric}")
         own_rt = ((((overrides or {}).get("data") or {}).get("overrides") or {}).get("segments") or {}).get(str(vni), {})
         if asn is not None and asn > 65535 and vni > 65535 and not own_rt.get("l2_rt"):
             # Route targets are <ASN>:<VNI>: a 4-byte ASN leaves 2 bytes for the VNI;
@@ -252,18 +253,15 @@ class Segments:
         await microseg.sync(self.nb, fabric, segments)
         data = {"segments": segments, "services": services}
         name = context_name(fabric)
-        existing = await self.nb.find_one("extras/config-contexts", name=name)
+        existing = await documents.find(self.nb, name)
         if existing is None:
-            await self.nb.create("extras/config-contexts", {
-                "name": name, "is_active": True, "sites": [site["id"]], "data": data,
-                "description": f"{fabric} segments, derived from its L2VPNs by the orchestrator; do not edit",
-            })
+            await documents.create(self.nb, name, data, [site["id"]])
         elif existing.get("data") != data:
-            await self.nb.update("extras/config-contexts", existing["id"], {"data": data})
+            await documents.save(self.nb, existing, data)
         # The pre-fabric global context would apply to every fabric's devices.
-        legacy = await self.nb.find_one("extras/config-contexts", name=LEGACY_CONTEXT)
+        legacy = await documents.find(self.nb, LEGACY_CONTEXT)
         if legacy is not None:
-            await self.nb.delete("extras/config-contexts", legacy["id"])
+            await documents.remove(self.nb, legacy)
 
     async def _adopt_legacy(self) -> None:
         """Segments from before fabrics: give them the fabric of their attachments."""
@@ -450,7 +448,7 @@ class Segments:
         """Ports each switch keeps as VLAN trunks (an import's overrides). VRP refuses an
         L2 sub-interface for a VLAN its main port already passes ("the VLAN has been configured on
         interface Eth-Trunk1", a lab test), so such a port carries no segments."""
-        context = await self.nb.find_one("extras/config-contexts", name=f"overrides-{fabric}")
+        context = await documents.find(self.nb, f"overrides-{fabric}")
         devices = ((((context or {}).get("data") or {}).get("overrides") or {}).get("devices") or {})
         return {name: set(values.get("vlan_trunks") or {}) for name, values in devices.items()}
 

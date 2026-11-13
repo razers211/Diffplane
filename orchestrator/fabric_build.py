@@ -18,6 +18,7 @@ import ipaddress
 import re
 from types import SimpleNamespace
 
+from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError
 from seed.loader import POOLS, SeedError, Seeder
@@ -64,7 +65,7 @@ class FabricBuilder(Seeder):
         await seed_ports.refresh(self.nb)   # layouts learned from switches
         site, context, vrf = await asyncio.gather(
             self.nb.find_one("dcim/sites", slug=self.slug),
-            self.nb.find_one("extras/config-contexts", name=f"fabric-{self.slug}"),
+            documents.find(self.nb, f"fabric-{self.slug}"),
             self.nb.find_one("ipam/vrfs", name=f"fabric-{self.slug}"))
         if site is None or context is None or vrf is None:
             raise SegmentError(f"no seeded fabric {self.slug!r}")
@@ -393,7 +394,7 @@ class FabricBuilder(Seeder):
         if new_gateways is not None and self.new is None:
             data = dict(self.context.get("data") or {})
             data["fabric"] = {**(data.get("fabric") or {}), "gateway_pair": new_gateways}
-            await self.nb.update("extras/config-contexts", self.context["id"], {"data": data})
+            await documents.save(self.nb, self.context, data)
             self.report.add(f"update extras/config-contexts fabric-{self.slug}: gateway_pair {'+'.join(new_gateways)}")
         for n, address in management.items():
             await Lifecycle(self.nb).activate(n, address)

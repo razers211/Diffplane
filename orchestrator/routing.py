@@ -21,6 +21,7 @@ import asyncio
 import ipaddress
 import re
 
+from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError, Segments, _cf, _ref_id, display_name, name_error
 
@@ -237,7 +238,7 @@ class Routing:
             return
         if not 1 <= asn <= 4294967295:
             raise SegmentError("the firewall ASN must be 1-4294967295")
-        ctx = await self.nb.find_one("extras/config-contexts", name=f"fabric-{site['slug']}")
+        ctx = await documents.find(self.nb, f"fabric-{site['slug']}")
         if asn == (((ctx or {}).get("data") or {}).get("fabric") or {}).get("asn"):
             raise SegmentError("the firewall ASN must differ from the fabric ASN (the session is eBGP)")
 
@@ -265,7 +266,7 @@ class Routing:
         await self.segments.publish(fabric)
 
     async def _bypass_vlan(self, site: dict) -> int | None:
-        ctx = await self.nb.find_one("extras/config-contexts", name=f"fabric-{site['slug']}")
+        ctx = await documents.find(self.nb, f"fabric-{site['slug']}")
         return (((ctx or {}).get("data") or {}).get("fabric") or {}).get("mlag", {}).get("bypass_vlan")
 
     # -- routed segments ----------------------------------------------------------------
