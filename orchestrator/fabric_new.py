@@ -95,7 +95,8 @@ def definition(settings: dict) -> Fabric:
     return fabric
 
 
-async def create(netbox: NetBoxClient, settings: dict, switches: dict, imported: bool = False) -> dict:
+async def create(netbox: NetBoxClient, settings: dict, switches: dict, imported: bool = False,
+                 detected: dict | None = None) -> dict:
     """Check the settings and the first switches, then write the fabric and the switches.
     `imported`: read from its switches (orchestrator/import_build.py)."""
     fabric = definition(settings)
@@ -106,5 +107,5 @@ async def create(netbox: NetBoxClient, settings: dict, switches: dict, imported:
             raise SegmentError(f"a site named {site.get('name') or site['slug']} already exists")
     if await documents.find(netbox, f"fabric-{fabric.slug}"):
         raise SegmentError(f"fabric-{fabric.slug} already exists")
-    result = await FabricBuilder(netbox, fabric.slug, new=fabric, imported=imported).add(switches)
+    result = await FabricBuilder(netbox, fabric.slug, new=fabric, imported=imported).add(switches, detected)
     return {"site": fabric.slug, **result}

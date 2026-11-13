@@ -78,6 +78,12 @@ async def read_import(import_id: str, imports: imp.Imports = Depends(get_imports
     return await _import_call(imports.read(import_id))
 
 
+@router.post("/imports/{import_id}/detect", dependencies=[LOGIN, OPERATE])
+async def detect_import(import_id: str, imports: imp.Imports = Depends(get_imports)) -> dict:
+    """New fabric and Add switches: read each approved switch's model and ports over NETCONF."""
+    return await _import_call(imports.detect(import_id))
+
+
 @router.post("/imports/{import_id}/preview", dependencies=[LOGIN, OPERATE])
 async def preview_import(import_id: str, body: ImportChoices, imports: imp.Imports = Depends(get_imports)) -> dict:
     """The fabric the switches give, and the patch each would get; nothing is written."""

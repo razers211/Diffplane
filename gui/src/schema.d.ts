@@ -3140,6 +3140,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/imports/{import_id}/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Detect Import
+         * @description New fabric and Add switches: read each approved switch's model and ports over NETCONF.
+         */
+        post: operations["detect_import_imports__import_id__detect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/imports/{import_id}/preview": {
         parameters: {
             query?: never;
@@ -3864,6 +3884,8 @@ export interface components {
              * @default []
              */
             links: components["schemas"]["NewLink"][];
+            /** Detect */
+            detect?: string | null;
         };
         /** NewTrunk */
         NewTrunk: {
@@ -11521,6 +11543,41 @@ export interface operations {
         };
     };
     read_import_imports__import_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: {
+                fabric_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detect_import_imports__import_id__detect_post: {
         parameters: {
             query?: never;
             header?: never;

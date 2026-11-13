@@ -386,5 +386,5 @@ def get_clickhouse(request: Request):
 
 # -- import an existing fabric ----------------------------------------------------------------
 
-def get_imports(request: Request) -> imp.Imports:
-    return request.app.state.imports
+def get_imports(request: Request) -> imp.Imports | None:
+    return getattr(request.app.state, "imports", None)   # None only in tests that never start the app

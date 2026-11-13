@@ -87,7 +87,31 @@ async def read(reader, name: str) -> Found:
     return parse(system_xml, ports_xml)
 
 
-async def _device_type(nb, model: str) -> dict:
+def read_at(host: str, keys: list[str], login: str, password: str, timeout: float = 60.0) -> Found:
+    """The same two `<get>`s on a switch not in NetBox yet (New fabric, Add switches), at `host`,
+    whose NETCONF host key must be one of `keys`, the ones an approver approved."""
+    from ncclient import manager
+    from ncclient.transport.errors import SSHUnknownHostError
+
+    from orchestrator import hostkeys
+
+    allowed = {hostkeys.md5_fingerprint(key) for key in keys}
+    try:
+        with manager.connect(host=host, port=hostkeys.NETCONF_PORT, username=login, password=password,
+                             hostkey_verify=True, unknown_host_cb=lambda _, fingerprint: fingerprint in allowed,
+                             allow_agent=False, look_for_keys=False, device_params={"name": "default"},
+                             timeout=timeout) as session:
+            system_xml, ports_xml = (session.get(filter=("subtree", s)).data_xml for s in (SYSTEM, PORTS))
+    except SSHUnknownHostError as exc:
+        raise SegmentError(f"{host}: the switch presents another NETCONF host key than the approved one") from exc
+    except SegmentError:
+        raise
+    except Exception as exc:   # transport, login, RPC errors: a message for the page
+        raise SegmentError(f"{host}: reading its model and ports failed: {type(exc).__name__}: {exc}") from exc
+    return parse(system_xml, ports_xml)
+
+
+async def device_type(nb, model: str) -> dict:
     manufacturer = await nb.find_one("dcim/manufacturers", slug=MANUFACTURER.lower())
     if manufacturer is None:
         manufacturer = await nb.create("dcim/manufacturers", {"name": MANUFACTURER, "slug": MANUFACTURER.lower()})
@@ -96,7 +120,7 @@ async def _device_type(nb, model: str) -> dict:
                                                            "slug": model.lower()})
 
 
-async def _templates(nb, device_type: dict, layout: dict[str, str]) -> None:
+async def templates(nb, device_type: dict, layout: dict[str, str]) -> None:
     """The model's ports as its device type's interface templates: exactly what the switch reported."""
     existing = {t["name"]: t for t in await nb.find("dcim/interface-templates", device_type_id=device_type["id"])}
     for name, kind in layout.items():
@@ -137,14 +161,14 @@ async def learn(nb, name: str, found: Found) -> dict:
     """Write what the switch reported: the model's layout always, the device unless blocked."""
     result = await plan(nb, name, found)
     device, interfaces = result.pop("_device"), result.pop("_interfaces")
-    device_type = await _device_type(nb, found.model)
-    await _templates(nb, device_type, found.ports)
+    dtype = await device_type(nb, found.model)
+    await templates(nb, dtype, found.ports)
     changed = bool(result["added"] or result["retyped"] or result["removed"]
                    or result["was_model"] != found.model or (found.serial and device.get("serial") != found.serial))
     if result["blocked"]:
         result["changed"] = False
     elif changed:
-        update = {"device_type": device_type["id"]} if result["was_model"] != found.model else {}
+        update = {"device_type": dtype["id"]} if result["was_model"] != found.model else {}
         if found.serial and device.get("serial") != found.serial:
             update["serial"] = found.serial
         if update:

@@ -13,6 +13,10 @@ preview -> fabric written.
    their management address and the approved pins. Deploys stay off for it
    (DEPLOY_ALLOWED_SITES); drift shows its diffs.
 
+New fabric and Add switches use the same sessions for steps 1 and 2, then `detect` reads each
+approved switch's model and ports over NETCONF (orchestrator/switch_inventory.py) so it is built
+with them; the builder pins the approved keys when it writes the switch.
+
 Sessions live in this process's memory only: the switches' outputs hold secrets and are never
 stored or returned. A restart drops them (start again).
 """
@@ -24,7 +28,7 @@ import os
 import sys
 import uuid
 
-from orchestrator import hostkeys, import_build, ssh_read
+from orchestrator import hostkeys, import_build, ssh_read, switch_inventory
 from orchestrator.fabric_import import ImportError_, assemble
 from orchestrator.import_parse import ImportParseError, parse_switch
 from orchestrator.segments import SegmentError
@@ -35,10 +39,11 @@ MAX_SWITCHES = 200
 
 
 class Imports:
-    def __init__(self, fetch=None, read=None, run_preview=None, env=os.environ):
+    def __init__(self, fetch=None, read=None, run_preview=None, env=os.environ, inventory=None):
         self.sessions: dict[str, dict] = {}
         self.fetch = fetch or hostkeys.fetch_keys
         self.reader = read or ssh_read.read_switch
+        self.inventory = inventory or switch_inventory.read_at
         self.run_preview = run_preview or _subprocess_preview
         self.env = env
 
@@ -70,6 +75,7 @@ class Imports:
                 "approved": s["pins"] is not None, "approved_by": s.get("approved_by"),
                 "sysname": s.get("sysname"), "read": s.get("outputs") is not None, "error": s.get("error"),
                 "in_netbox": s.get("in_netbox", False),
+                "detected": _detected(s["found"]) if s.get("found") else None,
             })
         return {"id": session_id, "switches": switches}
 
@@ -150,6 +156,32 @@ class Imports:
                 switch.update(outputs=None, error=f"cannot read: {exc}")
         return self.view(session_id, session)
 
+    async def detect(self, session_id: str) -> dict:
+        """New fabric and Add switches: each approved switch's model and ports, read over NETCONF
+        (`switch_inventory.read_at`) before it is placed, so any model can be built with its real ports."""
+        session = self._session(session_id)
+        if not self.login:
+            raise SegmentError("no read account (COLLECTOR_LOGIN or GNETCLI_DEV_LOGIN) is set")
+        for address, switch in session["switches"].items():
+            if switch["pins"] is None:
+                continue
+            if not switch["pins"].get(hostkeys.NETCONF_PORT):
+                switch.update(found=None, error="NETCONF (port 830) does not answer: a switch's model and ports "
+                                                "are read over NETCONF only")
+                continue
+            try:
+                found = await asyncio.to_thread(self.inventory, address.split("/")[0],
+                                                switch["pins"][hostkeys.NETCONF_PORT], self.login, self.password)
+                switch.update(found=found, error=None)
+            except SegmentError as exc:
+                switch.update(found=None, error=str(exc))
+        return self.view(session_id, session)
+
+    def detected(self, session_id: str) -> dict[str, dict]:
+        """{management address: {"found": Found, "pins": {port: keys}}} of the switches detected."""
+        session = self._session(session_id)
+        return {a: {"found": s["found"], "pins": s["pins"]} for a, s in session["switches"].items() if s.get("found")}
+
     def _request(self, session: dict, choices: dict) -> dict:
         read = {a: s["outputs"] for a, s in session["switches"].items() if s.get("outputs") is not None}
         missing = [a for a, s in session["switches"].items() if s.get("outputs") is None]
@@ -206,6 +238,11 @@ class Imports:
     def drop(self, session_id: str) -> None:
         self._session(session_id)
         del self.sessions[session_id]
+
+
+def _detected(found: switch_inventory.Found) -> dict:
+    return {"model": found.model, "version": found.version, "patch": found.patch, "serial": found.serial,
+            "ports": found.ports}
 
 
 async def _subprocess_preview(request: dict, module: str = "orchestrator.import_preview") -> dict:

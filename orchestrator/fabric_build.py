@@ -18,7 +18,7 @@ import ipaddress
 import re
 from types import SimpleNamespace
 
-from orchestrator import documents
+from orchestrator import documents, hostkeys, switch_inventory
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError
 from seed.loader import POOLS, SeedError, Seeder
@@ -47,6 +47,7 @@ class FabricBuilder(Seeder):
         self.new = new
         self.imported = imported
         self.pools: set[str] = set()
+        self.layouts: dict[str, dict[str, str]] = {}   # model -> ports, as detected switches of it reported
 
     def _fresh(self) -> None:
         f = self.new
@@ -99,13 +100,27 @@ class FabricBuilder(Seeder):
         if await self.nb.find("dcim/devices", name=name):
             raise SegmentError(f"device name {name!r} is already used (names are unique across fabrics)")
 
-    @staticmethod
-    def _model(model: str) -> list[str]:
-        ports = ports_of(model)
+    def _model(self, model: str) -> list[str]:
+        ports = list(self.layouts.get(model) or ports_of(model))
         if not ports:
-            raise SegmentError(f"model {model!r} has no known port layout (add a first switch of it with its management "
-                               f"address, or by ZTP or import, so its ports are read); known: {', '.join(seed_ports.known_models())}")
+            raise SegmentError(f"model {model!r} has no known port layout (detect the switch from its management "
+                               f"address so its ports are read, or add it by ZTP or import); "
+                               f"known: {', '.join(seed_ports.known_models())}")
         return ports
+
+    def _detected(self, name: str, model: str, address: str | None, detected: dict) -> dict | None:
+        """The detected switch a new one is (by its management address): its model must be the one
+        given, and every detected switch of a model must report the same ports."""
+        hit = next((d for a, d in detected.items() if address and a.split("/")[0] == address.split("/")[0]), None)
+        if hit is None:
+            return None
+        found = hit["found"]
+        if found.model != model:
+            raise SegmentError(f"{name} ({address}) reports model {found.model}, not {model}")
+        if self.layouts.get(model, found.ports) != found.ports:
+            raise SegmentError(f"two detected {model} switches report different ports: add them separately")
+        self.layouts[model] = found.ports
+        return hit
 
     async def _free_port(self, device: str, port: str) -> None:
         """A port of an existing device that a new cable may use."""
@@ -183,7 +198,7 @@ class FabricBuilder(Seeder):
                                  "links": uplinks})
         return result["changes"]
 
-    async def add(self, batch: dict) -> dict:
+    async def add(self, batch: dict, detected: dict | None = None) -> dict:
         """Several switches at once: {"spines": [{name, model, management?}],
         "pairs": [{leaves, model, role, peer_link_trunk, peer_link_members, management?: {leaf: address}}],
         "leaves": [{name, model, role, management?}] (lone leaves, no M-LAG peer),
@@ -208,11 +223,16 @@ class FabricBuilder(Seeder):
         new: dict[str, tuple[str, str]] = {}   # name -> (model, role)
         management: dict[str, str] = {}
         stock: dict[str, dict] = {}            # name -> the inventory switch it is
+        seen: dict[str, dict] = {}             # name -> its detected switch {"found", "pins"}
 
         async def name(n: str, model: str, role: str, address: str | None, serial: str | None = None) -> None:
             await self._new_name(n)
             if n in new:
                 raise SegmentError(f"{n!r} appears twice in this addition")
+            if hit := self._detected(n, model, address, detected or {}):
+                if serial:
+                    raise SegmentError(f"{n} is detected from its address: do not also pick it from the inventory")
+                seen[n] = hit
             self._model(model)
             new[n] = (model, role)
             if address:
@@ -239,12 +259,12 @@ class FabricBuilder(Seeder):
             trunk, members = self._peer_link(pair)
             for leaf in leaves:
                 for member in members:
-                    self._claim(used, leaf, member, ports_of(model))
+                    self._claim(used, leaf, member, self._model(model))
             mlag = self._mlag_trunks(pair, trunk)
             for leaf in leaves:
                 for t in mlag:
                     for member in t.members:
-                        self._claim(used, leaf, member, ports_of(model))
+                        self._claim(used, leaf, member, self._model(model))
             built_pairs.append(LeafPair(leaves=(leaves[0], leaves[1]), model=model, role=role,
                                         peer_link_trunk=trunk, peer_link_members=tuple(members), mlag_trunks=mlag))
             if pair.get("gateway"):   # a border-leaf pair as a centralized fabric's gateway pair
@@ -280,7 +300,7 @@ class FabricBuilder(Seeder):
                     await name(n, model, "spine", (pair.get("management") or {}).get(n),
                                (pair.get("inventory") or {}).get(n))
                     for member in members:
-                        self._claim(used, n, member, ports_of(model))
+                        self._claim(used, n, member, self._model(model))
             if pair.get("gateway"):
                 gateway_choices.append(sorted(names))
             mlag = self._mlag_trunks(pair, trunk)
@@ -289,7 +309,7 @@ class FabricBuilder(Seeder):
             for n in names:
                 for t in mlag:
                     for member in t.members:
-                        self._claim(used, n, member, ports_of(model))
+                        self._claim(used, n, member, self._model(model))
             built_pairs.append(LeafPair(leaves=(names[0], names[1]), model=model, role="spine",
                                         peer_link_trunk=trunk, peer_link_members=tuple(members), mlag_trunks=mlag))
         if len(gateway_choices) > 1:
@@ -322,7 +342,7 @@ class FabricBuilder(Seeder):
                 if device in new:
                     if new[device][1] not in roles:
                         raise SegmentError(f"{device!r} is not a {what}")
-                    self._claim(used, device, port, ports_of(new[device][0]))
+                    self._claim(used, device, port, self._model(new[device][0]))
                 else:
                     self._existing(device, roles, what)
                     self._claim(used, device, port)
@@ -358,6 +378,7 @@ class FabricBuilder(Seeder):
                     self.fabric = dataclasses.replace(self.new, services=dataclasses.replace(
                         self.new.services, gateway_pair=tuple(new_gateways)))
                 await self._site()
+            await self._learn_layouts()
             for model in sorted({m for m, _ in new.values()}):
                 await self._device_type(model)
             for n, (model, role) in new.items():
@@ -398,8 +419,22 @@ class FabricBuilder(Seeder):
             self.report.add(f"update extras/config-contexts fabric-{self.slug}: gateway_pair {'+'.join(new_gateways)}")
         for n, address in management.items():
             await Lifecycle(self.nb).activate(n, address)
+        for n, hit in seen.items():   # the keys an approver approved, then what the switch reported
+            await self.nb.update("dcim/devices", self._ids[n], {"custom_fields": {
+                hostkeys.FIELD: {str(port): keys for port, keys in hit["pins"].items()}}})
+            self.report.add(f"pin {n}'s host keys (approved when it was detected)")
+            await switch_inventory.learn(self.nb, n, hit["found"])
         return {"devices": list(new), "active": sorted(management), "changes": self.report.changes,
                 "gateway_pair": new_gateways}
+
+    async def _learn_layouts(self) -> None:
+        """Detected models' ports as their device types' interface templates (as switch_inventory
+        does), so the seed's steps create exactly those ports."""
+        for model, layout in sorted(self.layouts.items()):
+            await switch_inventory.templates(self.nb, await switch_inventory.device_type(self.nb, model), layout)
+            self.report.add(f"learn the ports of {model} ({len(layout)}) from the detected switch")
+        if self.layouts:
+            await seed_ports.refresh(self.nb)
 
     async def _from_inventory(self, name: str, serial: str, model: str, stock: dict[str, dict]) -> dict:
         """The inventory switch a new switch is: same model, picked once."""

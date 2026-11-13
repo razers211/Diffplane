@@ -4,12 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from orchestrator import segments as segs
-from orchestrator import fabric_build, fabric_new, inventory as inv, lifecycle as life
+from orchestrator import fabric_build, fabric_new, imports as imp, inventory as inv, lifecycle as life
 from orchestrator.auth import Accounts
 from orchestrator.netbox import NetBoxClient, NetBoxError
 from seed import ports as seed_ports
 from orchestrator.deps import (
-    current_user, get_accounts, get_lifecycle, get_netbox, INTENT_WRITE, LOGIN, OPERATE, _segment_call,
+    current_user, get_accounts, get_imports, get_lifecycle, get_netbox, INTENT_WRITE, LOGIN, OPERATE, _segment_call,
     _slug,
 )
 
@@ -111,21 +111,43 @@ class NewSwitches(BaseModel):
     leaves: list[NewSwitch] = []    # lone leaves (no M-LAG peer)
     spine_pairs: list[NewSpinePair] = []
     links: list[NewLink] = []
+    detect: str | None = None    # the session whose switches were detected (POST /imports/{id}/detect)
 
 
 @router.post("/fabrics/{site}/switches", status_code=201, dependencies=INTENT_WRITE)
 async def add_switches(site: str, body: NewSwitches, user: str = Depends(current_user),
-                       netbox: NetBoxClient = Depends(get_netbox), accounts: Accounts = Depends(get_accounts)) -> dict:
+                       netbox: NetBoxClient = Depends(get_netbox), accounts: Accounts = Depends(get_accounts),
+                       imports: imp.Imports = Depends(get_imports)) -> dict:
     """Add several switches at once: leaf pairs, lone leaves, spines and (centralized
     fabrics) spine pairs, with their links."""
     batch, text = _batch(body)
-    return await _segment_call(fabric_build.FabricBuilder(netbox, site).add(batch), accounts, user, "fabric.add-switches",
-                               f"{site} {text}")
+    detected = _detected(imports, body.detect)
+    result = await _segment_call(fabric_build.FabricBuilder(netbox, site).add(batch, detected), accounts, user,
+                                 "fabric.add-switches", f"{site} {text}")
+    _done(imports, body.detect)
+    return result
+
+
+def _detected(imports: imp.Imports | None, session: str | None) -> dict | None:
+    if session is None:
+        return None
+    if imports is None:
+        raise HTTPException(status_code=400, detail="no detect sessions here")
+    try:
+        return imports.detected(session)
+    except segs.SegmentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _done(imports: imp.Imports | None, session: str | None) -> None:
+    """The detect session ends once its switches are written (their keys are pinned)."""
+    if session is not None and session in imports.sessions:
+        imports.drop(session)
 
 
 def _batch(body: NewSwitches) -> tuple[dict, str]:
     """The builder's batch, and its audit text."""
-    batch = body.model_dump()
+    batch = body.model_dump(exclude={"detect"})
     for leaf in batch["leaves"]:
         if leaf["role"] == "spine":
             leaf["role"] = "leaf"
@@ -176,13 +198,17 @@ class NewFabric(BaseModel):
 
 @router.post("/fabrics", status_code=201, dependencies=INTENT_WRITE)
 async def create_fabric(body: NewFabric, user: str = Depends(current_user), netbox: NetBoxClient = Depends(get_netbox),
-                        accounts: Accounts = Depends(get_accounts)) -> dict:
+                        accounts: Accounts = Depends(get_accounts), imports: imp.Imports = Depends(get_imports)) -> dict:
     """A new fabric with its first switches: everything checked before the first write."""
     batch, text = _batch(body.switches)
+    detected = _detected(imports, body.switches.detect)
     s = body.settings
-    return await _segment_call(fabric_new.create(netbox, s.model_dump(), batch), accounts, user, "fabric.create",
-                               f"{s.name} asn={s.asn} {s.architecture} {','.join(f'{k}={v}' for k, v in s.prefixes.items())} "
-                               f"{text}")
+    result = await _segment_call(fabric_new.create(netbox, s.model_dump(), batch, detected=detected), accounts, user,
+                                 "fabric.create",
+                                 f"{s.name} asn={s.asn} {s.architecture} {','.join(f'{k}={v}' for k, v in s.prefixes.items())} "
+                                 f"{text}")
+    _done(imports, body.switches.detect)
+    return result
 
 
 class InventorySwitch(BaseModel):

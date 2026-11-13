@@ -12835,6 +12835,64 @@
         }
       }
     },
+    "/imports/{import_id}/detect": {
+      "post": {
+        "summary": "Detect Import",
+        "description": "New fabric and Add switches: read each approved switch's model and ports over NETCONF.",
+        "operationId": "detect_import_imports__import_id__detect_post",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "fabric_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fabric Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Detect Import Imports  Import Id  Detect Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/imports/{import_id}/preview": {
       "post": {
         "summary": "Preview Import",
@@ -14711,6 +14769,17 @@
             "type": "array",
             "title": "Links",
             "default": []
+          },
+          "detect": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detect"
           }
         },
         "type": "object",
