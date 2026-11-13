@@ -151,12 +151,12 @@ def test_runner_rejects_unsafe_names(tmp_path, name):
 
 def test_secrets_are_masked_in_returned_config(netbox, monkeypatch):
     monkeypatch.setenv("SNMP_COMMUNITY", "ANNET-TEST")
-    annet = FakeAnnet("snmp-agent community read ANNET-TEST alias ro-e9401204\nsysname leaf1\n")
+    annet = FakeAnnet("snmp-agent community read ANNET-TEST alias ro-0a1b2c3d\nsysname leaf1\n")
 
     body = client(netbox, annet).get("/devices/leaf1/config").json()
 
     assert "ANNET-TEST" not in body["config"]
-    assert "snmp-agent community read ****** alias ro-e9401204" in body["config"]
+    assert "snmp-agent community read ****** alias ro-0a1b2c3d" in body["config"]
 
 
 def test_runner_diff_arguments_and_empty_result(tmp_path):
