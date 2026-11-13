@@ -61,6 +61,22 @@ for users.
    before the switch. Measure the memory and CPU it saves first: if the gain is small, skip it.
    The orchestrator, the generators and the rulebook stay Python: Annet is a Python library.
 
+   **Measured (2026-11-13, not done for now).** Five minutes of `docker stats` every 10 s on a
+   test install, the collector polling one switch (counters every 5 s, state, control plane and
+   hardware every 25-50 s), no syslog or flow traffic:
+
+   | Service | CPU avg (max) | Memory avg | Process RSS |
+   |---|---|---|---|
+   | collector | 1.4 % (4.4 %) | 40 MiB | 60 MiB |
+   | syslog | 0.04 % (0.7 %) | 45 MiB | 57 MiB |
+   | flows (Python, beside GoFlow2's 15 MiB) | 0.7 % (5.3 %) | 53 MiB | 61 MiB |
+   | sftpd | 0 % | 24 MiB | 41 MiB |
+
+   About 160 MiB and 2 % of one core in all; a Go version might save some 100 MiB, so it is not
+   worth a rewrite now. Measure again before deciding when it matters: the collector polling a
+   real fabric (its cost grows with each switch), the flow aggregator and syslog receiver under
+   real traffic.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.
