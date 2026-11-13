@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { addSwitches, fetchBuildOptions, fetchInventory, type BuildOptions } from "./api";
+import { addSwitches, fetchBuildOptions, fetchInventory, type BuildOptions, type ImportSession } from "./api";
 import {
-  autoLinks, batchProblem, cableOn, canBeGateway, emptySwitch, inventoryChoices, leafChoices, nextNames, peerLinkChoices, portChoices, spineChoices, toBatch,
-  unpairedSpines, type Kind, type LinkDraft, type SwitchDraft,
+  autoLinks, batchProblem, cableOn, canBeGateway, emptySwitch, inventoryChoices, leafChoices, nextNames, peerLinkChoices, placeDetected, portChoices, spineChoices, toBatch,
+  unpairedSpines, withDetected, type Kind, type LinkDraft, type SwitchDraft,
 } from "./buildForm";
 import { BuildMap } from "./BuildMap";
+import { DetectSwitches } from "./DetectSwitches";
 import { useCan } from "./role";
 import { useFetch } from "./useFetch";
 
@@ -35,8 +36,8 @@ export function AddSwitches({ site }: { site: string }) {
       </div>
       <p className="muted">
         Add any number of leaf pairs, lone leaves and spines in one go. Each is modelled with its ports, cables,
-        point-to-point and loopback addresses (allocated by NetBox). Give a management address to switches that are
-        already reachable: they are added <b>active</b>, and their host keys are pinned afterwards on their device page.
+        point-to-point and loopback addresses (allocated by NetBox). Detect switches that are already reachable: they are
+        built with the model and ports they report, added <b>active</b>, and their approved host keys are pinned.
         The others are added <b>planned</b>: activate them later, or provision them with ZTP. The existing switches they
         are cabled to show the new links in their diff.
       </p>
@@ -65,12 +66,14 @@ export function AddSwitches({ site }: { site: string }) {
 }
 
 /** The switches and links of one submission; also the new-fabric wizard's switch step. */
-export function BatchForm({ prefix, opts, onSubmit, verb = "Add", blocked = null, onRemoved }: {
-  prefix: string; opts: BuildOptions; onSubmit: (batch: ReturnType<typeof toBatch>) => Promise<void>; verb?: string;
+export function BatchForm({ prefix, opts: given, onSubmit, verb = "Add", blocked = null, onRemoved }: {
+  prefix: string; opts: BuildOptions; onSubmit: (batch: ReturnType<typeof toBatch> & { detect: string | null }) => Promise<void>; verb?: string;
   onRemoved?: () => void; // a planned switch was removed from the fabric on the map
   blocked?: string | null; // why the rest of the page cannot be sent yet
 }) {
   const site = prefix;
+  const [session, setSession] = useState<ImportSession | null>(null);   // switches detected for this batch
+  const opts = withDetected(given, session);
   const model = Object.keys(opts.models)[0] ?? "";
   const [drafts, setDrafts] = useState<SwitchDraft[]>([]);
   const [links, setLinks] = useState<LinkDraft[]>([]);
@@ -131,7 +134,7 @@ export function BatchForm({ prefix, opts, onSubmit, verb = "Add", blocked = null
     setError(null);
     setBusy(true);
     try {
-      await onSubmit(toBatch(drafts, links, opts));
+      await onSubmit({ ...toBatch(drafts, links, opts), detect: session?.switches.some((s) => s.detected) ? session.id : null });
     } catch (e) {
       setError(clean(e));
     } finally {
@@ -141,6 +144,9 @@ export function BatchForm({ prefix, opts, onSubmit, verb = "Add", blocked = null
 
   return (
     <>
+      <DetectSwitches session={session} onSession={setSession}
+        names={drafts.flatMap((d) => d.names.map((n) => n.trim())).filter((n) => n && !isExisting(n))}
+        onUse={(name, s) => s.detected && setDrafts(placeDetected(drafts, name, s.address, s.detected.model))} />
       <BuildMap site={site} opts={opts} drafts={drafts} links={links} onAdd={add} onLink={cable} onStock={stock} onDrop={drop} onRemoved={onRemoved} />
       <div className="panel">
         <header>

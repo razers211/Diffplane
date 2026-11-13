@@ -27,9 +27,15 @@ hour, and from **Read from the switch** on its Settings tab. Each port gets a Ne
 from its hardware type (`Eth10GEPort` is RJ45 copper, `Eth10GFPort` an SFP+ cage, `Eth100GFPort`
 a QSFP28 cage, ...), which gives its speed and whether it takes copper speed settings.
 
+In **New fabric** and **Add switches**, a switch that already answers is **detected** before it is
+placed: its host keys are fetched, an approver compares and approves them (as in Import), and its
+model and ports are read over NETCONF (read-only). It is then built with exactly those ports,
+whatever its model, added active, and its approved keys are pinned. A switch with NETCONF off
+cannot be detected.
+
 A model's ports are kept as its NetBox device type's interface templates. So the first switch of a
-new model is added with its management address (or by ZTP or import); after that, more switches of
-that model can be planned before they exist. These models are known from the start:
+new model is detected (or added by ZTP or import); after that, more switches of that model can be
+planned before they exist. These models are known from the start:
 
 | Model | Layout | Notes |
 |---|---|---|

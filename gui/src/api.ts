@@ -763,7 +763,9 @@ export interface ImportSwitch {
   read: boolean;
   error: string | null;
   in_netbox: boolean;
+  detected: DetectedSwitch | null; // New fabric and Add switches: what the switch reported over NETCONF
 }
+export interface DetectedSwitch { model: string; version: string; patch: string; serial: string; ports: Record<string, string> }
 export interface ImportSession { id: string; switches: ImportSwitch[] }
 export interface ImportChoices {
   name: string;
@@ -794,6 +796,7 @@ export interface ImportPreview { plan?: ImportPlan; patches?: Record<string, str
 export const startImport = (addresses: string[]) => post<ImportSession>("/imports", { body: { addresses } });
 export const approveImportKeys = (id: string, address: string, keys: string[]) =>
   post<ImportSession>("/imports/{import_id}/approve", { path: { import_id: id }, body: { address, keys } });
+export const detectImport = (id: string) => post<ImportSession>("/imports/{import_id}/detect", { path: { import_id: id } });
 export const readImport = (id: string) => post<ImportSession>("/imports/{import_id}/read", { path: { import_id: id } });
 export const previewImport = (id: string, choices: ImportChoices) =>
   post<ImportPreview>("/imports/{import_id}/preview", { path: { import_id: id }, body: choices });

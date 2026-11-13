@@ -1,4 +1,4 @@
-import type { BuildOptions } from "./api";
+import type { BuildOptions, ImportSession } from "./api";
 
 // The add-switches form (several switches at once): leaf pairs, lone leaves,
 // spines and, in a centralized fabric, M-LAG spine pairs (one of them may be an existing single
@@ -237,4 +237,24 @@ export function nextNames(opts: BuildOptions, drafts: SwitchDraft[], prefix: str
     if (!taken.has(`${base}${n}`)) names.push(`${base}${n}`);
   }
   return names;
+}
+
+/** The form's options with the models of detected switches, each with the ports it reported. */
+export function withDetected(opts: BuildOptions, session: ImportSession | null): BuildOptions {
+  const found = session?.switches.flatMap((s) => (s.detected ? [s.detected] : [])) ?? [];
+  if (!found.length) return opts;
+  return { ...opts, models: { ...opts.models, ...Object.fromEntries(found.map((d) => [d.model, Object.keys(d.ports)])) } };
+}
+
+/** A detected switch placed as a new one: its address and model (a pair's model is both leaves'). */
+export function placeDetected(drafts: SwitchDraft[], name: string, address: string, model: string): SwitchDraft[] {
+  return drafts.map((d) => {
+    const j = d.names.findIndex((n) => n.trim() === name);
+    if (j < 0) return d.management.includes(address) ? { ...d, management: d.management.map((a) => (a === address ? "" : a)) } : d;
+    const changed = d.model !== model;
+    return {
+      ...d, model, management: d.management.map((a, k) => (k === j ? address : a === address ? "" : a)),
+      peerLinkMembers: changed ? [] : d.peerLinkMembers, inventory: d.inventory.map((s, k) => (k === j || changed ? "" : s)),
+    };
+  });
 }

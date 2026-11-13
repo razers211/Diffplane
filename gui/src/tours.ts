@@ -157,6 +157,7 @@ export const TOURS: Partial<Record<Route["page"], TourStep[]>> = {
     { selector: "[data-tour='new-fabric-settings']", text: "The new fabric's name, ASN and architecture. The rest is proposed for you." },
     { selector: "[data-tour='new-fabric-pools']", text: "Where its addresses come from, proposed from one private block; change any of them." },
     { selector: ".build-map", text: "Its first switches: place them on the map and cable them." },
+    { selector: "[data-tour='detect-switches']", text: "Switches that already answer: approve their host keys, then their model and ports are read from them, so any model is built with the ports it really has." },
   ],
   welcome: [
     { selector: "[data-tour='welcome-account']", text: "Done: you are the platform's first admin. Add your team's accounts when you are ready." },
@@ -194,6 +195,7 @@ export const TOURS: Partial<Record<Route["page"], TourStep[]>> = {
     { selector: "[data-tour='change-sets']", text: "Changes for a window: a draft collects your saves without changing anything now. Prepare its deploy, then approve it for a window." },
   ],
   "add-switches": [
+    { selector: "[data-tour='detect-switches']", text: "Switches that already answer: approve their host keys, then their model and ports are read from them, so any model is built with the ports it really has." },
     { selector: ".bm-tiles", text: "Click or drag what you want to add. New switches get proposed names." },
     { selector: ".build-canvas", text: "New switches appear dashed (planned) and cabled to every spine or leaf. Drag one switch onto another, or click both, for one more cable." },
     { selector: ".bm-stock", text: "Switches in stock: drag one onto a new box and it becomes that switch, with its serial and MAC." },
