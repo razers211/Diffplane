@@ -36,10 +36,18 @@ async def seed(path: str, force: bool = False) -> int:
         raise SeedError(f"deploy #{job_id} is rolling out; seed again once it finishes (or --force)")
     settings = Settings.from_env()
     netbox = NetBoxClient(settings.netbox_url, settings.netbox_token, settings.netbox_timeout)
+    engine = None
+    if settings.database_url:   # the seed's config-context writes are kept in the database too
+        from orchestrator import db
+        from orchestrator.intent_store import IntentStore
+        engine = db.make_engine(settings.database_url, pooled=False)
+        netbox.on_context_write = IntentStore(db.make_sessionmaker(engine)).hook()
     try:
         report = await Seeder(netbox, fabric).run()
     finally:
         await netbox.aclose()
+        if engine is not None:
+            await engine.dispose()
     for change in report.changes:
         print(change)
     print(f"{len(report.changes)} changes" if report.changes else "No changes.")

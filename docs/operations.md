@@ -214,6 +214,7 @@ to Alertmanager:
 | `FabricDeviceOutOfSync`     | a device has been out of sync for 5 minutes (drift is checked every 15, so a manual change alerts within about 20) |
 | `FabricDriftCheckStopped`   | no drift run started for 3 intervals, or none since the orchestrator started (for 10 minutes) |
 | `FabricCollectorDeviceDown` | every NETCONF poll of a device has failed for 5 minutes                    |
+| `FabricIntentStoreDiffers`  | an intent document differs between NetBox and the platform database for 10 minutes (`python -m orchestrator.intent_store check` lists them) |
 
 **Where alerts go:** Admin › Settings › **Alerts** (admins): *none* (the default: alerts
 are held in Alertmanager, not sent), *email* (recipients, sender, SMTP server `host:port` with

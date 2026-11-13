@@ -45,6 +45,13 @@ for users.
    platform database and keep NetBox for what it models well (devices, cables, IPAM). Drafts,
    rollback and the audit trail then read one store. Needs a migration of every existing fabric
    and a period where both stores are compared; generators keep reading the same values.
+   Every config context moves (fabric settings, segments, routing, overrides, DC links); every
+   version is kept. Phases: **(a) shadow (done)**: each config-context write is also recorded in
+   the table `intent_documents`, existing fabrics are copied at start, and an alert fires when
+   the two stores differ; **(b) flip**: an admin setting makes the database the source, the
+   orchestrator publishing each document back into its config context so generators and Annet
+   are unchanged, with drafts on an in-memory copy of the documents; **(c)** the direct NetBox
+   reads and writes of intent are removed.
 3. **Annet as a library.** Call Annet in-process instead of as a subprocess: no parsing of its
    output (it exits 0 when a device fails), no gnetcli port collisions, no start-up cost per run.
    Annet stays pinned; its internal API is not stable, so this needs a test per call.

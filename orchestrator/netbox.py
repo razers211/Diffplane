@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import sys
 from dataclasses import dataclass
 
 import httpx
@@ -21,6 +22,7 @@ ANNET_SUPPORTED_MINOR_VERSIONS = frozenset(
 # routing document) unless told not to: seconds per device list (timing log). The
 # orchestrator never reads it from a device (generators get it through Annet), so it is left out.
 RENDERS_CONTEXT = frozenset({"dcim/devices"})
+CONTEXTS = "extras/config-contexts"
 
 
 WRITES = "writes"   # in a request's read cache: how many writes it has seen
@@ -61,6 +63,9 @@ class NetBoxClient:
         self._shared: dict[tuple, tuple[float, asyncio.Future]] = {}   # see timing.shared
         self._writes = 0
         self._refreshing: set[tuple] = set()
+        # async (name, context or None when deleted): told of every config-context write
+        # (orchestrator/intent_store.py). A failure there is logged; the NetBox write stands.
+        self.on_context_write = None
 
     async def status(self) -> NetBoxStatus:
         # /api/status/ requires authentication when LOGIN_REQUIRED is on (the
@@ -128,13 +133,29 @@ class NetBoxClient:
         return found[0] if found else None
 
     async def create(self, endpoint: str, data: dict) -> dict:
-        return await self._request("POST", f"{endpoint}/", json=data)
+        created = await self._request("POST", f"{endpoint}/", json=data)
+        await self._context_written(endpoint, created["name"] if endpoint == CONTEXTS else None, created)
+        return created
 
     async def update(self, endpoint: str, object_id: int, data: dict) -> dict:
-        return await self._request("PATCH", f"{endpoint}/{object_id}/", json=data)
+        updated = await self._request("PATCH", f"{endpoint}/{object_id}/", json=data)
+        await self._context_written(endpoint, updated["name"] if endpoint == CONTEXTS else None, updated)
+        return updated
 
     async def delete(self, endpoint: str, object_id: int) -> None:
+        name = None
+        if endpoint == CONTEXTS and self.on_context_write is not None:
+            name = (await self._send("GET", f"{endpoint}/{object_id}/"))["name"]
         await self._request("DELETE", f"{endpoint}/{object_id}/")
+        await self._context_written(endpoint, name, None)
+
+    async def _context_written(self, endpoint: str, name: str | None, context: dict | None) -> None:
+        if endpoint != CONTEXTS or self.on_context_write is None or name is None:
+            return
+        try:
+            await self.on_context_write(name, context)
+        except Exception as exc:   # the shadow must never fail a NetBox write; compare shows the gap
+            print(f"intent store: {name} not recorded: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     async def allocate_ip(self, prefix_id: int, data: dict) -> dict:
         """Create an IP address from the next available one in the prefix (NetBox picks it)."""

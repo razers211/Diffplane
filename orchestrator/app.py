@@ -26,7 +26,7 @@ from orchestrator.config import Settings
 from orchestrator.migrate import upgrade
 from orchestrator.netbox import NetBoxClient, NetBoxError
 from orchestrator.prometheus import PrometheusClient
-from orchestrator import switch_inventory, timing
+from orchestrator import intent_store, switch_inventory, timing
 from orchestrator.deps import COLLECTED_MAX_AGE, _drift_report, _intent_unfrozen
 
 # Re-exported: tests override these dependencies through this module.
@@ -65,11 +65,20 @@ async def lifespan(app: FastAPI):
     app.state.backups = app.state.backup_scheduler = app.state.snapshots = None
     app.state.settings = app.state.images = app.state.upgrades = app.state.drafts = app.state.snmp_passwords = None
     app.state.events = app.state.event_watcher = app.state.rollups = app.state.anomalies = None
+    app.state.intent_store = None
     engine = None
     if settings.database_url:
         await asyncio.to_thread(upgrade, settings.database_url)
         engine = db.make_engine(settings.database_url)
         sessions = db.make_sessionmaker(engine)
+        # Intent documents: every config-context write also kept, versioned, in the database (shadow).
+        app.state.intent_store = intent_store.IntentStore(sessions)
+        app.state.netbox.on_context_write = app.state.intent_store.hook()
+        try:
+            if added := await app.state.intent_store.backfill(app.state.netbox):
+                print(f"intent store: first copy of {', '.join(added)}", file=sys.stderr, flush=True)
+        except NetBoxError as exc:   # run `python -m orchestrator.intent_store backfill` once NetBox answers
+            print(f"intent store: no backfill yet: {exc}", file=sys.stderr, flush=True)
         app.state.jobs = diff_jobs.DiffJobs(sessions, app.state.annet, app.state.netbox)
         app.state.accounts = Accounts(sessions, directory=Directory())   # AD and RADIUS sign-in
         # GUI settings over the .env defaults, before anything below reads them.

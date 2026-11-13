@@ -5,7 +5,7 @@ import os
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 
-from orchestrator import drift, jobs as diff_jobs, segments as segs
+from orchestrator import drift, intent_store, jobs as diff_jobs, segments as segs
 from orchestrator import faceplate as fp
 from orchestrator.access import Access
 from orchestrator.netbox import NetBoxClient, NetBoxError
@@ -115,4 +115,9 @@ async def metrics(
         pass
     if (anomalies := getattr(request.app.state, "anomalies", None)) is not None:
         body += anomalies.metrics()
+    if (store := getattr(request.app.state, "intent_store", None)) is not None:
+        try:
+            body += intent_store.metrics(await store.compare(netbox))
+        except NetBoxError:
+            pass
     return Response(body, media_type="text/plain; version=0.0.4")

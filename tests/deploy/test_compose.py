@@ -154,7 +154,7 @@ def test_alert_rules_owner_asked_for():
     """out of sync 5 min, drift check stopped, collector cannot poll 5 min.
     fan or power failed, temperature or optic level past its own threshold.
     BGP/EVPN and OSPF peers, M-LAG down 2 minutes, errors rising on a port in use.
-    edge-port protection acting on a port."""
+    edge-port protection acting on a port. intent documents differing between NetBox and the database."""
     rules = {r["alert"]: r for r in load_alert_rules()}
 
     assert set(rules) == {"FabricDeviceOutOfSync", "FabricDriftCheckStopped", "FabricCollectorDeviceDown",
@@ -162,7 +162,8 @@ def test_alert_rules_owner_asked_for():
                           "FabricOpticRxPower", "FabricOpticTxPower", "FabricOpticTemperature",
                           "FabricBgpPeerDown", "FabricOspfNeighbourDown", "FabricMlagHeartbeatLost",
                           "FabricMlagPeerLinkDown", "FabricInterfaceErrors",
-                          "FabricTrafficAnomaly", "FabricLinkFlapping", "FabricPortProtectionTripped"}
+                          "FabricTrafficAnomaly", "FabricLinkFlapping", "FabricPortProtectionTripped",
+                          "FabricIntentStoreDiffers"}
     for control in ("FabricBgpPeerDown", "FabricOspfNeighbourDown"):   # planned partners never alarm
         assert "fabric_planned_address" in rules[control]["expr"]
     for mlag in ("FabricMlagHeartbeatLost", "FabricMlagPeerLinkDown"):
@@ -177,7 +178,7 @@ def test_alert_rules_owner_asked_for():
 def test_alert_rules_use_metrics_the_platform_exports():
     exported = set()
     for source in ("orchestrator/drift.py", "orchestrator/faceplate.py", "orchestrator/controlplane.py", "orchestrator/anomaly.py",
-                   "collector/metrics.py"):
+                   "orchestrator/intent_store.py", "collector/metrics.py"):
         exported |= set(re.findall(r'"(fabric_[a-z_]+)"', (DEPLOY.parent / source).read_text()))
     from collector.state import COUNTERS   # named f"fabric_interface_{name}" (collector/metrics.py)
 

@@ -201,6 +201,21 @@ class ChangeSet(Base):
     steps: Mapped[list] = mapped_column(JSON, default=list)   # [{method, path, body, user, at}]
 
 
+class IntentDocument(Base):
+    """One version of an intent document (a NetBox config context: fabric settings, segments,
+    routing, overrides, DC links), kept for good (orchestrator/intent_store.py). `data` None: deleted."""
+
+    __tablename__ = "intent_documents"
+    __table_args__ = (UniqueConstraint("name", "version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    written_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    sites: Mapped[list] = mapped_column(JSON, default=list)   # the site slugs it is assigned to
+    data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
 class Event(Base):
     """A state change the event watcher saw (orchestrator/events.py), kept 90 days."""
 

@@ -57,6 +57,12 @@ views (topology, health, control plane, capacity).
 - Fabric-wide settings (NTP, SNMP, gateway MAC, ...) in the config context `fabric-<site>`
   under `fabric`; routing intent and other documents are config contexts written only by the
   orchestrator.
+- Intent documents in the platform database (code redesign step 2, shadow phase): every
+  config-context write through the live NetBox client (and the seed's) is also kept as a new
+  version in the table `intent_documents`, every version kept (`orchestrator/intent_store.py`).
+  NetBox stays the source until the flip; `/metrics` exports `fabric_intent_store_differences`
+  and the alert `FabricIntentStoreDiffers` fires on any difference. The orchestrator copies every
+  context the database lacks at start; `python -m orchestrator.intent_store check|backfill`.
 - Allocation: NetBox "next available" calls for IPs and prefixes. Never compute free addresses
   ourselves.
 
