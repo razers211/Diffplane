@@ -71,23 +71,20 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(upgrade, settings.database_url)
         engine = db.make_engine(settings.database_url)
         sessions = db.make_sessionmaker(engine)
-        # Intent documents: every config-context write also kept, versioned, in the database (shadow).
         app.state.jobs = diff_jobs.DiffJobs(sessions, app.state.annet, app.state.netbox)
         app.state.accounts = Accounts(sessions, directory=Directory())   # AD and RADIUS sign-in
         # GUI settings over the .env defaults, before anything below reads them.
         app.state.settings = PlatformSettings(sessions)
         app.state.images = images.ImageStore(sessions)   # switch software
         await app.state.settings.load()
-        # Intent documents: every config-context write also kept, versioned, in the database, which
-        # is the source of intent once INTENT_SOURCE says so (orchestrator/intent_store.py).
+        # Intent documents: the database is their source, NetBox holds the published copy.
         app.state.intent_store = intent_store.IntentStore(sessions)
-        app.state.intent_store.attach(app.state.netbox)
-        if intent_store.source() == "netbox":   # as the source, the database is not filled from its copy
-            try:
-                if added := await app.state.intent_store.backfill(app.state.netbox):
-                    print(f"intent store: first copy of {', '.join(added)}", file=sys.stderr, flush=True)
-            except NetBoxError as exc:   # run `python -m orchestrator.intent_store backfill` once NetBox answers
-                print(f"intent store: no backfill yet: {exc}", file=sys.stderr, flush=True)
+        try:
+            for line in await app.state.intent_store.start(app.state.netbox):
+                print(f"intent store: {line}", file=sys.stderr, flush=True)
+        except NetBoxError as exc:   # attached all the same, unless NetBox's contexts were never adopted
+            print(f"intent store: {exc}; python -m orchestrator.intent_store republish once NetBox answers",
+                  file=sys.stderr, flush=True)
         if problem := await alerting.apply(app.state.settings.env):   # Alertmanager's receiver from the settings
             print(f"alerts: {problem}", file=sys.stderr, flush=True)
         verifier = deploys.Verifier(app.state.annet, app.state.prometheus, app.state.netbox)

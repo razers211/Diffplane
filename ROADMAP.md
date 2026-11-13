@@ -40,19 +40,13 @@ for users.
 1. **API split by area (done).** `orchestrator/app.py` holds start-up and middleware;
    `orchestrator/deps.py` the shared dependencies; `orchestrator/routers/` the routes, in their
    original order.
-2. **Intent in the platform database.** Routing, microsegmentation, QoS, DC links, overrides and
-   SNMP are JSON documents kept in NetBox config contexts. Move them to versioned tables in the
-   platform database and keep NetBox for what it models well (devices, cables, IPAM). Drafts,
-   rollback and the audit trail then read one store. Needs a migration of every existing fabric
-   and a period where both stores are compared; generators keep reading the same values.
-   Every config context moves (fabric settings, segments, routing, overrides, DC links); every
-   version is kept. Phases: **(a) shadow (done)**: each config-context write is also recorded in
-   the table `intent_documents`, existing fabrics are copied at start, and an alert fires when
-   the two stores differ; **(b) flip (done)**: the admin setting "Intent documents are read
-   from" makes the database the source (allowed only while the stores agree, undone by setting it
-   back); NetBox then holds the published copy, so generators and Annet are unchanged, and
-   drafts work on a copy of the database's documents; **(c)** intent is written to the database
-   first and published from it, and the direct NetBox reads and writes of intent are removed.
+2. **Intent in the platform database (done).** Fabric settings, segments, routing, overrides
+   and DC links were JSON documents kept only in NetBox config contexts. The platform database
+   is now their source, every version kept (`intent_documents`); a write is recorded there
+   first, then published to NetBox, whose contexts are the copy the generators read. An install
+   from before is adopted at its first start. Still to do, when wanted: the audit trail and
+   rollback reading document versions, and call sites naming the store instead of
+   `extras/config-contexts`.
 3. **Annet as a library.** Call Annet in-process instead of as a subprocess: no parsing of its
    output (it exits 0 when a device fails), no gnetcli port collisions, no start-up cost per run.
    Annet stays pinned; its internal API is not stable, so this needs a test per call.

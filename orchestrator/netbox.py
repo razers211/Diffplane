@@ -1,7 +1,6 @@
 import asyncio
 import copy
 import json
-import sys
 from dataclasses import dataclass
 
 import httpx
@@ -63,13 +62,10 @@ class NetBoxClient:
         self._shared: dict[tuple, tuple[float, asyncio.Future]] = {}   # see timing.shared
         self._writes = 0
         self._refreshing: set[tuple] = set()
-        # async (name, context or None when deleted): told of every config-context write
-        # (orchestrator/intent_store.py). A failure there is logged; the NetBox write stands.
-        self.on_context_write = None
-        # async (this client) -> the config contexts as the platform database has them: set when the
-        # database is the source of intent. Reads of config contexts then never ask NetBox, which
-        # holds the published copy, and a write the database did not record is an error.
-        self.context_reads = None
+        # The intent store (orchestrator/intent_store.py), once attached: config contexts are then
+        # read from and written to the platform database, which publishes them to NetBox. Without
+        # it (read-only services, no platform database) they are NetBox's own.
+        self.intent = None
 
     async def status(self) -> NetBoxStatus:
         # /api/status/ requires authentication when LOGIN_REQUIRED is on (the
@@ -93,10 +89,10 @@ class NetBoxClient:
 
     async def find(self, endpoint: str, **filters) -> list[dict]:
         """GET all objects at `endpoint` (e.g. "dcim/devices") matching `filters`, following pagination."""
-        if endpoint == CONTEXTS and self.context_reads is not None:
+        if endpoint == CONTEXTS and self.intent is not None:
             if set(filters) - {"name"}:
-                raise NetBoxError(f"config contexts are read by name only, not {sorted(filters)}")
-            return [c for c in await self.context_reads(self) if filters.get("name") in (None, c["name"])]
+                raise NetBoxError(f"intent documents are read by name only, not {sorted(filters)}")
+            return await self.intent.find(self, filters.get("name"))
         if timing.shared.get() and (cut := await self._from_lists(endpoint, filters)) is not None:
             return copy.deepcopy(cut)
         return await self._find(endpoint, filters, True)
@@ -141,37 +137,22 @@ class NetBoxClient:
         return found[0] if found else None
 
     async def create(self, endpoint: str, data: dict) -> dict:
-        created = await self._request("POST", f"{endpoint}/", json=data)
-        await self._context_written(endpoint, created["name"] if endpoint == CONTEXTS else None, created)
-        return created
+        if endpoint == CONTEXTS and self.intent is not None:
+            return await self.intent.create(self, data)
+        return await self._request("POST", f"{endpoint}/", json=data)
 
     async def update(self, endpoint: str, object_id: int, data: dict) -> dict:
-        updated = await self._request("PATCH", f"{endpoint}/{object_id}/", json=data)
-        await self._context_written(endpoint, updated["name"] if endpoint == CONTEXTS else None, updated)
-        return updated
+        if endpoint == CONTEXTS and self.intent is not None:
+            return await self.intent.update(self, object_id, data)
+        return await self._request("PATCH", f"{endpoint}/{object_id}/", json=data)
 
     async def delete(self, endpoint: str, object_id: int) -> None:
-        name = None
-        if endpoint == CONTEXTS and self.on_context_write is not None:
-            name = (await self._send("GET", f"{endpoint}/{object_id}/"))["name"]
+        if endpoint == CONTEXTS and self.intent is not None:
+            return await self.intent.delete(self, object_id)
         await self._request("DELETE", f"{endpoint}/{object_id}/")
-        await self._context_written(endpoint, name, None)
-
-    async def _context_written(self, endpoint: str, name: str | None, context: dict | None) -> None:
-        if endpoint != CONTEXTS or self.on_context_write is None or name is None:
-            return
-        try:
-            await self.on_context_write(name, context)
-        except Exception as exc:
-            if self.context_reads is not None:   # the database is the source: the caller must know
-                raise NetBoxError(f"{name} was published to NetBox but not saved in the platform database "
-                                  f"({type(exc).__name__}: {exc}); python -m orchestrator.intent_store republish "
-                                  "puts NetBox back") from exc
-            # shadow: never fail a NetBox write; compare shows the gap
-            print(f"intent store: {name} not recorded: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     async def published_contexts(self) -> list[dict]:
-        """The config contexts NetBox itself holds, whichever store is the source."""
+        """The config contexts NetBox itself holds: the published copy of the intent documents."""
         return await self._find(CONTEXTS, {}, True)
 
     async def allocate_ip(self, prefix_id: int, data: dict) -> dict:

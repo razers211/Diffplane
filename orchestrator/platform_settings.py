@@ -66,10 +66,6 @@ CATALOGUE: list[Spec] = [
     Spec("SESSION_TTL_HOURS", "Sign-in lasts (hours)", "Platform", kind="int", low=1, high=720),
     Spec("TLS_HOSTNAMES", "Names and addresses in the HTTPS certificate", "Platform", kind="hostnames",
          applies="next start", help="Comma-separated. A new certificate is made at the next start if a name is missing."),
-    Spec("INTENT_SOURCE", "Intent documents are read from", "Platform", kind="choice", choices=("netbox", "database"),
-         help="netbox: NetBox's config contexts, with a copy of every version in the platform database. "
-              "database: the platform database, NetBox holding the published copy the generators read. "
-              "Allowed only while the two agree; going back to netbox is always allowed."),
     Spec("DEPLOY_ALLOWED_SITES", "Fabrics deploys may go to", "Platform", kind="sites", hidden=True),
     Spec("CHANGE_WINDOWS", "Usual change windows", "Platform", kind="windows", hidden=True),   # per fabric
     Spec("ALERT_RECEIVER", "Send alerts to", "Alerts", kind="choice", choices=("none", "email", "webhook"),

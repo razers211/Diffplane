@@ -204,25 +204,24 @@ Prometheus scrapes the orchestrator's `/metrics` with the bearer token `METRICS_
 re-seed) until the diff is empty. If NetBox is right, prepare and approve a deploy; the
 patch puts the switch back.
 
-## Where intent is read from
+## Intent documents
 
-Intent documents (fabric settings, segments, routing, overrides, DC links) are NetBox config
-contexts, and every version of each is also kept in the platform database. Admin › Settings ›
-**Intent documents are read from** chooses the source:
-
-- **netbox** (the default): the platform reads NetBox; the database follows.
-- **database**: the platform reads the database; NetBox holds the published copy the generators
-  read. The switch is refused while the two differ, and going back to netbox is always allowed.
+Intent documents (fabric settings, segments, routing, overrides, DC links) live in the platform
+database, every version kept. Each change is published to a NetBox config context of the same
+name, which is the copy the generators read: never edit those contexts in NetBox. At every start
+the orchestrator makes NetBox's copy equal to the database again (a context changed or added in
+NetBox by hand is put back or removed). An install from before this store keeps its intent: at
+the first start NetBox's contexts are taken over as they are.
 
 ```sh
-sudo docker compose exec orchestrator python -m orchestrator.intent_store check      # lists differences
-sudo docker compose exec orchestrator python -m orchestrator.intent_store backfill   # copies what the database lacks
-sudo docker compose exec orchestrator python -m orchestrator.intent_store republish  # database is the source: NetBox made equal to it
+sudo docker compose exec orchestrator python -m orchestrator.intent_store check      # where NetBox's copy differs
+sudo docker compose exec orchestrator python -m orchestrator.intent_store republish  # NetBox's copy made equal to the database
 ```
 
-After switching to **database**, run a diff of every fabric: it must show what it showed before.
-If the alert `FabricIntentStoreDiffers` fires afterwards, `check` names the documents and
-`republish` repairs NetBox's copy.
+If a save answers "saved in the platform database but was not published to NetBox" (NetBox was
+unreachable), or the alert `FabricIntentStoreDiffers` fires, run `republish` once NetBox answers;
+until then diffs and deploys use the old value. After a restore, the first start publishes the
+restored database's documents to NetBox.
 
 ## Alerts
 
@@ -234,7 +233,7 @@ to Alertmanager:
 | `FabricDeviceOutOfSync`     | a device has been out of sync for 5 minutes (drift is checked every 15, so a manual change alerts within about 20) |
 | `FabricDriftCheckStopped`   | no drift run started for 3 intervals, or none since the orchestrator started (for 10 minutes) |
 | `FabricCollectorDeviceDown` | every NETCONF poll of a device has failed for 5 minutes                    |
-| `FabricIntentStoreDiffers`  | an intent document differs between NetBox and the platform database for 10 minutes (`python -m orchestrator.intent_store check` lists them) |
+| `FabricIntentStoreDiffers`  | NetBox's published copy of an intent document differs from the platform database for 10 minutes (`python -m orchestrator.intent_store check` lists them, `republish` repairs) |
 
 **Where alerts go:** Admin › Settings › **Alerts** (admins): *none* (the default: alerts
 are held in Alertmanager, not sent), *email* (recipients, sender, SMTP server `host:port` with

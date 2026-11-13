@@ -37,7 +37,9 @@ forwarding.
    is built into the orchestrator image and served at `/ui/`; it only ever calls the
    orchestrator.
 2. **Orchestrator** (`orchestrator/`): the single entry point. It validates intent, writes it to
-   NetBox, runs Annet, keeps jobs and approvals in Postgres, and runs the drift checks.
+   NetBox, runs Annet, keeps jobs and approvals in Postgres, and runs the drift checks. Intent
+   that is a document (fabric settings, routing, overrides, DC links) lives in Postgres, every
+   version kept, and is published to NetBox config contexts for the generators.
 3. **NetBox** (headless, never shown to operators): the source of truth for devices, interfaces,
    cables, IPAM, ASNs, VRFs and segments. Values that can be derived are not stored; generators
    compute them.

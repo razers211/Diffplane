@@ -193,14 +193,14 @@ groups:
           description: "Its last 15 minutes against the same hour over the last 14 days. See Overview › Capacity."
 
       - alert: FabricIntentStoreDiffers
-        # A config context and its newest copy in the platform database differ (intent store, shadow phase).
+        # NetBox's published copy of an intent document (a config context) differs from the platform database.
         expr: fabric_intent_store_differences > 0
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "{{ $value }} intent documents differ between NetBox and the platform database"
-          description: "Run python -m orchestrator.intent_store check in the orchestrator container for the list."
+          summary: "{{ $value }} intent documents are not published to NetBox as the platform database has them"
+          description: "Generators read NetBox's copy. In the orchestrator container: python -m orchestrator.intent_store check lists them, republish repairs."
 
       - alert: FabricLinkFlapping
         expr: fabric_link_flapping >= 3
