@@ -2,8 +2,8 @@
 
 A document is what used to live only in a NetBox config context: a fabric's settings
 (`fabric-<site>`), its segments copy, routing intent, overrides, DC links. Every version is kept in
-the table `intent_documents`. Callers still read and write `extras/config-contexts` through the
-NetBox client, by name; once this store is attached (`NetBoxClient.intent`) the client hands those
+the table `intent_documents`. Callers name a document through `orchestrator/documents.py` and pass
+the NetBox they work on; once this store is attached (`NetBoxClient.intent`) the client hands those
 calls here:
 
 - reads come from the newest versions here, never from NetBox;
@@ -24,6 +24,7 @@ source until then, become the newest versions (marked by the settings row INTENT
 
 import asyncio
 import sys
+from contextvars import ContextVar
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -36,6 +37,11 @@ CONTEXTS = "extras/config-contexts"
 METRIC = "fabric_intent_store_differences"
 MARK = "INTENT_SOURCE"   # settings row, value "database": NetBox's contexts were adopted
 PUBLISHED = "Published copy of an intent document in the platform database; do not edit"
+
+# The account a request acts as (set by orchestrator/deps.py current_account), recorded with each
+# version it writes; jobs it starts inherit it. Unset: the platform itself (start, seed, schedulers).
+AUTHOR: ContextVar[str | None] = ContextVar("intent_author", default=None)
+PLATFORM = "platform"
 
 
 def _sites(context: dict) -> list[str]:
@@ -69,7 +75,8 @@ class IntentStore:
                 if last is None and data is None:
                     return None
                 version = (last.version if last else 0) + 1
-                session.add(IntentDocument(name=name, version=version, data=data, sites=sites))
+                session.add(IntentDocument(name=name, version=version, data=data, sites=sites,
+                                           written_by=AUTHOR.get() or PLATFORM))
                 try:
                     await session.commit()
                     return version
@@ -81,8 +88,18 @@ class IntentStore:
         async with self.sessions() as session:
             rows = await session.scalars(select(IntentDocument).where(IntentDocument.name == name)
                                          .order_by(IntentDocument.version))
-            return [{"version": r.version, "written_at": r.written_at.isoformat(), "sites": r.sites, "data": r.data}
-                    for r in rows]
+            return [{"version": r.version, "written_at": r.written_at.isoformat(), "written_by": r.written_by,
+                     "sites": r.sites, "data": r.data} for r in rows]
+
+    async def newest(self, limit: int) -> list[IntentDocument]:
+        """The most recently written versions of every document, newest first (the audit trail)."""
+        async with self.sessions() as session:
+            return list(await session.scalars(select(IntentDocument).order_by(IntentDocument.id.desc()).limit(limit)))
+
+    async def versions(self, names: list[str]) -> dict[str, int]:
+        """The newest version number of each named document that exists (a rollback point's)."""
+        rows = await self.latest()
+        return {name: rows[name].version for name in sorted(names) if name in rows and rows[name].data is not None}
 
     # -- what the NetBox client hands over (config contexts, by name) -------------
 

@@ -156,16 +156,19 @@ async def get_upgrade_job(job_id: int, jobs: upgrades.UpgradeJobs = Depends(get_
 
 @router.get("/audit", dependencies=[LOGIN])
 async def audit_trail(
-    limit: int = 100, accounts: Accounts = Depends(get_accounts), access: Access = Depends(get_access),
-    netbox: NetBoxClient = Depends(get_netbox),
+    request: Request, limit: int = 100, accounts: Accounts = Depends(get_accounts),
+    access: Access = Depends(get_access), netbox: NetBoxClient = Depends(get_netbox),
 ) -> list[dict]:
     """Who did what, newest first. A limited account sees the events of its fabrics: a job
-    of one of them, or a detail naming one of them or one of their switches."""
+    of one of them, or a detail naming one of them or one of their switches. Each version of an
+    intent document written is an event too (`intent.document`), seen by the fabrics it is
+    assigned to."""
     from sqlalchemy import select
 
+    limit = min(max(limit, 1), 1000)
     async with accounts.sessions() as session:
         rows = (await session.scalars(
-            select(db.AuditEvent).order_by(db.AuditEvent.id.desc()).limit(min(max(limit, 1), 1000))
+            select(db.AuditEvent).order_by(db.AuditEvent.id.desc()).limit(limit)
         )).all()
         sites = dict((await session.execute(select(db.Job.id, db.Job.site).where(
             db.Job.id.in_({r.job_id for r in rows if r.job_id})))).all()) if access.limited else {}
@@ -173,10 +176,17 @@ async def audit_trail(
         names = set(access.fabrics) | await _visible_devices(netbox, access)
         words = lambda text: set(re.split(r"[\s:=,+/]+", text or ""))   # noqa: E731
         rows = [r for r in rows if (access.sees(sites.get(r.job_id)) if r.job_id else words(r.detail) & names)]
-    return [
+    events = [
         {"at": r.at.isoformat(), "user": r.username, "action": r.action, "job_id": r.job_id, "detail": r.detail}
         for r in rows
     ]
+    if (store := getattr(request.app.state, "intent_store", None)) is not None:
+        events += [
+            {"at": v.written_at.isoformat(), "user": v.written_by, "action": "intent.document", "job_id": None,
+             "detail": f"{v.name} version {v.version}" + (" (deleted)" if v.data is None else "")}
+            for v in await store.newest(limit) if not access.limited or any(access.sees(s) for s in v.sites)
+        ]
+    return sorted(events, key=lambda e: e["at"], reverse=True)[:limit]
 
 
 # -- change sets: intent changes saved for a change window ------------------------------

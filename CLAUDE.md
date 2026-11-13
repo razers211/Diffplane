@@ -59,9 +59,11 @@ views (topology, health, control plane, capacity).
   orchestrator.
 - Intent documents (fabric settings, the segments copy, routing, overrides, DC links): the
   platform database is their source, every version kept in the table `intent_documents`
-  (`orchestrator/intent_store.py`). Code reads and writes them as `extras/config-contexts`
-  through the NetBox client, by name only; the client hands those calls to the store, which
-  records a new version first and then publishes it to NetBox. NetBox's config contexts are the
+  (`orchestrator/intent_store.py`), each with who wrote it. Code reads and writes them by name
+  through `orchestrator/documents.py`, passing the NetBox it works on; the platform's client hands
+  those calls to the store, which records a new version first and then publishes it to NetBox.
+  The audit trail lists the versions (`intent.document`, per fabric for limited accounts) and a
+  rollback point records the version of each of its fabric's documents. NetBox's config contexts are the
   published copy the generators read through Annet: never read or write them any other way.
   A version NetBox did not take is an error naming `python -m orchestrator.intent_store
   republish`; the orchestrator republishes at every start, `/metrics` exports

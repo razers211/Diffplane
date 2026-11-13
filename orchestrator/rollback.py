@@ -354,6 +354,7 @@ async def preview(nb, store, fabric: str, snapshot_id: int, device: str | None) 
     scope = await scope_for(nb, fabric, device)
     result = plan(await capture_intent(nb, fabric), snapshot["data"], scope)
     return {"fabric": fabric, "snapshot": {k: v for k, v in snapshot.items() if k != "data"},
+            "documents": snapshot["data"].get("documents") or {},   # versions it returns to (none before they were kept)
             "scope": "fabric" if scope.fabric else sorted(scope.devices), **result}
 
 

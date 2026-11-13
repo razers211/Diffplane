@@ -141,3 +141,82 @@ def test_a_version_netbox_did_not_take_is_kept_and_published_later(database_url)
     done, after = run(scenario())
     assert done == ["updated qos-example to version 2"] and after == []
     assert [o["data"] for o in objects.values()] == [{"q": 2}]
+
+
+def test_each_version_records_who_wrote_it(database_url):
+    from types import SimpleNamespace
+
+    from orchestrator.deps import current_account
+    from orchestrator.intent_store import AUTHOR
+
+    objects, nb, store = started(database_url)
+
+    class Accounts:
+        async def user_for(self, session):
+            return SimpleNamespace(username="alice", role="operator")
+
+    async def request():   # one request: signed in, then a write
+        await current_account(session="cookie", accounts=Accounts())
+        await nb.create(CONTEXTS, {"name": "qos-example", "data": {"q": 1}, "sites": [1]})
+
+    async def scenario():
+        await store.start(nb)
+        await asyncio.create_task(request())        # a request runs in a context of its own
+        assert AUTHOR.get() is None                 # nothing leaks out of it
+        made = await nb.find_one(CONTEXTS, name="qos-example")
+        await nb.update(CONTEXTS, made["id"], {"data": {"q": 2}})   # no request: the platform itself
+        return await store.history("qos-example")
+
+    assert [(h["version"], h["written_by"]) for h in run(scenario())] == [(1, "alice"), (2, "platform")]
+
+
+def test_the_audit_trail_lists_document_versions_by_fabric(database_url):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from orchestrator.app import app, current_account, get_accounts, get_netbox
+    from orchestrator.auth import Accounts
+
+    objects, nb, store = started(database_url)
+    run(store.start(nb))
+    run(store.record("routing-example", {"devices": {}}, ["example"]))
+    run(store.record("routing-other", {"devices": {}}, ["other"]))
+    accounts = Accounts(store.sessions)
+    run(accounts.create_user("bob", "bob-password"))
+    saved = app.state._state.get("intent_store")
+    app.state.intent_store = store
+    app.dependency_overrides[get_accounts] = lambda: accounts
+    app.dependency_overrides[get_netbox] = lambda: nb
+    try:
+        everyone = TestClient(app).get("/audit").json()
+        app.dependency_overrides[current_account] = lambda: SimpleNamespace(
+            username="carol", role="operator", fabrics={"example": False})
+        limited = TestClient(app).get("/audit").json()
+    finally:
+        app.state.intent_store = saved
+        app.dependency_overrides.pop(get_accounts, None)
+        app.dependency_overrides.pop(get_netbox, None)
+
+    documents = lambda events: [e["detail"] for e in events if e["action"] == "intent.document"]   # noqa: E731
+    assert documents(everyone) == ["routing-other version 1", "routing-example version 1"]
+    assert documents(limited) == ["routing-example version 1"]
+    assert {e["user"] for e in everyone if e["action"] == "intent.document"} == {"platform"}
+
+
+def test_a_rollback_point_records_the_document_versions(database_url):
+    from orchestrator.intent_snapshots import document_names
+
+    objects, nb, store = started(database_url)
+
+    async def scenario():
+        await store.start(nb)
+        await nb.create(CONTEXTS, {"name": "routing-example", "data": {"a": 1}, "sites": [1]})
+        made = await nb.find_one(CONTEXTS, name="routing-example")
+        await nb.update(CONTEXTS, made["id"], {"data": {"a": 2}})
+        await nb.create(CONTEXTS, {"name": "overrides-example", "data": {}, "sites": [1]})
+        gone = await nb.find_one(CONTEXTS, name="overrides-example")
+        await nb.delete(CONTEXTS, gone["id"])
+        return await store.versions(document_names("example"))
+
+    assert run(scenario()) == {"routing-example": 2}   # deleted and absent documents left out

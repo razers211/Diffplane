@@ -44,9 +44,9 @@ for users.
    and DC links were JSON documents kept only in NetBox config contexts. The platform database
    is now their source, every version kept (`intent_documents`); a write is recorded there
    first, then published to NetBox, whose contexts are the copy the generators read. An install
-   from before is adopted at its first start. Still to do, when wanted: the audit trail and
-   rollback reading document versions, and call sites naming the store instead of
-   `extras/config-contexts`.
+   from before is adopted at its first start. Code names documents (`orchestrator/documents.py`);
+   the audit trail lists each version with its author, and a rollback point records the versions
+   it was taken at.
 3. **Annet as a library (done).** A pool of worker processes loads Annet once and calls its
    command functions, results handed back as data instead of parsed from its output; a stuck
    run is killed with its gnetcli server. Annet stays pinned; a test runs each command with it.

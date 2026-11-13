@@ -8,7 +8,7 @@ from fastapi import Cookie, Depends, HTTPException, Request
 from orchestrator.annet import AnnetRunner
 from orchestrator import db, deploys, drift, jobs as diff_jobs, routing as rt, segments as segs
 from orchestrator import imports as imp, routes as rv
-from orchestrator import backups, drafts, images, intent_snapshots, snmp_passwords, upgrades
+from orchestrator import backups, drafts, images, intent_snapshots, intent_store, snmp_passwords, upgrades
 from orchestrator.access import Access
 from orchestrator.first_setup import FirstSetup
 from orchestrator.platform_settings import PlatformSettings
@@ -100,10 +100,12 @@ async def current_account(
     """The logged-in user; every endpoint except /health, /auth/login and /setup needs one
     (/metrics takes Prometheus' token instead)."""
     if (replay := drafts.REPLAY.get()) is not None:
+        intent_store.AUTHOR.set(replay.account.username)
         return replay.account   # a change set's step, replayed as its author
     user = await accounts.user_for(session)
     if user is None:
         raise HTTPException(status_code=401, detail="login required")
+    intent_store.AUTHOR.set(user.username)   # recorded with the intent document versions it writes
     return user
 
 

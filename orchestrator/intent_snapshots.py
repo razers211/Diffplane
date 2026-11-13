@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from sqlalchemy import delete, select
 
+from orchestrator import documents
 from orchestrator.db import IntentSnapshot, now
 
 KEEP_DAYS = 90
@@ -33,7 +34,7 @@ async def capture_intent(nb, fabric: str) -> dict:
     await segments._adopt_legacy()   # may write: before the reads below
     every, services, routing, interfaces, context = await asyncio.gather(
         segments.all(fabric), Routing(nb).services(fabric), RoutingStore(nb).load(fabric),
-        nb.find("dcim/interfaces", site=fabric), nb.find_one("extras/config-contexts", name=f"fabric-{fabric}"))
+        nb.find("dcim/interfaces", site=fabric), documents.find(nb, f"fabric-{fabric}"))
     settings = ((context or {}).get("data") or {}).get("fabric") or {}
     return {
         "version": 1,
@@ -45,9 +46,19 @@ async def capture_intent(nb, fabric: str) -> dict:
         "ports": _ports(interfaces),
         "fabric": {k: settings[k] for k in FABRIC_KEYS if k in settings},
         "dci": await _dci_links(nb, fabric),   # the fabric's DC links
-        "overrides": (((await nb.find_one("extras/config-contexts", name=f"overrides-{fabric}")) or {}).get("data")
+        "overrides": (((await documents.find(nb, f"overrides-{fabric}")) or {}).get("data")
                       or {}).get("overrides"),
+        # The intent documents' versions this point holds (orchestrator/intent_store.py); read only
+        # to show them: restoring uses the values above.
+        "documents": await nb.intent.versions(document_names(fabric)) if getattr(nb, "intent", None) else {},
     }
+
+
+def document_names(fabric: str) -> list[str]:
+    """The intent documents a rollback point of the fabric covers."""
+    from orchestrator.routing_intent import context_name
+
+    return [f"fabric-{fabric}", context_name(fabric), f"overrides-{fabric}", f"segments-{fabric}", "dci"]
 
 
 async def _dci_links(nb, fabric: str) -> list[dict]:

@@ -214,6 +214,7 @@ class IntentDocument(Base):
     written_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     sites: Mapped[list] = mapped_column(JSON, default=list)   # the site slugs it is assigned to
     data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    written_by: Mapped[str | None] = mapped_column(String(100))   # an account, or "platform"; None before 0017
 
 
 class Event(Base):
