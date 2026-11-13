@@ -90,11 +90,12 @@ export function DetectSwitches({ session, onSession, names, onUse }: {
   };
 
   return (
-    <div className="panel">
+    <div className="panel detect-switches">
       <header data-tour="detect-switches">
         <h2>Detect switches</h2>
         <span className="hint">reachable switches: their model and ports are read from them</span>
       </header>
+      <div className="pad">
       <p className="muted small">
         Give the management addresses of switches that already answer. After an approver has compared their host keys
         with the console, the platform reads each switch's model and front-panel ports over NETCONF (nothing is changed
@@ -102,8 +103,9 @@ export function DetectSwitches({ session, onSession, names, onUse }: {
         its keys are pinned when the switches are written.
       </p>
       {error && <p className="error">{error}</p>}
+      </div>
       {!session ? (
-        <div className="form-row">
+        <div className="form-row pad">
           <label>Addresses
             <textarea className="mono" rows={2} value={addresses} onChange={(e) => setAddresses(e.target.value)}
               placeholder={"172.24.0.130/24\n172.24.0.131/24"} />
@@ -123,7 +125,7 @@ export function DetectSwitches({ session, onSession, names, onUse }: {
               ))}
             </tbody>
           </table>
-          <div className="inline">
+          <div className="inline pad">
             <button className="primary" disabled={!session.switches.some((s) => s.approved) || !!busy}
               onClick={() => step("detect", async () => onSession(await detectImport(session.id)))}>
               {busy === "detect" ? "Reading…" : "Read model and ports"}
