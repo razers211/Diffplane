@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BuildOptions } from "./api";
 import {
-  autoLinks, batchProblem, cableOn, canBeGateway, emptySwitch, inventoryChoices, leafChoices, peerLinkChoices, placeDetected, portChoices, spineChoices, toBatch, unpairedSpines, withDetected, type LinkDraft, type SwitchDraft, nextNames } from "./buildForm";
+  autoLinks, batchProblem, cableOn, canBeGateway, emptySwitch, inventoryChoices, leafChoices, peerLinkChoices, GENERIC, linksForDetected, placeDetected, portChoices, spineChoices, toBatch, unpairedSpines, withDetected, type LinkDraft, type SwitchDraft, nextNames } from "./buildForm";
 
 const MODEL = "CE6881H-48S6CQ";
 const opts: BuildOptions = {
@@ -166,5 +166,16 @@ describe("detected switches", () => {
     const placed = placeDetected([pair, { ...lone, management: ["172.24.0.130/24"] }], "leaf4", "172.24.0.130/24", "CE6863H-48S6CQ");
     expect(placed[0]).toMatchObject({ model: "CE6863H-48S6CQ", management: ["", "172.24.0.130/24"], peerLinkMembers: [] });
     expect(placed[1].management).toEqual([""]);
+  });
+  it("a generic switch: no cables and not sent until detected, then cabled with the ports it reported", () => {
+    const generic: SwitchDraft = { ...emptySwitch("leaf", GENERIC), names: ["leaf9"] };
+    const found = withDetected(opts, session);
+    expect(autoLinks(found, [generic], [], ["leaf9"], false)).toEqual([]);
+    expect(batchProblem(found, [generic], [])).toMatch(/leaf9: detect it/);
+    const placed = placeDetected([generic], "leaf9", "172.24.0.130/24", "CE6863H-48S6CQ");
+    const cabled = linksForDetected(found, [generic], placed, [], "leaf9");
+    expect(cabled).toEqual([link("spine1", "100GE1/0/3", "leaf9", "100GE1/0/1")]);
+    expect(batchProblem(found, placed, cabled)).toBeNull();
+    expect(linksForDetected(found, placed, placed, cabled, "leaf9")).toBe(cabled);   // a model already: unchanged
   });
 });

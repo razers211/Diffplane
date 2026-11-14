@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { addSwitches, fetchBuildOptions, fetchInventory, type BuildOptions, type ImportSession } from "./api";
 import {
-  autoLinks, batchProblem, cableOn, canBeGateway, emptySwitch, inventoryChoices, leafChoices, nextNames, peerLinkChoices, placeDetected, portChoices, spineChoices, toBatch,
+  GENERIC, autoLinks, batchProblem, linksForDetected, cableOn, canBeGateway, emptySwitch, inventoryChoices, leafChoices, nextNames, peerLinkChoices, placeDetected, portChoices, spineChoices, toBatch,
   unpairedSpines, withDetected, type Kind, type LinkDraft, type SwitchDraft,
 } from "./buildForm";
 import { BuildMap } from "./BuildMap";
@@ -38,6 +38,7 @@ export function AddSwitches({ site }: { site: string }) {
         Add any number of leaf pairs, lone leaves and spines in one go. Each is modelled with its ports, cables,
         point-to-point and loopback addresses (allocated by NetBox). Detect switches that are already reachable: they are
         built with the model and ports they report, added <b>active</b>, and their approved host keys are pinned.
+        A switch of an unknown model can be placed as <b>Generic</b>: it is cabled once it is detected and placed.
         The others are added <b>planned</b>: activate them later, or provision them with ZTP. The existing switches they
         are cabled to show the new links in their diff.
       </p>
@@ -74,7 +75,8 @@ export function BatchForm({ prefix, opts: given, onSubmit, verb = "Add", blocked
   const site = prefix;
   const [session, setSession] = useState<ImportSession | null>(null);   // switches detected for this batch
   const opts = withDetected(given, session);
-  const model = Object.keys(opts.models)[0] ?? "";
+  const [chosen, setModel] = useState<string | null>(null);   // the model new boxes on the map get
+  const model = chosen ?? Object.keys(opts.models)[0] ?? GENERIC;
   const [drafts, setDrafts] = useState<SwitchDraft[]>([]);
   const [links, setLinks] = useState<LinkDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +105,8 @@ export function BatchForm({ prefix, opts: given, onSubmit, verb = "Add", blocked
     setLinks(autoLinks(opts, next, links, names, kind === "spine" || kind === "spinepair"));
   };
   const cable = (spine: string, leaf: string) => {
+    const generic = [spine, leaf].find((n) => drafts.some((d) => d.model === GENERIC && d.names.some((x) => x.trim() === n)));
+    if (generic) return `${generic} is generic: detect it first, so its ports are known.`;
     const link = cableOn(opts, drafts, links, spine, leaf);
     if (!link) return `No free port left on ${portChoices(opts, drafts, links, spine, links.length).length ? leaf : spine}.`;
     setLinks([...links, link]);
@@ -146,8 +150,13 @@ export function BatchForm({ prefix, opts: given, onSubmit, verb = "Add", blocked
     <>
       <DetectSwitches session={session} onSession={setSession}
         names={drafts.flatMap((d) => d.names.map((n) => n.trim())).filter((n) => n && !isExisting(n))}
-        onUse={(name, s) => s.detected && setDrafts(placeDetected(drafts, name, s.address, s.detected.model))} />
-      <BuildMap site={site} opts={opts} drafts={drafts} links={links} onAdd={add} onLink={cable} onStock={stock} onDrop={drop} onRemoved={onRemoved} />
+        onUse={(name, s) => {
+          if (!s.detected) return;
+          const next = placeDetected(drafts, name, s.address, s.detected.model);
+          setDrafts(next);
+          setLinks(linksForDetected(opts, drafts, next, links, name));
+        }} />
+      <BuildMap site={site} opts={opts} drafts={drafts} links={links} model={model} onModel={setModel} onAdd={add} onLink={cable} onStock={stock} onDrop={drop} onRemoved={onRemoved} />
       <div className="panel">
         <header>
           <h2>Switches</h2>
@@ -197,6 +206,7 @@ export function BatchForm({ prefix, opts: given, onSubmit, verb = "Add", blocked
             <label>Model
               <select value={d.model} onChange={(e) => setDraft(i, { model: e.target.value, peerLinkMembers: [], inventory: d.inventory.map(() => "") })}>
                 {Object.keys(opts.models).map((m) => <option key={m} value={m}>{m}</option>)}
+                <option value={GENERIC}>Generic: detect its ports</option>
               </select>
             </label>
             {d.kind !== "spine" && d.kind !== "spinepair" && (

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchRemoval, fetchTopology, removeDevice, type BuildOptions } from "./api";
 import { useCan } from "./role";
-import type { Kind, LinkDraft, SwitchDraft } from "./buildForm";
+import { GENERIC, type Kind, type LinkDraft, type SwitchDraft } from "./buildForm";
 import { useFetch } from "./useFetch";
 import { draggable, dropZone, installDragDrop, useDrops } from "./dragdrop";
 
@@ -37,8 +37,9 @@ function row(groups: { names: string[]; fresh: boolean }[], r: number, spine: bo
   return boxes.map((b) => ({ ...b, c: b.c - mid }));
 }
 
-export function BuildMap({ site, opts, drafts, links, onAdd, onLink, onStock, onDrop, onRemoved }: {
+export function BuildMap({ site, opts, drafts, links, model, onModel, onAdd, onLink, onStock, onDrop, onRemoved }: {
   site: string; opts: BuildOptions; drafts: SwitchDraft[]; links: LinkDraft[];
+  model: string; onModel: (model: string) => void;   // the model new switches get (GENERIC: detected later)
   onAdd: (kind: Kind) => void;
   onLink: (spine: string, leaf: string) => string | null;   // why not, or null when cabled
   onStock: (name: string, serial: string) => string | null; // an inventory switch onto a new box
@@ -128,6 +129,7 @@ export function BuildMap({ site, opts, drafts, links, onAdd, onLink, onStock, on
     setPick(null);
     connect(at.get(pick)!, b);
   };
+  const generic = new Set(drafts.filter((d) => d.model === GENERIC).flatMap((d) => d.names.map((n) => n.trim())));
   const stocked = new Map(drafts.flatMap((d) => d.names.map((n, i) => [n.trim(), d.inventory[i]] as const)).filter(([, s]) => s));
   useDrops({
     "bm-map": (p) => { if (kinds.some((t) => t.kind === p.kind)) onAdd(p.kind as Kind); },
@@ -154,7 +156,7 @@ export function BuildMap({ site, opts, drafts, links, onAdd, onLink, onStock, on
               <g key={b.name} className={`bm-node${b.fresh ? " fresh" : ""}${pick === b.name ? " picked" : ""}`} tabIndex={0} role="button"
                 {...draggable({ type: "box", label: `Cable from ${b.name}`, name: b.name })} data-no-pick=""
                 {...dropZone("bm-box", b.fresh ? "box inv" : "box", b.name)}
-                aria-label={`${b.name}${b.fresh ? " (new)" : ""}${stocked.get(b.name) ? `, inventory switch ${stocked.get(b.name)}` : ""}`} onClick={() => click(b)}
+                aria-label={`${b.name}${b.fresh ? " (new)" : ""}${stocked.get(b.name) ? `, inventory switch ${stocked.get(b.name)}` : ""}${generic.has(b.name) ? ", generic: detect it" : ""}`} onClick={() => click(b)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); click(b); } }}>
                 {(() => {
                   const [cx, cy] = top(b), bw = C * scale * 1.5, bh = S * scale * 1.5 + 6;
@@ -164,6 +166,7 @@ export function BuildMap({ site, opts, drafts, links, onAdd, onLink, onStock, on
                   </>);
                 })()}
                 <text x={p(x + W, y + D, 0)[0]} y={p(x + W, y + D, 0)[1] + 14} textAnchor="middle">{b.name}</text>
+                {generic.has(b.name) && <text className="bm-serial" x={p(x + W, y + D, 0)[0]} y={p(x + W, y + D, 0)[1] + 26} textAnchor="middle">detect its ports</text>}
                 {stocked.get(b.name) && <text className="bm-serial" x={p(x + W, y + D, 0)[0]} y={p(x + W, y + D, 0)[1] + 26} textAnchor="middle">{stocked.get(b.name)}</text>}
               </g>
             );
@@ -172,6 +175,12 @@ export function BuildMap({ site, opts, drafts, links, onAdd, onLink, onStock, on
         </svg>
       </div>
       <div className="build-side">
+        <label className="small">New switches are
+          <select value={model} onChange={(e) => onModel(e.target.value)}>
+            {Object.keys(opts.models).map((m) => <option key={m} value={m}>{m}</option>)}
+            <option value={GENERIC}>Generic: detect its ports</option>
+          </select>
+        </label>
         <div className="bm-tiles">
           {kinds.map((t) => (
             <button key={t.kind} type="button" className="bm-tile" onClick={() => onAdd(t.kind)}

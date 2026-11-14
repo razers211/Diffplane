@@ -30,6 +30,9 @@ export interface LinkDraft {
 
 const PAIRS: Kind[] = ["pair", "spinepair"];
 const SPINES: Kind[] = ["spine", "spinepair"];
+/** The model of a switch placed before it is known: it has no ports, so no cables, until it is
+ *  detected and placed (Detect switches, Place as); it then takes the model and ports it reports. */
+export const GENERIC = "";
 
 export function emptySwitch(kind: Kind, model: string): SwitchDraft {
   const two = PAIRS.includes(kind);
@@ -132,6 +135,7 @@ export function batchProblem(opts: BuildOptions, drafts: SwitchDraft[], links: L
         return d.kind === "spinepair" ? `${n} is not a single spine of this fabric` : `${n} already exists in this fabric`;
       }
     }
+    if (d.model === GENERIC) return `${clean(d).join(" and ") || "A generic switch"}: detect it (Detect switches, then Place as) so its model and ports are read`;
     if (!opts.models[d.model]) return `Pick a model for ${d.names[0] || "each switch"}`;
     if (d.kind === "spinepair") {
       if (!opts.centralized) return "Spine pairs are for a centralized fabric";
@@ -244,6 +248,13 @@ export function withDetected(opts: BuildOptions, session: ImportSession | null):
   const found = session?.switches.flatMap((s) => (s.detected ? [s.detected] : [])) ?? [];
   if (!found.length) return opts;
   return { ...opts, models: { ...opts.models, ...Object.fromEntries(found.map((d) => [d.model, Object.keys(d.ports)])) } };
+}
+
+/** Cables for a generic switch once detected (`after` = the drafts with its model): as if it had
+ *  been placed with that model. A switch that had a model keeps the cables it has. */
+export function linksForDetected(opts: BuildOptions, before: SwitchDraft[], after: SwitchDraft[], links: LinkDraft[], name: string): LinkDraft[] {
+  const d = newOf(before, name);
+  return d && d.model === GENERIC ? autoLinks(opts, after, links, created(opts, d), SPINES.includes(d.kind)) : links;
 }
 
 /** A detected switch placed as a new one: its address and model (a pair's model is both leaves'). */
