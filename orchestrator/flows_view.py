@@ -6,7 +6,7 @@ Edge records (server ports and service ports) are the totals; uplink records (VX
 second view, because a flow between two leaves is sampled at both.
 """
 
-WINDOWS = (15, 60, 360, 1440)
+WINDOWS = (5, 15, 60, 360, 1440)   # 5: the NOC's top flows
 KINDS = ("edge", "vxlan")
 LIMIT = 20
 
