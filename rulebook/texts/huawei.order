@@ -32,6 +32,14 @@ stp v-stp
 # instance exists (a test switch). Annet removes VPN instances last otherwise.
 undo ip vpn-instance */[A-Za-z][A-Za-z0-9_-]*-\d+/ %order_reverse
 ip vpn-instance
+# The OSPF process before the interfaces that join it with "ospf enable <process>"
+# (Annet's own "ospf" rule sits after the interfaces), after the VPN instances it may name,
+# and before LoopBack1 below.
+ospf */\d+/
+# LoopBack0 and 1 before LoopBack2 (which the relay rule below puts early): moving a pair to the PIP
+# layout moves the VTEP address from LoopBack1 to LoopBack2, and V300 refuses it on LoopBack2
+# while LoopBack1 still holds it ("The specified address conflicts with the address of LoopBack1.").
+interface */LoopBack[01]$/
 # A DHCP relay loopback (LoopBack2-1023): after its VPN instance (it binds to it), before the
 # VBDIF naming it as giaddr (Annet's own order puts loopbacks after VBDIFs). It and `dhcp enable`
 # are removed after the VBDIFs stopped relaying (the undo rules after "interface *" below).
@@ -45,9 +53,6 @@ traffic-segment segment-id
 keychain
 
 bfd
-# The OSPF process before the interfaces that join it with "ospf enable <process>"
-# (Annet's own "ospf" rule sits after the interfaces).
-ospf */\d+/
 
 # A NetStream record exists before a port uses it; removed after the ports left it.
 netstream
