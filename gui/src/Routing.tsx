@@ -37,10 +37,12 @@ function parseAsn(text: string): { ok: true; asn: number | null } | { ok: false;
 export function Services({
   site,
   services,
+  segments = [],
   onDone,
 }: {
   site: string;
   services: Service[];
+  segments?: Segment[];
   onDone: (t: string) => void;
 }) {
   const canOperate = useCan("operator");
@@ -77,8 +79,13 @@ export function Services({
   }, [form.device]);
 
   const firstFirewall = services.find((s) => s.kind === "firewall")?.name;
+  // An existing VPN instance to join: another service's on this switch, or a routed segment's.
+  const instanceOf = (s: Service) => s.vrf ?? s.name;
+  const sharedHere = [...new Set(services.filter((s) => (s.devices ?? [s.device]).includes(form.device)).map(instanceOf))]
+    .filter((v) => !segments.some((g) => `${g.name}-${g.bd_id}` === v));
+  const segmentInstances = segments.filter((g) => g.routing).map((g) => ({ vrf: `${g.name}-${g.bd_id}`, name: g.name }));
   const set = (field: keyof Service) => (e: { target: { value: string } }) =>
-    setForm({ ...form, [field]: e.target.value, ...(field === "device" ? { port: "" } : {}) });
+    setForm({ ...form, [field]: e.target.value, ...(field === "device" ? { port: "", vrf: null } : {}) });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -142,7 +149,7 @@ export function Services({
     <div className="diff-card">
       <h2>Services</h2>
       <p className="muted">
-        A firewall or an ISP router cabled to a leaf port, reached over a plain VLAN interface in its own VPN instance
+        A firewall or an ISP router cabled to a leaf port, reached over a plain VLAN interface in its own VPN instance, or one it shares with another service or a routed segment
         (no VXLAN). Routed segments send their default route to a firewall; the first firewall is the default for new
         routed segments. With an ASN, the leaf also runs eBGP (with BFD) with the firewall. An ISP service is the
         container only: its BGP session, with import and export policies, is set in the routing intent.
@@ -156,6 +163,7 @@ export function Services({
               <th>Leaf</th>
               <th>Port</th>
               <th>VLAN</th>
+              <th>VPN instance</th>
               <th>Address</th>
               <th>Next hop</th>
               <th>IPv6</th>
@@ -174,6 +182,10 @@ export function Services({
                 <td>{(s.devices ?? [s.device]).join(" + ")}</td>
                 <td className="mono">{s.port}</td>
                 <td>{s.vlan}</td>
+                <td className="mono">
+                  {instanceOf(s)}
+                  {instanceOf(s) !== s.name && <span className="muted small"> (shared)</span>}
+                </td>
                 <td className="mono">{s.address}</td>
                 <td className="mono">{s.next_hop}</td>
                 <td className="mono">
@@ -263,6 +275,22 @@ export function Services({
         )}
         <label>
           VLAN <input value={vlan} onChange={(e) => setVlan(e.target.value)} inputMode="numeric" placeholder="3000" />
+        </label>
+        <label title="Its own new VPN instance named after it, or an existing one: another service's on this switch, or a routed segment's (a firewall there can only be that segment's exit)">
+          VPN instance
+          <select value={form.vrf ?? ""} onChange={(e) => setForm({ ...form, vrf: e.target.value || null })} disabled={!form.device}>
+            <option value="">its own (new)</option>
+            {sharedHere.length > 0 && (
+              <optgroup label="Another service's">
+                {sharedHere.map((v) => <option key={v} value={v}>{v}</option>)}
+              </optgroup>
+            )}
+            {segmentInstances.length > 0 && (
+              <optgroup label="A segment's">
+                {segmentInstances.map((g) => <option key={g.vrf} value={g.vrf}>{g.vrf} (segment {g.name})</option>)}
+              </optgroup>
+            )}
+          </select>
         </label>
         {onTrunk ? (
           <>

@@ -376,6 +376,10 @@ export interface Service {
   addresses?: Record<string, string> | null;
   // the Vlanif's IPv6 (a subnet on creation: the platform picks ::1) and the next hop.
   ipv6?: ServiceIpv6 | null;
+  // Its VPN instance: its own (its name), another service's, or a routed
+  // segment's (`<segment>-<bridge domain>`). On creation: omitted = its own.
+  vrf?: string | null;
+  rd_vlan?: number | null; // the instance's RD VLAN (that of the service that made it); none in a segment's
 }
 
 export interface ServiceIpv6 {

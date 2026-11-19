@@ -951,7 +951,8 @@ export interface paths {
         /**
          * Create Service
          * @description On an M-LAG pair's server trunk: `address` is the Vlanif subnet, or the shared M-LAG
-         *     address with each leaf's address in `addresses`.
+         *     address with each leaf's address in `addresses`. `vrf`: an existing VPN instance to join
+         *     (another service's, or a routed segment's); none: its own.
          */
         post: operations["create_service_services_post"];
         delete?: never;
@@ -3353,6 +3354,8 @@ export interface components {
             ipv6?: {
                 [key: string]: unknown;
             } | null;
+            /** Vrf */
+            vrf?: string | null;
         };
         /** Body_delete_fabric_fabrics__site__delete */
         Body_delete_fabric_fabrics__site__delete: {

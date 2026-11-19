@@ -3615,7 +3615,7 @@
       },
       "post": {
         "summary": "Create Service",
-        "description": "On an M-LAG pair's server trunk: `address` is the Vlanif subnet, or the shared M-LAG\naddress with each leaf's address in `addresses`.",
+        "description": "On an M-LAG pair's server trunk: `address` is the Vlanif subnet, or the shared M-LAG\naddress with each leaf's address in `addresses`. `vrf`: an existing VPN instance to join\n(another service's, or a routed segment's); none: its own.",
         "operationId": "create_service_services_post",
         "parameters": [
           {
@@ -13494,6 +13494,17 @@
               }
             ],
             "title": "Ipv6"
+          },
+          "vrf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vrf"
           }
         },
         "type": "object",

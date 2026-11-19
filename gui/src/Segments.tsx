@@ -144,7 +144,8 @@ function FabricSegments({ site }: { site: string }) {
       )}
 
       <section data-tour="services">
-        <Services site={site} services={services.data ?? []} onDone={changed} />
+        <h2>Services</h2>
+        <Services site={site} services={services.data ?? []} segments={(data ?? []).filter((s) => s.fabric)} onDone={changed} />
         {services.error && <p className="error">{services.error}</p>}
       </section>
     </div>
