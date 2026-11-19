@@ -17,7 +17,7 @@ from orchestrator import db, deploys
 from orchestrator.annet import AnnetError
 from orchestrator.routing_import import ImportReport
 from orchestrator.routing_intent import RoutingStore
-from orchestrator.deploys import DeployError, DeployJobs, Verifier, VerifySettings, get_deploy, rollout_waves
+from orchestrator.deploys import DeployError, DeployJobs, Verifier, VerifySettings, get_deploy, needs_weak_algorithms, rollout_waves
 from tests.helpers import seed
 from seed.model import parse
 from tests.seed.fake_netbox import FakeNetBox
@@ -211,6 +211,29 @@ def test_forced_failure_on_the_first_device_stops_the_rollout(database_url):
     assert annet.deployed == ["leaf1"]
     assert job["status"] == "failed" and job["error"].startswith("leaf1: diff is not empty")
     assert statuses(job) == {"leaf1": "failed", "leaf2": "skipped"}
+
+
+def test_snmp_v2c_installs_weakea_before_the_patch(database_url):
+    """Only a patch that turns SNMPv2c on installs WEAKEA first, and the prepare log says so."""
+    v2c = PATCH + "snmp-agent sys-info version v2c\n"
+    jobs, annet = make(database_url, annet=FakeAnnet(patches={"leaf1": v2c, "leaf2": PATCH}))
+
+    async def scenario():
+        job_id = await request_and_wait(jobs, site="example")
+        return await approve_and_wait(jobs, job_id)
+
+    job = run(scenario())
+
+    assert job["status"] == "verified"
+    assert annet.sent == [("leaf1", "172.24.0.11", ["install feature-software WEAKEA"]),
+                          ("leaf1", "172.24.0.11", ["save"]), ("leaf2", "172.24.0.105", ["save"])]
+    assert any("install feature-software WEAKEA` first" in line["message"] for line in job["log"])
+
+
+def test_only_turning_v2c_on_needs_weak_algorithms():
+    assert needs_weak_algorithms("snmp-agent sys-info version v2c v3\n")
+    assert not needs_weak_algorithms("snmp-agent sys-info version v2c disable\n")
+    assert not needs_weak_algorithms("snmp-agent sys-info version v3\nundo snmp-agent sys-info version v2c\n")
 
 
 def test_waves_keep_pairs_apart_and_take_half_the_fabric():

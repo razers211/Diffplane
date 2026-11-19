@@ -47,6 +47,19 @@ ROLLING_OUT = ("approved", "deploying", "reapproval")
 LOGIN_GENERATOR = "SwitchLogin"
 
 
+def needs_weak_algorithms(patch: str) -> bool:
+    """The patch turns SNMPv2c on (`snmp-agent sys-info version ... v2c`, not `... disable`)."""
+    return any(line.strip().startswith("snmp-agent sys-info version") and " v2c" in line
+               and not line.rstrip().endswith("disable") for line in patch.splitlines())
+
+
+def patch_note(patch: str) -> str:
+    if not patch:
+        return "no changes"
+    note = f"{len(patch.splitlines())} patch lines"
+    return note + "; `install feature-software WEAKEA` first (SNMPv2c needs it)" if needs_weak_algorithms(patch) else note
+
+
 def touches_login(patch: str) -> bool:
     """Every patch of that generator names its template, its schemes or a local user."""
     return NAME in patch or "local-user " in patch
@@ -343,8 +356,7 @@ class DeployJobs:
             for step in job.steps:
                 patch = patches[step.device]
                 await self._set_step(step.id, status="diffed" if patch else "unchanged", patch=patch)
-                await self._log(job_id, step.device, "info", f"{len(patch.splitlines())} patch lines" if patch
-                                else "no changes")
+                await self._log(job_id, step.device, "info", patch_note(patch))
             changed = any(patches.values())
             if changed:
                 await self._check(job_id, job.site, list(patches), copy)
@@ -778,8 +790,7 @@ class DeployJobs:
             await self._set_step(step.id, status="failed", error=redact(str(exc)), finished_at=now())
             raise DeployError(f"{step.device}: cannot compute the patch") from exc
         await self._set_step(step.id, status="diffed" if patch else "unchanged", patch=patch)
-        await self._log(job_id, step.device, "info", f"{len(patch.splitlines())} patch lines" if patch
-                        else "no changes")
+        await self._log(job_id, step.device, "info", patch_note(patch))
         return bool(patch)
 
     async def _rollout(self, job_id: int) -> None:
@@ -870,6 +881,8 @@ class DeployJobs:
             raise DeployError("the patch changed since it was approved; request a new deploy")
         links_before = await self.verifier.links_up(device)
         await self._log(job_id, device, "info", f"deploying ({len(current.splitlines())} lines)")
+        if needs_weak_algorithms(step.patch):
+            await self._weak_algorithms(job_id, device)
         if touches_login(step.patch):
             await self._deploy_login(job_id, device, generators)
         else:
@@ -920,6 +933,23 @@ class DeployJobs:
                 raise DeployError(f"the session was lost during a trial commit, the switch's timer ended it: {exc}") from exc
             raise DeployError(str(exc)) from exc
         await self._log(job_id, device, "info", "switch login confirmed after both logins")
+
+    async def _weak_algorithms(self, job_id: int, device: str) -> None:
+        """Install WEAKEA before a patch that turns SNMPv2c on (shown with the patch at prepare)."""
+        from orchestrator import switch_cli
+
+        found = await self.netbox.find_one("dcim/devices", name=device)
+        ip = ((found or {}).get("primary_ip4") or {}).get("address", "").split("/")[0]
+        if not ip:
+            raise DeployError("no management address")
+        try:
+            [output] = await self.annet.commands(device, ip, [switch_cli.WEAKEA])
+        except switch_cli.SwitchCliError as exc:
+            if "Unrecognized command" in str(exc):   # a release without the package: v2c is built in
+                await self._log(job_id, device, "info", "no WEAKEA package on this release; not needed")
+                return
+            raise DeployError(f"WEAKEA could not be installed: {redact(str(exc))}") from exc
+        await self._log(job_id, device, "info", "WEAKEA already installed" if "skipped" in output else "WEAKEA installed")
 
     async def _save_and_backup(self, job_id: int, device: str) -> None:
         await self._save(job_id, device)

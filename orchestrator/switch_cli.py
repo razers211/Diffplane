@@ -132,6 +132,10 @@ def trial_steps(patch: str, check, hide: tuple[str, ...]) -> list:
 # -- the upgrade's commands --------------------------------
 
 DISPLAY_VERSION = Step("display version")
+# CE6866 on V300R025C10 refuses `snmp-agent sys-info version v2c` until this is installed
+# (2026-11-19). Already installed it prints "The package that has been installed will be
+# skipped: WEAKEA." and asks nothing; a real install is unseen, so any question it asks fails it.
+WEAKEA = Step("install feature-software WEAKEA", timeout=600.0)
 DISPLAY_STARTUP = Step("display startup")
 DIR = Step("dir flash:/")
 # `sftp client-transfile` exists in system view only (user view:
