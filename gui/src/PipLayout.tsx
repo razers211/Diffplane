@@ -26,7 +26,7 @@ export function PipLayout({ site, onSaved }: { site: string; onSaved: (text: str
     }
   };
   return (
-    <div className="pad">
+    <div className="pad pip-layout">
       {value === null ? (
         <p>
           The M-LAG heartbeat of these pairs follows the bypass route over the peer-link.{" "}

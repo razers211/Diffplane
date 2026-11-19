@@ -1477,7 +1477,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .fp-port.off .cage { stroke-dasharray: 2 2; }
 .port-settings { border-top: 1px solid var(--border); padding-top: 8px; display: grid; gap: 6px; }
 .port-settings h4 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
-.port-settings .confirm-inline, .port-managed .confirm-inline { white-space: normal; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.port-settings .confirm-inline, .port-managed .confirm-inline, .pip-layout .confirm-inline { white-space: normal; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .port-settings input:not(.narrow) { min-width: 0; width: min(24rem, 100%); }
 .port-settings .form-row { justify-content: flex-start; align-items: flex-end; }
 .port-settings .form-row > span:first-child { align-self: center; color: var(--muted); font-size: 12px; }
