@@ -41,13 +41,14 @@ class MlagBypass(PartialGenerator):
         if not has_overlay(device) or mlag_peer_name(device) is None or _bypass(device) is None:
             return ""
         vlan, _ = _bypass(device)
-        # Only host routes to fabric loopbacks (the peer's PIP): other static routes are routing
-        # objects, never removed when hand-made.
+        # Only host routes to fabric loopbacks (the peer's LoopBack0, or its PIP): other static
+        # routes are routing objects, never removed when hand-made. With PIPs both pools, so a
+        # pair moved to the PIP layout loses its route to the peer's LoopBack0.
         settings = fabric_settings(device)
-        pool = settings.pip_prefix if pip_layout(device) else settings.loopback_prefix
-        if pool is None:
+        if settings.loopback_prefix is None:
             raise MissingFabricSettings(f"{device.hostname}: the fabric config context has no loopback_prefix; "
                                         "run the seed for its fabric")
+        pools = [settings.loopback_prefix] + ([settings.pip_prefix] if pip_layout(device) else [])
         return "\n".join(
             [
                 f"vlan {vlan}",
@@ -56,8 +57,7 @@ class MlagBypass(PartialGenerator):
                 f"interface Vlanif{vlan}  %cant_delete=0",
                 "    ip address ~",
                 "    reserved ~",
-                f"ip route-static */{ipv4_regex(pool)}/ 255.255.255.255 ~",
-            ]
+            ] + [f"ip route-static */{ipv4_regex(pool)}/ 255.255.255.255 ~" for pool in pools]
         )
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
