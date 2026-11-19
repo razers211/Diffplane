@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from generators.fabric import is_segment_vpn
 from orchestrator import documents
 from orchestrator.routing_intent import DeviceRouting, status_of
 
@@ -36,8 +37,8 @@ class Exclusions:
 
     loopback_pool: ipaddress.IPv4Network | None = None
     pip_pool: ipaddress.IPv4Network | None = None   # the PIP layout: MlagBypass's routes go there
-    firewall_next_hops: dict[str, str] = field(default_factory=dict)   # service VPN -> firewall address
-    firewall_next_hops6: dict[str, str] = field(default_factory=dict)  # ... its IPv6 address
+    firewall_next_hops: dict[str, list[str]] = field(default_factory=dict)   # VPN instance -> its firewalls' addresses
+    firewall_next_hops6: dict[str, list[str]] = field(default_factory=dict)  # ... their IPv6 addresses
     platform_vpns: set[str] = field(default_factory=set)              # segment instances and services on the device
     dci_peers: set[str] = field(default_factory=set)                  # the switch's DC links' peers
     platform_vpns6: set[str] | None = None                             # ... those with IPv6 (None: as platform_vpns)
@@ -63,6 +64,15 @@ def parse_tree(text: str) -> dict:
 
 def _words(row: str) -> list[str]:
     return row.split()
+
+
+def _hops(services: list[dict], hop) -> dict[str, list[str]]:
+    """VPN instance -> the addresses of the firewalls in it."""
+    found: dict[str, list[str]] = {}
+    for s in services:
+        if s["kind"] == "firewall" and hop(s):
+            found.setdefault(s.get("vrf") or s["name"], []).append(hop(s))
+    return found
 
 
 def _same(a: str, b: str | None) -> bool:
@@ -162,6 +172,11 @@ class _Collector:
             return   # a host route to a fabric loopback (M-LAG bypass)
         if vpn is not None and vpn not in self.ex.platform_vpns:
             return
+        if vpn is not None and net.prefixlen == 0 and is_segment_vpn(vpn) and self._firewall(vpn, next_hop):
+            # A firewall in a segment's own instance: that segment's default route (FirewallServices).
+            # shortcut: an imported segment named otherwise (an imported fabric's `vrf`) is not recognised; hosting a
+            # firewall in one would import its default route into intent.
+            return
         if vpn is not None:
             route["vpn"] = vpn
         self.static_routes.append(route)
@@ -181,7 +196,12 @@ class _Collector:
         if vpn == MANAGEMENT_VPN or vpn not in self.ex.platform_vpns:
             return True
         # The firewall's own session, in IPv4 or IPv6.
-        return _same(address, self.ex.firewall_next_hops.get(vpn)) or _same(address, self.ex.firewall_next_hops6.get(vpn))
+        return self._firewall(vpn, address)
+
+    def _firewall(self, vpn: str, address: str) -> bool:
+        """A firewall service's address in this instance (several when services share it)."""
+        return any(_same(address, hop) for hop in [*self.ex.firewall_next_hops.get(vpn, ()),
+                                                     *self.ex.firewall_next_hops6.get(vpn, ())])
 
     def peer_declaration(self, vpn: str | None, c: list[str]) -> None:
         address = c[1]
@@ -495,9 +515,8 @@ class RoutingImporter:
         return Exclusions(
             loopback_pool=ipaddress.IPv4Network(pool) if pool else None,
             pip_pool=ipaddress.IPv4Network(pip) if pip else None,
-            firewall_next_hops={s["name"]: s["next_hop"] for s in services if s["kind"] == "firewall"},
-            firewall_next_hops6={s["name"]: s["ipv6"]["next_hop"] for s in services
-                                 if s["kind"] == "firewall" and s.get("ipv6")},
+            firewall_next_hops=_hops(services, lambda s: s["next_hop"]),
+            firewall_next_hops6=_hops(services, lambda s: (s.get("ipv6") or {}).get("next_hop")),
             platform_vpns=vpns,
             platform_vpns6=vpns_on(device, all_services, segments, gateways, borders, ipv6=True),
             dci_peers=await self._dci_peers(device),

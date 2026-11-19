@@ -67,7 +67,7 @@ class Vlanifs(PartialGenerator):
         for service in services:
             scheme = service_scheme(device, service.name)   # an imported fabric's firewall contexts
             with self.block("interface", f"Vlanif{service.vlan}"):
-                yield "ip binding vpn-instance", service.name
+                yield "ip binding vpn-instance", service.vrf
                 if (main := service.main_address(device.name)) is None:
                     yield "ip address", ip_with_mask(service.address)
                     if scheme.get("arp_proxy"):

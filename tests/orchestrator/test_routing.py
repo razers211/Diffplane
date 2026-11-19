@@ -45,7 +45,7 @@ def test_create_service_and_publish_it(nb):
     run(r.create_service("example", "FIREWALL", **FW))
 
     single = {"asn": None, "kind": "firewall", "devices": ["leaf1"], "addresses": None, "ipv6": None}
-    assert run(r.services("example")) == [{"name": "FIREWALL", **FW, **single}]
+    assert run(r.services("example")) == [{"name": "FIREWALL", "vrf": "FIREWALL", "rd_vlan": FW["vlan"], **FW, **single}]
     assert context(nb)["services"] == {"FIREWALL": {**FW, **single}}
     (vrf,) = [v for v in nb.objects["ipam/vrfs"].values() if v["name"] == "example:FIREWALL"]
     assert vrf["custom_fields"]["service_vlan"] == 3001
@@ -335,12 +335,12 @@ def test_deleting_a_pair_firewall_retires_its_routes_on_its_active_leaves(nb):
     run(r.create_service("example", "FW", **PAIR_FW))
     run(r.delete_service("example", "FW"))
     # leaf2 is planned: nothing was ever deployed there (example).
-    assert run(store.load("example")).retired_services == {"leaf1": ["FW"]}
+    assert run(store.load("example")).retired_services == {"leaf1": ["FW 10.100.105.6"]}
 
     run(nb.update("dcim/devices", leaf2["id"], {"status": "active"}))
     run(r.create_service("example", "FW", **PAIR_FW))
     run(r.delete_service("example", "FW"))
-    assert run(store.load("example")).retired_services == {"leaf1": ["FW"], "leaf2": ["FW"]}
+    assert run(store.load("example")).retired_services == {"leaf1": ["FW 10.100.105.6"], "leaf2": ["FW 10.100.105.6"]}
 
 
 def test_a_verified_leaf_drops_stale_entries_of_its_planned_peer(nb):

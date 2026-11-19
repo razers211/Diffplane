@@ -65,6 +65,16 @@ async def set_pool(nb, fabric: str, prefix: str) -> dict:
     return {"prefix": str(network)}
 
 
+async def own_instance_firewall(nb, fabric: str, segment: dict) -> bool:
+    """The segment's firewall sits in the segment's own VPN instance."""
+    from generators.fabric import segment_vpn
+    from orchestrator.routing import Routing
+
+    firewall = _cf(segment, "firewall")
+    instance = segment_vpn(display_name(segment), _cf(segment, "bd_id"))
+    return bool(firewall) and any(s["name"] == firewall and s["vrf"] == instance for s in await Routing(nb).services(fabric))
+
+
 def _server(entry: dict, services: set[str], peers: dict[int, str]) -> dict:
     try:
         address = ipaddress.IPv4Address(str(entry.get("address", "")).strip())
@@ -104,6 +114,9 @@ async def set_relay(nb, fabric: str, vni: int, servers: list[dict]) -> dict:
         firewall = _cf(segment, "firewall")
         # A server behind a service is reached through the segment's default route: its own firewall.
         services = {firewall} if firewall else set()
+        if any(s.get("service") for s in servers) and await own_instance_firewall(nb, fabric, segment):
+            raise SegmentError(f"{firewall} sits in segment {display_name(segment)}'s own VPN instance: a DHCP server "
+                               "behind it is not supported (no route back to the relay loopbacks)")
         peers = {p: display_name(l2vpns[p]) for p in _cf(segment, "peers") or [] if p in l2vpns}
         if await _gateway_pair(nb, fabric) is not None:
             peers = {}   # centralized peering is static routes for the subnets only: no way back

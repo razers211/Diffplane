@@ -4,7 +4,8 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.fabric import MANAGED_VPN, centralized, service_scheme, managed_vpn, has_overlay, local_services, loopback, routed_segments, tenant_vrfs
+from generators.fabric import (MANAGED_VPN, centralized, in_segment, service_scheme, managed_vpn, has_overlay, local_services,
+                               loopback, routed_segments, tenant_vrfs)
 
 
 class TenantVrfs(PartialGenerator):
@@ -61,11 +62,19 @@ class TenantVrfs(PartialGenerator):
                                 yield "vpn-target", rt, "import-extcommunity evpn"
                 if l3:
                     yield "vxlan vni", segment.l3_vni
+        # One instance per VPN name: services may share one, which keeps the RD of
+        # the service that made it; a service in a segment's instance has none of its own.
+        instances: dict[str, tuple[int, bool]] = {}
         for service in services:
-            rd = service_scheme(device, service.name).get("rd") or f"{router_id}:{service.vlan}"
-            with self.block("ip vpn-instance", service.name):
+            if in_segment(device, service):
+                continue
+            rd_vlan, six = instances.get(service.vrf, (service.rd_vlan or service.vlan, False))
+            instances[service.vrf] = (rd_vlan, six or service.ipv6 is not None)
+        for vrf, (rd_vlan, six) in sorted(instances.items()):
+            rd = service_scheme(device, vrf).get("rd") or f"{router_id}:{rd_vlan}"
+            with self.block("ip vpn-instance", vrf):
                 with self.block("ipv4-family"):
                     yield "route-distinguisher", rd
-                if service.ipv6 is not None:   # as a segment's
+                if six:   # as a segment's
                     with self.block("ipv6-family"):
                         yield "route-distinguisher", rd

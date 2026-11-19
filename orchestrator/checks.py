@@ -77,6 +77,11 @@ def vpn_of(segment: dict) -> str:
     return segment.get("vrf") or segment_vpn(segment["name"], segment["bd_id"])
 
 
+def service_vpn(service: dict) -> str:
+    """The service's VPN instance: its own, or the one it sits in."""
+    return service.get("vrf") or service["name"]
+
+
 def _nets6(segment: dict) -> list:
     """The segment's IPv6 subnet, when it has one."""
     net = _net(((segment.get("routing") or {}).get("ipv6") or {}).get("gateway"))
@@ -96,21 +101,29 @@ def _tables(model: Model, statics: list[dict]) -> dict[str, list[tuple]]:
     tables: dict[str, list[tuple]] = {}
     routed = _routed(model)
     by_vni = {s["vni"]: (vpn, [net, *_nets6(s)]) for s, vpn, net in routed}
-    firewalls = {s["name"] for s in model.services if s.get("kind", "firewall") == "firewall"}
+    # Keyed by VPN instance: services may share one, or sit in a segment's.
+    firewalls = {s["name"]: s for s in model.services if s.get("kind", "firewall") == "firewall"}
     with_ipv6 = {s["name"] for s in model.services if (s.get("ipv6") or {}).get("address")}
     for service in model.services:
         for address in (service.get("address"), (service.get("ipv6") or {}).get("address")):
             if (net := _net(address)) is not None:
-                tables.setdefault(service["name"], []).append((net, "local", None, f"{service['name']} subnet"))
+                tables.setdefault(service_vpn(service), []).append((net, "local", None, f"{service['name']} subnet"))
     for segment, vpn, net in routed:
         own = [net, *_nets6(segment)]
         tables.setdefault(vpn, []).extend((n, "local", None, f"{vpn} gateway") for n in own)
         firewall = segment["routing"].get("firewall")
         if firewall in firewalls:
-            tables[vpn].append((ipaddress.ip_network("0.0.0.0/0"), "vpn", firewall, f"{vpn} default via {firewall}"))
-            if len(own) > 1 and firewall in with_ipv6:
-                tables[vpn].append((ipaddress.ip_network("::/0"), "vpn", firewall, f"{vpn} IPv6 default via {firewall}"))
-            tables.setdefault(firewall, []).extend((n, "vpn", vpn, f"{firewall} route to {n} in {vpn}") for n in own[:1 + (firewall in with_ipv6)])
+            target = service_vpn(firewalls[firewall])
+            six = len(own) > 1 and firewall in with_ipv6
+            if target == vpn:   # the firewall in the segment's own instance: a default via its address
+                hops = [firewalls[firewall]["next_hop"], *([firewalls[firewall]["ipv6"]["next_hop"]] if six else [])]
+                tables[vpn].extend((ipaddress.ip_network("::/0" if ":" in h else "0.0.0.0/0"), "nh", ipaddress.ip_address(h),
+                                    f"{vpn} default via {firewall}") for h in hops)
+                continue
+            tables[vpn].append((ipaddress.ip_network("0.0.0.0/0"), "vpn", target, f"{vpn} default via {firewall}"))
+            if six:
+                tables[vpn].append((ipaddress.ip_network("::/0"), "vpn", target, f"{vpn} IPv6 default via {firewall}"))
+            tables.setdefault(target, []).extend((n, "vpn", vpn, f"{firewall} route to {n} in {vpn}") for n in own[:1 + six])
         for peer in segment["routing"].get("peers") or []:
             if peer in by_vni:
                 peer_vpn, peer_nets = by_vni[peer]
@@ -206,7 +219,7 @@ def service_ports(model: Model) -> list[dict]:
 
 
 def isp_peers_without_export(model: Model) -> list[dict]:
-    isps = {s["name"] for s in model.services if s.get("kind") == "isp"}
+    isps = {service_vpn(s) for s in model.services if s.get("kind") == "isp"}
     found = []
     for target, routing in sorted(((model.routing or {}).get("devices") or {}).items()):
         for peer in (routing or {}).get("bgp_peers") or []:

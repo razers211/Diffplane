@@ -282,8 +282,16 @@ def _path(fabric: Fabric, src: End, dst: End, hops: list[dict]) -> str:
 
     statics = _statics(fabric, gateway_at[0] if gateway_at else None)
     tables = _tables(fabric.model, statics)
-    services = {s["name"]: s for s in fabric.model.services}
+    # Services by VPN instance: several may share one, or sit in a segment's.
+    services: dict[str, list[dict]] = {}
+    for s in fabric.model.services:
+        services.setdefault(s.get("vrf") or s["name"], []).append(s)
     by_vpn = {vpn_of(s): s for s in fabric.model.segments if s.get("routing")}
+
+    def firewall_in(target: str, came_from: str) -> dict:
+        """The firewall a segment's default route reaches in `target`: the segment's own, by name."""
+        name = ((by_vpn.get(came_from) or {}).get("routing") or {}).get("firewall")
+        return next((s for s in services[target] if s["name"] == name), services[target][0])
     address = dst.ip
     for _ in range(16):
         matches = [r for r in tables.get(vpn, []) if address in r[0]]
@@ -304,16 +312,19 @@ def _path(fabric: Fabric, src: End, dst: End, hops: list[dict]) -> str:
             address = target
             continue
         if kind == "vpn":
-            hops.append(_hop("route", label, "intent: " + ("firewall default" if target in services else "segment peering")))
-            if target in services:
-                return _service_end(fabric, services[target], services[target].get("next_hop"), hops, vpn)
+            hops.append(_hop("route", label, "intent: " + ("firewall default" if target in services and target not in by_vpn else "segment peering")))
+            if target in services and target not in by_vpn:
+                service = firewall_in(target, vpn)
+                return _service_end(fabric, service, service.get("next_hop"), hops, vpn)
             vpn = target
             if not centralized:   # the next instance is the far leaf's (symmetric: L3 VNI), not this switch's
                 walked["switch"] = dst.switch
             continue
         # local: the destination's own subnet in this instance
-        if vpn in services:
-            return _service_end(fabric, services[vpn], str(address), hops, vpn)
+        owner = next((s for s in services.get(vpn, [])
+                      if any((n := _net(a)) and address in n for a in _service_addresses(s))), None)
+        if owner is not None or (vpn in services and vpn not in by_vpn):
+            return _service_end(fabric, owner or services[vpn][0], str(address), hops, vpn)
         far = by_vpn.get(vpn)
         if far is None:
             hops.append(_hop("drop", f"{address} is local to {vpn}, which no segment owns", "route model"))

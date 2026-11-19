@@ -136,18 +136,19 @@ async def create_service(
     site: str = Body(), name: str = Body(), device: str = Body(), port: str = Body(), vlan: int = Body(),
     address: str = Body(), next_hop: str = Body(), asn: int | None = Body(default=None),
     kind: str = Body(default="firewall"), addresses: dict[str, str] | None = Body(default=None),
-    ipv6: dict | None = Body(default=None),
+    ipv6: dict | None = Body(default=None), vrf: str | None = Body(default=None),
     user: str = Depends(current_user), routing: rt.Routing = Depends(get_routing),
     accounts: Accounts = Depends(get_accounts),
 ) -> dict:
     """On an M-LAG pair's server trunk: `address` is the Vlanif subnet, or the shared M-LAG
-    address with each leaf's address in `addresses`."""
+    address with each leaf's address in `addresses`. `vrf`: an existing VPN instance to join
+    (another service's, or a routed segment's); none: its own."""
     return await _segment_call(routing.create_service(site, name, device, port, vlan, address, next_hop, asn, kind,
-                                                      addresses, ipv6),
+                                                      addresses, ipv6, vrf),
                                accounts, user, "service.create",
                                f"{site}:{name} {kind} {device} {port} vlan={vlan} {address} next-hop={next_hop} "
                                f"asn={asn}" + (f" addresses={addresses}" if addresses else "")
-                               + (f" ipv6={ipv6}" if ipv6 else ""))
+                               + (f" ipv6={ipv6}" if ipv6 else "") + (f" vrf={vrf}" if vrf else ""))
 
 
 class ServiceChange(BaseModel):

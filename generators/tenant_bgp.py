@@ -4,7 +4,7 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.fabric import segment_vpn_acl, centralized, firewalled_here, has_overlay, local_routed, tenant_vrfs
+from generators.fabric import segment_vpn_acl, centralized, firewalled_here, has_overlay, hosting_here, local_routed, tenant_vrfs
 
 
 class TenantBgp(PartialGenerator):
@@ -47,7 +47,8 @@ class TenantBgp(PartialGenerator):
         segments = tenant_vrfs(device)
         if not segments:
             return
-        local = {s.vni for s in local_routed(device)}
+        # A service's Vlanif in the instance is a connected subnet too.
+        local = {s.vni for s in local_routed(device) + hosting_here(device)}
         stitched = {s.vni for s in firewalled_here(device)}
         with self.block("bgp", fabric_asn(device)):
             for segment in segments:

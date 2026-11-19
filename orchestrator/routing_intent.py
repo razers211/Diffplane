@@ -367,7 +367,9 @@ def vpns_on(device: str, services: list[dict], segments: list[dict], gateways: s
     in a symmetric one every routed segment's on its border leaves (`borders`). `ipv6`: only
     those with an IPv6 family (dual-stack segments and services)."""
     local = {s["name"] for s in services if device in s["devices"]}
-    vpns = {s["name"] for s in services if device in s["devices"] and (s.get("ipv6") or not ipv6)}
+    # A service sits in its own instance or a shared one; `vrf` absent: older callers.
+    hosted = {s.get("vrf") or s["name"] for s in services if device in s["devices"]}
+    vpns = {s.get("vrf") or s["name"] for s in services if device in s["devices"] and (s.get("ipv6") or not ipv6)}
     for segment in segments:
         routing = segment.get("routing")
         if not routing or segment.get("bd_id") is None:
@@ -379,7 +381,8 @@ def vpns_on(device: str, services: list[dict], segments: list[dict], gateways: s
         elif device in borders:
             here = True
         else:
-            here = any(a["device"] == device for a in segment["attachments"]) or routing.get("firewall") in local
+            here = (any(a["device"] == device for a in segment["attachments"]) or routing.get("firewall") in local
+                    or segment_vpn(segment["name"], segment["bd_id"]) in hosted)
         if here:
             vpns.add(segment_vpn(segment["name"], segment["bd_id"]))
     return vpns
@@ -706,16 +709,24 @@ class RoutingStore:
     async def _check_service_peers(self, fabric: str, device: str, routing: DeviceRouting) -> None:
         """A firewall's own session belongs to its service (FirewallBgp): the same peer in intent
         would have two owners (Annet refuses: AclNotExclusiveError)."""
-        from orchestrator.routing import Routing
         from orchestrator.segments import SegmentError
 
-        firewalls = {(s["name"], hop) for s in await Routing(self.nb).services(fabric)
-                     if device in s["devices"] and s["kind"] == "firewall"
+        everyone, segments = await self.fabric_state(fabric)
+        services = [s for s in everyone if device in s["devices"] and s["kind"] == "firewall"]
+        segment_vrfs = {segment_vpn(s["name"], s["bd_id"]) for s in segments if s.get("routing") and s.get("bd_id") is not None}
+        firewalls = {(s.get("vrf") or s["name"], ipaddress.ip_address(hop)): s["name"] for s in services
                      for hop in (s["next_hop"], *([s["ipv6"]["next_hop"]] if s.get("ipv6") else []))}
         for peer in routing.bgp_peers:
-            if (peer.vpn, str(peer.address)) in firewalls:
-                raise SegmentError(f"{peer.address} in {peer.vpn} is the firewall of service {peer.vpn}: "
+            if (name := firewalls.get((peer.vpn, ipaddress.ip_address(str(peer.address))))) is not None:
+                raise SegmentError(f"{peer.address} in {peer.vpn} is the firewall of service {name}: "
                                    "its session is set on the service (ASN), not here")
+        # A firewall in a segment's own instance gives the segment its default route (FirewallServices).
+        for route in routing.static_routes:
+            if route.vpn and ipaddress.ip_network(str(route.prefix)).prefixlen == 0 and str(route.next_hop) != "NULL0" \
+                    and (name := firewalls.get((route.vpn, ipaddress.ip_address(str(route.next_hop))))) is not None \
+                    and route.vpn in segment_vrfs:
+                raise SegmentError(f"the default route via {route.next_hop} in {route.vpn} is firewall service {name}'s: "
+                                   "it is set by making it the segment's firewall, not here")
 
     async def clear_retired(self, device: str) -> None:
         """A verified deploy left the device with an empty diff: its retired services are gone,

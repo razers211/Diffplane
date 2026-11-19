@@ -3,7 +3,8 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import centralized, gateway_segments, ip_with_mask, has_overlay, not_management, routed_segments, v6, v6_interface
+from generators.fabric import (centralized, gateway_segments, ip_with_mask, has_overlay, not_management, routed_segments,
+                               services, v6, v6_interface)
 
 
 class MissingGatewayMac(Exception):
@@ -78,7 +79,7 @@ def _ipv6(device: Any, segment) -> Iterator[str | tuple[str, ...]]:
             routed = routed_segments(device)
             for server in six.servers:
                 if server.service:
-                    yield "dhcpv6 relay destination", v6(server.address), "vpn-instance", server.service
+                    yield "dhcpv6 relay destination", v6(server.address), "vpn-instance", _vrf(device, server.service)
                 elif server.segment is not None and server.segment in routed:
                     yield "dhcpv6 relay destination", v6(server.address), "vpn-instance", routed[server.segment].vrf
                 else:
@@ -94,7 +95,7 @@ def _relay(device: Any, segment) -> Iterator[str | tuple[str, ...]]:
     yield "dhcp select relay"
     for server in relay.servers:
         if server.service:
-            yield "dhcp relay server-ip", server.address, "vpn-instance", server.service
+            yield "dhcp relay server-ip", server.address, "vpn-instance", _vrf(device, server.service)
         elif server.segment is not None and server.segment in routed:
             yield "dhcp relay server-ip", server.address, "vpn-instance", routed[server.segment].vrf
         else:   # the segment's own VPN instance: the VBDIF's
@@ -103,3 +104,9 @@ def _relay(device: Any, segment) -> Iterator[str | tuple[str, ...]]:
     yield "dhcp option82 link-selection insert enable"
     yield "dhcp option82 server-id-override insert enable"
     yield "dhcp relay information enable"
+
+
+def _vrf(device: Any, service: str) -> str:
+    """The VPN instance a relay server behind a service is reached in (services share them)."""
+    found = services(device).get(service)
+    return found.vrf if found else service

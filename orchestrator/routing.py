@@ -12,7 +12,10 @@ Stored in NetBox (the orchestrator is the only writer):
            service_kind ("firewall", the default, or "isp":, container only, its BGP
            session is a routing-intent peer with policies), service_addresses (a service on an
            M-LAG pair: each leaf's main Vlanif address; service_address is then the shared
-           M-LAG address), service_ipv6 (optional: {address, next_hop})
+           M-LAG address), service_ipv6 (optional: {address, next_hop}),
+           service_vrf (optional: the VPN instance it sits in when not its
+           own: {"name": <another service's instance>, "rd_vlan": <that instance's RD VLAN>}, or
+           {"name": <a routed segment's instance>})
   routing  segment (L2VPN) custom fields gateway_prefix (allocated from the fabric's
            gateway pool), peers (VNIs), firewall (service name)
 """
@@ -21,6 +24,7 @@ import asyncio
 import ipaddress
 import re
 
+from generators.fabric import segment_vpn, v6
 from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError, Segments, _cf, _ref_id, display_name, name_error
@@ -56,8 +60,13 @@ class Routing:
         addresses = _cf(vrf, "service_addresses")
         # A service on an M-LAG server trunk is the pair's: on both leaves.
         peer = await RoutingStore(self.nb).peer_of(found[0]) if found and addresses else None
+        joined = _cf(vrf, "service_vrf") or {}
         return {
             "name": display_name(vrf),
+            # Its VPN instance: its own (named after it), or the one it joined.
+            "vrf": joined.get("name") or display_name(vrf),
+            # The VLAN of its instance's RD (<LoopBack0>:<VLAN>); none in a segment's instance.
+            "rd_vlan": joined.get("rd_vlan") if joined.get("name") else _cf(vrf, "service_vlan"),
             "device": name,
             "port": _cf(vrf, "service_port"),
             "vlan": _cf(vrf, "service_vlan"),
@@ -72,7 +81,8 @@ class Routing:
 
     async def create_service(self, fabric: str, name: str, device: str, port: str, vlan: int,
                              address: str, next_hop: str, asn: int | None = None, kind: str = "firewall",
-                             addresses: dict[str, str] | None = None, ipv6: dict | None = None) -> dict:
+                             addresses: dict[str, str] | None = None, ipv6: dict | None = None,
+                             vrf: str | None = None) -> dict:
         """A service on a leaf's dedicated physical port or single trunk (that leaf's alone),
         or on an M-LAG pair's dedicated server trunk (both leaves, M-LAG dual-active gateway: `address` is then the subnet, or the
         shared M-LAG address with each leaf's address in `addresses`)."""
@@ -131,25 +141,78 @@ class Routing:
             if _cf(port_obj, "segments"):
                 raise SegmentError(f"{device} {port} carries segments; a service port must be dedicated")
         six = await self._ipv6(fabric, ipv6, devices if len(devices) > 1 else None) if ipv6 else None
-        for other in await self.services(fabric):
+        others = await self.services(fabric)
+        for other in others:
             shared = set(devices) & set(other["devices"])
             if shared and other["port"] == port:
                 raise SegmentError(f"{' and '.join(sorted(shared))} {port} is already used by service {other['name']}")
-            if shared and other["vlan"] == vlan:
+            if shared and vlan in (other["vlan"], other["rd_vlan"]):
                 raise SegmentError(f"VLAN {vlan} is already used by service {other['name']} on "
-                                   f"{' and '.join(sorted(shared))}")
+                                   f"{' and '.join(sorted(shared))}"
+                                   + ("" if other["vlan"] == vlan else " (its VPN instance's route distinguisher)"))
+        joined = await self._joined(fabric, name, vrf, kind, asn, devices, six, others)
+        if joined:
+            await self._vrf_field()
         await self.nb.create("ipam/vrfs", {
             "name": f"{fabric}:{name}", "enforce_unique": False,
             "description": f"{fabric} {kind} service {name} (device VPN instance)",
             "custom_fields": {"fabric": site["id"], "service_device": dev["id"], "service_port": port,
                               "service_vlan": vlan, "service_address": str(iface), "service_next_hop": str(hop),
                               "service_asn": asn, "service_kind": kind, "service_addresses": addresses,
-                              "service_ipv6": six},
+                              "service_ipv6": six, **({"service_vrf": joined} if joined else {})},
         })
         await self.segments.publish(fabric)
         return {"name": name, "device": device, "port": port, "vlan": vlan, "address": str(iface),
                 "next_hop": str(hop), "asn": asn, "kind": kind, "devices": devices, "addresses": addresses,
-                "ipv6": six}
+                "ipv6": six, "vrf": (joined or {}).get("name") or name,
+                "rd_vlan": joined.get("rd_vlan") if joined else vlan}
+
+    async def _joined(self, fabric: str, name: str, vrf: str | None, kind: str, asn: int | None,
+                      devices: list[str], six: dict | None, others: list[dict]) -> dict | None:
+        """The VPN instance a new service joins, as stored in `service_vrf`;
+        None: its own. Another service's instance must be on each of its switches already (an
+        instance is per switch) and keeps its RD; a routed segment's is the segment's own."""
+        instance = (vrf or "").strip() or name
+        sharing = [s for s in others if s["vrf"] == instance]
+        if sharing:
+            there = {d for s in sharing for d in s["devices"]}
+            if missing := [d for d in devices if d not in there]:
+                raise SegmentError(f"VPN instance {instance} is not on {' and '.join(missing)}: it exists only where "
+                                   f"its services are ({', '.join(sorted(there))})")
+            return {"name": instance, "rd_vlan": sharing[0]["rd_vlan"]}
+        if instance == name:
+            return None
+        from orchestrator.routing_intent import RoutingStore, segment_vpn
+
+        _, segments = await RoutingStore(self.nb).fabric_state(fabric)
+        segment = next((s for s in segments if s.get("routing") and s.get("bd_id") is not None
+                        and segment_vpn(s["name"], s["bd_id"]) == instance), None)
+        if segment is None:
+            raise SegmentError(f"{fabric} has no service or routed segment with VPN instance {instance!r}")
+        if six and not segment["routing"].get("ipv6"):
+            raise SegmentError(f"segment {segment['name']} has no IPv6: turn it on before giving the service IPv6")
+        if asn is not None and kind == "firewall" and await RoutingStore(self.nb).gateways(fabric) is not None:
+            # A centralized fabric's segment instance has no BGP family to advertise into the session.
+            raise SegmentError("in a centralized fabric a firewall in a segment's VPN instance has no BGP session: "
+                               "leave its ASN empty")
+        return {"name": instance}
+
+    async def _vrf_field(self) -> None:
+        """The `service_vrf` custom field, created on first use (installs seeded before it)."""
+        if await self.nb.find_one("extras/custom-fields", name="service_vrf") is None:
+            await self.nb.create("extras/custom-fields", {
+                "name": "service_vrf", "label": "Service vrf", "type": "json", "object_types": ["ipam.vrf"],
+                "description": "VPN instance a service sits in when not its own: another service's or a segment's"})
+
+    async def _in_segment(self, fabric: str, service: dict) -> dict | None:
+        """The routed segment whose VPN instance holds this service, if any."""
+        if service["vrf"] == service["name"]:
+            return None
+        from orchestrator.routing_intent import RoutingStore, segment_vpn
+
+        _, segments = await RoutingStore(self.nb).fabric_state(fabric)
+        return next((s for s in segments if s.get("routing") and s.get("bd_id") is not None
+                     and segment_vpn(s["name"], s["bd_id"]) == service["vrf"]), None)
 
     async def _ipv6(self, fabric: str, ipv6: dict, leaves: list[str] | None) -> dict:
         """A service's IPv6 checked; `leaves`: a pair service's two leaves, sorted."""
@@ -178,6 +241,8 @@ class Routing:
             six = None
         else:
             service = await self._service_json(vrf)
+            if (segment := await self._in_segment(fabric, service)) is not None and not segment["routing"].get("ipv6"):
+                raise SegmentError(f"service {name} sits in segment {segment['name']}'s VPN instance, which has no IPv6")
             six = await self._ipv6(fabric, ipv6, service["devices"] if service["addresses"] else None)
         updated = await self.nb.update("ipam/vrfs", vrf["id"], {"custom_fields": {"service_ipv6": six}})
         await self.segments.publish(fabric)
@@ -229,6 +294,11 @@ class Routing:
         if asn is not None and (_cf(vrf, "service_kind") or "firewall") == "isp":
             raise SegmentError("an ISP service has no ASN: its BGP session is a routing-intent peer with policies")
         await self._check_asn(site, asn)
+        if asn is not None and await self._in_segment(fabric, await self._service_json(vrf)) is not None:
+            from orchestrator.routing_intent import RoutingStore
+
+            if await RoutingStore(self.nb).gateways(fabric) is not None:
+                raise SegmentError("in a centralized fabric a firewall in a segment's VPN instance has no BGP session")
         updated = await self.nb.update("ipam/vrfs", vrf["id"], {"custom_fields": {"service_asn": asn}})
         await self.segments.publish(fabric)
         return await self._service_json(updated)
@@ -259,11 +329,24 @@ class Routing:
             # on each leaf it was on. (An ISP service has none: its routing is intent, retired with it.)
             from orchestrator.routing_intent import RoutingStore, status_of
 
+            # Retired by its VPN instance and next hops: the instance may stay for other services
+            #, so its session and routes go by those (generators.fabric.retired_firewalls).
+            entry = " ".join([service["vrf"], service["next_hop"],
+                              *([v6(ipaddress.ip_address(service["ipv6"]["next_hop"]))] if service.get("ipv6") else [])])
             for device in service["devices"]:
                 # A planned leaf never had it deployed (and is never verified).
                 if status_of(await self.nb.find_one("dcim/devices", name=device)) == "active":
-                    await RoutingStore(self.nb).retire_service(fabric, device, name)
+                    await RoutingStore(self.nb).retire_service(fabric, device, entry)
         await self.segments.publish(fabric)
+
+    async def _no_hosted(self, fabric: str, name: str, bd_id: int | None, what: str) -> None:
+        """Refuse a change that would take away a segment's VPN instance while services sit in it."""
+        if bd_id is None:
+            return
+        instance = segment_vpn(name, bd_id)
+        if users := [s["name"] for s in await self.services(fabric) if s["vrf"] == instance and s["name"] != instance]:
+            raise SegmentError(f"service {', '.join(users)} sits in segment {name}'s VPN instance {instance}: "
+                               f"delete it before {what}")
 
     async def _bypass_vlan(self, site: dict) -> int | None:
         ctx = await documents.find(self.nb, f"fabric-{site['slug']}")
@@ -288,6 +371,7 @@ class Routing:
             raise SegmentError(f"no segment with VNI {vni} in {fabric}")
 
         if not routed:
+            await self._no_hosted(fabric, display_name(segment), _cf(segment, "bd_id"), "making it not routed")
             await self._guard(fabric, f"making segment {display_name(segment)} not routed",
                               lambda services, segments: (services, [{**s, "routing": None} if s["vni"] == vni else s
                                                                      for s in segments]))
@@ -307,11 +391,19 @@ class Routing:
         if (error := name_error(display_name(segment), _cf(segment, "bd_id"))) is not None:
             raise SegmentError(f"rename the segment before routing it: {error}")
         # Only firewall services carry segments' default routes; ISP access is decided later.
-        services = [s["name"] for s in await self.services(fabric) if s["kind"] == "firewall"]
+        everyone = await self.services(fabric)
+        services = [s["name"] for s in everyone if s["kind"] == "firewall"]
         if firewall == "default":
             firewall = _cf(segment, "firewall") or (services[0] if services else None)
         if firewall is not None and firewall not in services:
             raise SegmentError(f"{fabric} has no firewall service {firewall!r}")
+        if firewall is not None:
+            chosen = next(s for s in everyone if s["name"] == firewall)
+            own = segment_vpn(display_name(segment), _cf(segment, "bd_id"))
+            if chosen["vrf"] != own and (hosting := await self._in_segment(fabric, chosen)) is not None:
+                # Its routes would be inter-VPN routes between two segment instances.
+                raise SegmentError(f"firewall {firewall} sits in segment {hosting['name']}'s VPN instance: it can only "
+                                   f"be that segment's firewall; peer the segments instead")
         peers = sorted(set(peers or []) - {vni})
         for peer in peers:
             if peer not in l2vpns:

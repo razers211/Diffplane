@@ -154,8 +154,11 @@ class Segments:
             raise SegmentError(f"bridge-domain ID must be 1-{MAX_ID}")
         if (error := name_error(name, bd_id)) is not None:
             raise SegmentError(error)
-        if bd_id in {_cf(v, "service_vlan") for v in await self.nb.find("ipam/vrfs")
-                     if _ref_id(_cf(v, "fabric")) == site["id"] and _cf(v, "service_device")}:
+        services = [v for v in await self.nb.find("ipam/vrfs")
+                    if _ref_id(_cf(v, "fabric")) == site["id"] and _cf(v, "service_device")]
+        # A shared VPN instance keeps the RD VLAN of the service that made it.
+        if bd_id in {_cf(v, "service_vlan") for v in services} | {(_cf(v, "service_vrf") or {}).get("rd_vlan")
+                                                                  for v in services}:
             raise SegmentError(f"bridge-domain ID {bd_id} equals a firewall service VLAN of {fabric}; "
                                "their route distinguishers would clash")
         for l in await self._l2vpns(site):
@@ -194,6 +197,10 @@ class Segments:
             raise SegmentError(error)
         if any(display_name(l) == name for l in segments):
             raise SegmentError(f"{fabric} already has a segment named {name!r}")
+        if await self._routing(l2vpn) is not None:
+            from orchestrator.routing import Routing
+
+            await Routing(self.nb)._no_hosted(fabric, old, bd_id, "renaming the segment")
         await self.nb.update("vpn/l2vpns", l2vpn["id"], {"name": f"{fabric}:{name}", "slug": f"{fabric}-{_slug(name)}"})
         if await self._routing(l2vpn) is not None:
             from orchestrator.routing_intent import RoutingStore
@@ -246,7 +253,12 @@ class Segments:
                                            if l["identifier"] in relay_loopbacks6 else {})}
                 entry["routing"] = routing
             segments[str(l["identifier"])] = entry
-        services = {s.pop("name"): s for s in await Routing(self.nb).services(fabric)}
+        services = {}
+        for s in await Routing(self.nb).services(fabric):
+            name = s.pop("name")
+            if s["vrf"] == name:   # its own instance, RD from its VLAN: the generators' default
+                del s["vrf"], s["rd_vlan"]
+            services[name] = s
         # a newly routed segment's EPG gets its ID before the generators read it.
         from orchestrator import microseg
 

@@ -88,7 +88,7 @@ return
 """
 
 EXCLUSIONS = Exclusions(loopback_pool=ipaddress.IPv4Network("10.10.0.0/24"),
-                        firewall_next_hops={"FW": "10.255.0.2"}, platform_vpns={"FW"})
+                        firewall_next_hops={"FW": ["10.255.0.2"]}, platform_vpns={"FW"})
 
 
 def result():
@@ -187,7 +187,7 @@ def test_exclusions_follow_the_fabric():
     exclusions = asyncio.run(importer.exclusions("example", "leaf1"))
 
     assert exclusions.loopback_pool == ipaddress.IPv4Network("10.10.0.0/24")
-    assert exclusions.firewall_next_hops == {"FW": "10.255.0.2"} and exclusions.platform_vpns == {"FW"}
+    assert exclusions.firewall_next_hops == {"FW": ["10.255.0.2"]} and exclusions.platform_vpns == {"FW"}
 
 
 def test_a_failing_import_changes_nothing_and_says_why():
@@ -287,8 +287,8 @@ return
 
 def test_hand_made_ipv6_objects_are_found_and_the_firewall_session_is_not():
     """the IPv6 forms verified on leaf1."""
-    exclusions = Exclusions(loopback_pool=ipaddress.IPv4Network("10.10.0.0/24"), firewall_next_hops={"FW": "10.255.0.2"},
-                            firewall_next_hops6={"FW": "fd00:255::4"}, platform_vpns={"FW"})
+    exclusions = Exclusions(loopback_pool=ipaddress.IPv4Network("10.10.0.0/24"), firewall_next_hops={"FW": ["10.255.0.2"]},
+                            firewall_next_hops6={"FW": ["fd00:255::4"]}, platform_vpns={"FW"})
     found = routing_objects(RUNNING6, exclusions)
     routing = found.routing
     assert found.unmanaged == []

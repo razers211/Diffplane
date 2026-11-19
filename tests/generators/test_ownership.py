@@ -70,7 +70,7 @@ async def delete_everything_routed(nb):
 
 def test_deleting_a_service_still_removes_its_routes_and_session():
     after = {d.hostname: d for d in devices_from_fabric(EXAMPLE, prepare=delete_everything_routed)}["leaf1"]
-    assert after.config_context["routing"]["retired_services"] == {"leaf1": ["FW"]}
+    assert after.config_context["routing"]["retired_services"] == {"leaf1": ["FW 10.255.0.2"]}
 
     lines = patch_to(with_hand_made(render(routed()["leaf1"])), after).splitlines()
 

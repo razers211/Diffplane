@@ -105,6 +105,17 @@ def test_a_replaced_service_frees_its_segments_first():
     assert kinds(asn_only) == [("service_asn", "FW")]
 
 
+def test_services_in_existing_instances_come_back_after_what_they_join():
+    """a service joining another's instance after it; one in a segment's
+    instance once the segment is routed, then made that segment's firewall."""
+    isp = {**FW, "name": "AAA", "port": "10GE1/0/5", "vlan": 3002, "kind": "isp", "asn": None, "vrf": "FW"}
+    inside = {**FW, "name": "IN", "port": "10GE1/0/6", "vlan": 3004, "asn": None, "vrf": "web-500"}
+    web = seg("web", 10500, 500, {"gateway": "10.100.0.1/24", "peers": [], "firewall": "IN"})
+    ops = plan(intent(), intent(segments=[web], services=[isp, FW, inside]), Scope(peers=PEERS))["operations"]
+    order = [(o["kind"], o["service"]["name"] if "service" in o else o.get("firewall")) for o in ops]
+    assert order == [("create_segment", None), ("create_service", "FW"), ("create_service", "AAA"),
+                     ("route", None), ("create_service", "IN"), ("route", "IN")]
+
 def test_nothing_to_do_at_the_same_intent():
     now = intent(segments=[WEB], services=[FW], fabric={"snmp": {"location": "a"}})
     assert plan(now, copy.deepcopy(now), Scope(peers=PEERS)) == {"operations": [], "notes": []}

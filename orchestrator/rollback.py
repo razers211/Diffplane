@@ -82,6 +82,18 @@ def _services(data: dict, scope: Scope) -> dict[str, dict]:
 SERVICE_FIELDS = ("device", "port", "vlan", "address", "next_hop", "kind", "addresses")
 
 
+def _vrf(service: dict) -> str:
+    """A service's VPN instance; a snapshot from before has its own."""
+    return service.get("vrf") or service["name"]
+
+
+def _instances(segments: dict[int, dict]) -> dict[str, int]:
+    """Routed segments' VPN instances -> their VNI."""
+    from generators.fabric import segment_vpn
+
+    return {segment_vpn(s["name"], s["bd_id"]): v for v, s in segments.items() if s.get("routing") and s.get("bd_id") is not None}
+
+
 def _vpn_free(routing: dict) -> dict:
     """A target's routing intent without the objects that live in a VPN instance."""
     return {kind: [o for o in objects if not o.get("vpn")] if isinstance(objects, list) else objects
@@ -140,7 +152,11 @@ def plan(current: dict, snapshot: dict, scope: Scope) -> dict:
 
     # 3-4. services.
     cur_svc, snap_svc = _services(current, scope), _services(snapshot, scope)
-    delete_services = {n for n in cur_svc if n not in snap_svc
+    # A service in the VPN instance of a segment that is made not routed or renamed goes with it.
+    renamed = {v for v in (wanted & set(cur_segs)) - replaced if scope.fabric and cur_segs[v]["name"] != snap_segs[v]["name"]}
+    losing = {i for i, v in _instances(cur_segs).items() if v in remove_segments | regateway | renamed}
+    delete_services = {n for n in cur_svc if n not in snap_svc or _vrf(cur_svc[n]) != _vrf(snap_svc[n])
+                       or _vrf(cur_svc[n]) in losing
                        or any(cur_svc[n].get(f) != snap_svc[n].get(f) for f in SERVICE_FIELDS)}
     moved: dict[int, dict] = {}   # segments taken off a service that goes: vni -> their routing now
     for vni, segment in sorted(cur_segs.items()):
@@ -185,12 +201,19 @@ def plan(current: dict, snapshot: dict, scope: Scope) -> dict:
                       f"({', '.join(trunk['members'])})", device=device, number=number, members=trunk["members"],
                       mlag=trunk["m_lag"]))
 
-    # 10. services created, ASNs set.
-    for name in sorted(snap_svc):
+    # 10. services created, ASNs set: those in their own instance first, then those joining another
+    # service's; those in a segment's instance once the segment is routed (after step 11).
+    in_segment = {n for n, s in snap_svc.items() if _vrf(s) in _instances(snap_segs)}
+    later: list[str] = []
+    for name in sorted(snap_svc, key=lambda n: (_vrf(snap_svc[n]) != n, n)):
         service = snap_svc[name]
         if name in delete_services or name not in cur_svc:
+            if name in in_segment:
+                later.append(name)
+                continue
             ops.append(op("create_service", f"create service {name} on {service['device']} {service['port']} "
-                          f"(VLAN {service['vlan']})", service=service))
+                          f"(VLAN {service['vlan']})" + ("" if _vrf(service) == name else f" in VPN instance {_vrf(service)}"),
+                          service=service))
         else:
             if cur_svc[name].get("asn") != service.get("asn"):
                 ops.append(op("service_asn", f"service {name}: firewall ASN {service.get('asn') or 'none'}",
@@ -206,15 +229,25 @@ def plan(current: dict, snapshot: dict, scope: Scope) -> dict:
         or (scope.fabric and v in moved)))
     for vni in route_vnis:
         routing = snap_segs[vni]["routing"]
+        firewall = None if routing.get("firewall") in later else routing.get("firewall")   # made below
         ops.append(op("route", f"segment {snap_segs[vni]['name']}: routed, gateway {routing['gateway']}"
-                      + (f", firewall {routing['firewall']}" if routing.get("firewall") else ""),
-                      vni=vni, firewall=routing.get("firewall"), peers=[], subnet=routing["gateway"]))
+                      + (f", firewall {firewall}" if firewall else ""),
+                      vni=vni, firewall=firewall, peers=[], subnet=routing["gateway"]))
     for vni in route_vnis:
         if snap_segs[vni]["routing"].get("peers"):
             names = ", ".join(snap_segs[p]["name"] if p in snap_segs else str(p) for p in snap_segs[vni]["routing"]["peers"])
             ops.append(op("route", f"segment {snap_segs[vni]['name']}: peered with {names}", vni=vni,
                           firewall=snap_segs[vni]["routing"].get("firewall"), peers=snap_segs[vni]["routing"]["peers"],
                           subnet=None))
+    # Services in a segment's VPN instance, now that it is routed; then the segments they are firewall of.
+    for name in later:
+        service = snap_svc[name]
+        ops.append(op("create_service", f"create service {name} on {service['device']} {service['port']} "
+                      f"(VLAN {service['vlan']}) in segment instance {_vrf(service)}", service=service))
+    for vni in sorted(v for v in wanted if (snap_segs[v]["routing"] or {}).get("firewall") in later):
+        routing = snap_segs[vni]["routing"]
+        ops.append(op("route", f"segment {snap_segs[vni]['name']}: firewall {routing['firewall']}", vni=vni,
+                      firewall=routing["firewall"], peers=routing.get("peers") or [], subnet=None))
     for vni, routing in sorted(moved.items()):
         if vni in route_vnis or scope.fabric:
             continue
@@ -397,7 +430,7 @@ async def apply(nb, store, fabric: str, snapshot_id: int, device: str | None, ex
             s = o["service"]
             await routing.create_service(fabric, s["name"], s["device"], s["port"], s["vlan"], s["address"],
                                          s["next_hop"], s.get("asn"), s.get("kind") or "firewall", s.get("addresses"),
-                                         s.get("ipv6"))
+                                         s.get("ipv6"), None if _vrf(s) == s["name"] else _vrf(s))
         elif kind == "service_ipv6":
             await routing.set_service_ipv6(fabric, o["name"], o["ipv6"])
         elif kind == "delete_segment":

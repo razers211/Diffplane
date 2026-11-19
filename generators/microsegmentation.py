@@ -5,7 +5,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import (RoutedSegment, device_value, gateway_segments, has_overlay, local_services, port_segments, routed_segments,
+from generators.fabric import (RoutedSegment, device_value, gateway_segments, has_overlay, local_services, port_segments, routed_segments, services,
                                tenant_vrfs, v6)
 
 POLICY = "FABRIC"
@@ -111,11 +111,12 @@ def member_vpns(segment: RoutedSegment, device: Any) -> list[tuple[str, bool]]:
     add them here if a deployment needs them."""
     routed = routed_segments(device)
     present = {s.vrf: s.ipv6 is not None for s in tenant_vrfs(device)}
-    present |= {s.name: s.ipv6 is not None for s in local_services(device)}
+    present |= {s.vrf: s.ipv6 is not None for s in local_services(device)}
     peers = set(segment.peers) | {s.vni for s in routed.values() if segment.vni in s.peers}
     wanted = [segment.vrf] + sorted(routed[v].vrf for v in peers if v in routed)
     if segment.firewall:
-        wanted.append(segment.firewall)
+        firewall = services(device).get(segment.firewall)
+        wanted.append(firewall.vrf if firewall else segment.firewall)
     return [(vpn, present[vpn]) for vpn in dict.fromkeys(wanted) if vpn in present]
 
 

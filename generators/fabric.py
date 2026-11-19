@@ -454,6 +454,15 @@ class Service:
     devices: tuple[str, ...] = ()
     leaf_addresses: tuple[tuple[str, str], ...] = ()
     ipv6: ServiceIpv6 | None = None
+    # The VPN instance it sits in when not its own: another service's, whose
+    # RD it keeps (`rd_vlan`, so the instance outlives the service that made it), or a routed
+    # segment's (no RD of its own there).
+    vrf_name: str | None = None
+    rd_vlan: int | None = None
+
+    @property
+    def vrf(self) -> str:
+        return self.vrf_name or self.name
 
     def on(self, name: str) -> bool:
         return name in (self.devices or (self.device,))
@@ -531,9 +540,16 @@ def services(device: Any) -> dict[str, Service]:
     return {
         name: Service(name, s["device"], s["port"], s["vlan"], ipaddress.IPv4Interface(s["address"]), s["next_hop"],
                       s.get("asn"), s.get("kind") or "firewall", tuple(s.get("devices") or ()),
-                      tuple(sorted((s.get("addresses") or {}).items())), _service_ipv6(s.get("ipv6")))
+                      tuple(sorted((s.get("addresses") or {}).items())), _service_ipv6(s.get("ipv6")),
+                      s.get("vrf") if s.get("vrf") != name else None, s.get("rd_vlan"))
         for name, s in (_context(device).get("services") or {}).items()
     }
+
+
+def in_segment(device: Any, service: Service) -> bool:
+    """A service sitting in a routed segment's VPN instance: no instance of its
+    own, its Vlanif in the segment's."""
+    return service.vrf_name is not None and any(s.vrf == service.vrf for s in routed_segments(device).values())
 
 
 # -- architecture -----------------------------------------------------
@@ -625,8 +641,14 @@ def tenant_vrfs(device: Any) -> list[RoutedSegment]:
         return gateway_segments(device)
     if is_border(device):
         return sorted(routed_segments(device).values(), key=lambda s: s.bd_id)
-    found = {s.vni: s for s in local_routed(device) + firewalled_here(device)}
+    found = {s.vni: s for s in local_routed(device) + firewalled_here(device) + hosting_here(device)}
     return sorted(found.values(), key=lambda s: s.bd_id)
+
+
+def hosting_here(device: Any) -> list[RoutedSegment]:
+    """Routed segments whose VPN instance holds a service on this device."""
+    vrfs = {s.vrf for s in local_services(device) if s.vrf_name is not None}
+    return sorted((s for s in routed_segments(device).values() if s.vrf in vrfs), key=lambda s: s.bd_id)
 
 
 # -- ownership helpers (split by object) -------------------------------
@@ -652,8 +674,15 @@ def routing_document(device: Any) -> dict:
 
 
 def retired_services(device: Any) -> list[str]:
-    """Services deleted from NetBox whose routes and peers on this device are still to be removed."""
-    return sorted((routing_document(device).get("retired_services") or {}).get(device.name) or [])
+    """VPN instances of firewall services deleted from NetBox whose routes and peers on this device
+    are still to be removed."""
+    return sorted({r[0] for r in retired_firewalls(device)})
+
+
+def retired_firewalls(device: Any) -> list[tuple[str, ...]]:
+    """Each retired firewall as (VPN instance, next hops...): "<instance> <next hop> [<IPv6 next hop>]"
+    since services share instances; an older entry is the instance name alone."""
+    return [tuple(e.split()) for e in (routing_document(device).get("retired_services") or {}).get(device.name) or []]
 
 
 # -- general routing intent -------------------------------------------------------------
@@ -699,7 +728,7 @@ def platform_vpns(device: Any) -> set[str]:
     the services hosted here. Routing objects may only use these (or the global table)."""
     if not has_overlay(device):
         return set()
-    return {s.vrf for s in tenant_vrfs(device)} | {s.name for s in local_services(device)}
+    return {s.vrf for s in tenant_vrfs(device)} | {s.vrf for s in local_services(device)}
 
 
 def check_vpn(device: Any, vpn: str | None, what: str) -> None:

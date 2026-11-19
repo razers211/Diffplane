@@ -160,6 +160,13 @@ async def set_ipv6(nb, fabric: str, vni: int, enabled: bool, hosts: str = "slaac
             return services, [{**x, "routing": {**x["routing"], "ipv6": None}} if x["vni"] == vni and x["routing"] else x
                               for x in segments]
 
+        from generators.fabric import segment_vpn
+        from orchestrator.routing import Routing
+
+        instance = segment_vpn(display_name(segment), _cf(segment, "bd_id"))
+        if users := [s["name"] for s in await Routing(nb).services(fabric) if s["vrf"] == instance and s.get("ipv6")]:
+            raise SegmentError(f"service {', '.join(users)} in {display_name(segment)}'s VPN instance has IPv6: "
+                               "take it away first")
         await RoutingStore(nb).guard(fabric, f"turning IPv6 off on {display_name(segment)}", off)
         fields = {"gateway_prefix6": None, "ipv6": None}
         if relay and not relay.get("servers"):
@@ -191,6 +198,9 @@ async def set_ipv6(nb, fabric: str, vni: int, enabled: bool, hosts: str = "slaac
     peers = {p for p in _cf(segment, "peers") or [] if p in l2vpns and _cf(l2vpns[p], "gateway_prefix6")}
     if await dhcp_relay._gateway_pair(nb, fabric) is not None:
         peers = set()
+    if any(s.get("service") for s in servers) and await dhcp_relay.own_instance_firewall(nb, fabric, segment):
+        raise SegmentError(f"{firewall} sits in segment {display_name(segment)}'s own VPN instance: a DHCPv6 server "
+                           "behind it is not supported (no route back to the relay loopback)")
     cleaned = [_server(s, services, peers) for s in servers]
     if len({s["address"] for s in cleaned}) != len(cleaned):
         raise SegmentError("a DHCPv6 server is listed twice")
