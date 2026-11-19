@@ -85,6 +85,15 @@ async def set_ipv6_pool(site: str, prefix: str = Body(embed=True), user: str = D
     return await _segment_call(ipv6.set_pool(netbox, site, prefix), accounts, user, "fabric.ipv6-pool", f"{site} {prefix}")
 
 
+@router.put("/fabrics/{site}/pip-pool", dependencies=INTENT_WRITE)
+async def set_pip_pool(site: str, prefix: str = Body(embed=True), user: str = Depends(current_user),
+                       netbox: NetBoxClient = Depends(get_netbox), accounts: Accounts = Depends(get_accounts)) -> dict:
+    """Move the fabric's M-LAG pairs to the PIP layout: own PIPs on LoopBack1, VTEPs on LoopBack2."""
+    from orchestrator import pip_pool
+
+    return await _segment_call(pip_pool.set_pool(netbox, site, prefix), accounts, user, "fabric.pip-pool", f"{site} {prefix}")
+
+
 @router.put("/fabrics/{site}/relay-pool", dependencies=INTENT_WRITE)
 async def set_relay_pool(site: str, prefix: str = Body(embed=True), user: str = Depends(current_user),
                          netbox: NetBoxClient = Depends(get_netbox), accounts: Accounts = Depends(get_accounts)) -> dict:

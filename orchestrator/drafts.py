@@ -39,7 +39,7 @@ NOT_STAGED = {
     ("POST", "/routing/{site}/devices/{device}/import"), ("POST", "/imports/{import_id}/write"),
     ("POST", "/fabrics/{site}/switches"), ("POST", "/fabrics/{site}/spines"), ("POST", "/fabrics/{site}/leaf-pairs"),
     ("DELETE", "/devices/{name}"), ("PUT", "/devices/{name}/role"),
-    ("PUT", "/fabrics/{site}/ipv6-pool"), ("PUT", "/fabrics/{site}/relay-pool"),
+    ("PUT", "/fabrics/{site}/ipv6-pool"), ("PUT", "/fabrics/{site}/relay-pool"), ("PUT", "/fabrics/{site}/pip-pool"),
     ("PUT", "/fabrics/{site}/switch-login"),   # a key, and a rollback cannot take it back
     ("PUT", "/fabrics/{site}/switch-accounts/{name}"), ("DELETE", "/fabrics/{site}/switch-accounts/{name}"),   # the same
     ("PUT", "/fabrics/{site}/ospf-auth"), ("POST", "/fabrics/{site}/ospf-auth/roll"),   # keys, and read the switches
