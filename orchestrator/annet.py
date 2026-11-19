@@ -34,6 +34,8 @@ DEVICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # deploy/annet/context.yml gives each server a free port of its own instead (port 0),
 # so runs may overlap; PARALLEL bounds how many at once.
 CONNECTING = ("diff", "patch", "deploy", "show")
+DIAL_RETRIES = 2          # a run whose only errors are a failed connection to the switch is run again
+DIAL_RETRY_SECONDS = 15.0
 PARALLEL = 8   # runs connecting to switches at once (each worker about 90 MB at its peak)
 WORKERS = PARALLEL   # worker processes at most, connecting or not
 IDLE_SECONDS = 600   # an idle worker is stopped after this
@@ -154,10 +156,19 @@ class AnnetRunner:
         return "".join(body for _, body, _ in reply["items"])
 
     async def _run(self, *args: str, timeout: float | None = None) -> dict:
-        if args[0] in CONNECTING:
+        if args[0] not in CONNECTING:
+            return await self._call(list(args), timeout)
+        for attempt in range(DIAL_RETRIES + 1):
             async with self._gnetcli:
-                return await self._call(list(args), timeout)
-        return await self._call(list(args), timeout)
+                reply = await self._call(list(args), timeout)
+            if attempt == DIAL_RETRIES or not _dial_failed(reply):
+                return reply
+            # A CE6866 refused new SSH connections for some seconds right after the commit that completed
+            # an M-LAG trunk on both switches; its open NETCONF sessions kept working. Retrying is safe:
+            # a read reads again, and a deploy recomputes its patch (empty if the first one committed;
+            # intent is frozen during a rollout).
+            await asyncio.sleep(DIAL_RETRY_SECONDS)
+        return reply
 
     async def _call(self, argv: list[str], timeout: float | None) -> dict:
         """One command on a free worker: {"code", "items": [[label, text, failed]], "errors"}."""
@@ -243,6 +254,12 @@ def deploy_transcript(logs_dir: Path, device: str, since: float) -> str:
     latest = max(found, key=lambda p: p.stat().st_mtime)
     lines = latest.read_text(errors="replace").splitlines()
     return "\n".join(lines[-TRANSCRIPT_TAIL:])
+
+
+def _dial_failed(reply: dict) -> bool:
+    """Every error is gnetcli failing to connect (nothing reached the switch in that connection)."""
+    errors = [line for line in reply["errors"] if line.strip()]
+    return bool(errors) and all("failed to dial" in line for line in errors)
 
 
 def _raise_on_annet_errors(command: str, device: str, reply: dict) -> None:

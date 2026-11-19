@@ -99,3 +99,32 @@ def test_failures_are_errors_never_empty_results(annet):
         return await annet.gen("leaf1")   # the worker survived both
 
     assert scenario(annet, steps) == "sysname leaf1\n"
+
+
+def test_a_failed_connection_is_tried_again_other_errors_are_not(tmp_path, monkeypatch):
+    import orchestrator.annet as annet_module
+
+    monkeypatch.setattr(annet_module, "DIAL_RETRY_SECONDS", 0)
+    dial = {"code": 0, "items": [], "errors": [
+        "ERROR config error GnetcliException('AioRpcError failed to dial any of given endpoints: [10.0.0.1:22]')"]}
+    ok = {"code": 0, "items": [["leaf1.cfg", "", False]], "errors": []}
+    other = {"code": 0, "items": [], "errors": ["ERROR leaf1 - Error: Unrecognized command"]}
+    runner = AnnetRunner(cwd=tmp_path, timeout=60)
+
+    def calls(replies):
+        sent = []
+
+        async def call(argv, timeout):
+            sent.append(argv[0])
+            return replies[len(sent) - 1]
+        runner._call = call
+        return sent
+
+    sent = calls([dial, ok])
+    assert asyncio.run(runner._run("diff", "leaf1")) == ok and sent == ["diff", "diff"]
+    sent = calls([dial, dial, dial, ok])
+    assert asyncio.run(runner._run("deploy", "leaf1")) == dial and len(sent) == 3   # two retries at most
+    sent = calls([other, ok])
+    assert asyncio.run(runner._run("deploy", "leaf1")) == other and sent == ["deploy"]   # never a rejected patch
+    sent = calls([dial, ok])
+    assert asyncio.run(runner._run("gen", "leaf1")) == dial and sent == ["gen"]   # gen never connects
