@@ -245,12 +245,12 @@ class IntentStore:
         return done
 
 
-def metrics(differences: list[dict] | None) -> str:
+def metrics(differences: list[dict] | None) -> bytes:   # /metrics joins bytes (drift.metrics)
     lines = [f"# HELP {METRIC} Intent documents whose published copy in NetBox differs from the platform database.",
              f"# TYPE {METRIC} gauge"]
     if differences is not None:
         lines.append(f"{METRIC} {len(differences)}")
-    return "\n".join(lines) + "\n"
+    return ("\n".join(lines) + "\n").encode()
 
 
 async def _main(command: str) -> int:

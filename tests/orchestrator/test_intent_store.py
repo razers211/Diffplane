@@ -135,7 +135,7 @@ def test_a_version_netbox_did_not_take_is_kept_and_published_later(database_url)
         nb._send = send
         assert (await nb.find_one(CONTEXTS, name="qos-example"))["data"] == {"q": 2}     # the source has it
         assert [d["difference"] for d in await store.compare(nb)] == ["differs"]
-        assert "fabric_intent_store_differences 1" in metrics(await store.compare(nb))
+        assert b"fabric_intent_store_differences 1" in metrics(await store.compare(nb))
         return await store.republish(nb), await store.compare(nb)
 
     done, after = run(scenario())
