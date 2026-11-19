@@ -3,7 +3,7 @@ import { emptySettings, settingsProblem, slugOf, toSettings, type SettingsDraft 
 
 const ready: SettingsDraft = {
   ...emptySettings(), name: "DC 2", asn: "65002", gatewayMac: "0200-00fa-0002",
-  prefixes: { loopback: "10.92.0.0/24", vtep: "10.92.1.0/24", p2p: "10.92.2.0/24", mlag_bypass: "10.92.3.0/24", gateways: "10.92.128.0/17" },
+  prefixes: { loopback: "10.92.0.0/24", vtep: "10.92.1.0/24", p2p: "10.92.2.0/24", mlag_bypass: "10.92.3.0/24", pip: "10.92.4.0/24", gateways: "10.92.128.0/17" },
 };
 
 describe("new fabric settings", () => {

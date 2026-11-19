@@ -358,6 +358,8 @@ export interface Relay {
 }
 export const setRelay = (site: string, vni: number, servers: RelayServer[]) =>
   put<{ vni: number; relay: Relay | null }>("/segments/{site}/{vni}/relay", { path: { site, vni }, body: { servers } });
+export const setPipPool = (site: string, prefix: string) =>
+  put<{ prefix: string; switches: string[] }>("/fabrics/{site}/pip-pool", { path: { site }, body: { prefix } });
 export const setRelayPool = (site: string, prefix: string) =>
   put<{ prefix: string }>("/fabrics/{site}/relay-pool", { path: { site }, body: { prefix } });
 
@@ -706,7 +708,7 @@ export const updateInventory = (serial: string, body: { serial: string; model: s
   put<InventorySwitch>("/inventory/{serial}", { path: { serial }, body });
 export const removeInventory = (serial: string) => del<{ removed: string }>("/inventory/{serial}", { path: { serial } });
 
-export type Pools = Record<"loopback" | "vtep" | "p2p" | "mlag_bypass" | "gateways", string>;
+export type Pools = Record<"loopback" | "vtep" | "p2p" | "mlag_bypass" | "gateways" | "pip", string>;
 export interface AddressPlan { prefixes: Pools; gateway_mac: string; bypass_vlan: number; models: Record<string, string[]> }
 export const proposeAddressPlan = (supernet: string) => post<AddressPlan>("/fabrics/address-plan", { body: { supernet } });
 export interface NewFabricSettings {

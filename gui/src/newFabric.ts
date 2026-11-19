@@ -24,9 +24,10 @@ export const emptySettings = (): SettingsDraft => ({
 
 export const POOL_LABELS: [keyof Pools, string][] = [
   ["loopback", "Loopbacks (LoopBack0, /32 each)"],
-  ["vtep", "VTEPs (LoopBack1, /32 per pair or lone leaf)"],
+  ["vtep", "VTEPs (/32 per pair on LoopBack2, a lone leaf's on LoopBack1)"],
   ["p2p", "Point-to-point (/30 per spine-leaf link)"],
   ["mlag_bypass", "M-LAG bypass (/30 per pair)"],
+  ["pip", "PIPs (LoopBack1, /32 per M-LAG switch)"],
   ["gateways", "Segment gateways (/24 per routed segment)"],
 ];
 

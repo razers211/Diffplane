@@ -7206,6 +7206,74 @@
         }
       }
     },
+    "/fabrics/{site}/pip-pool": {
+      "put": {
+        "summary": "Set Pip Pool",
+        "description": "Move the fabric's M-LAG pairs to the PIP layout: own PIPs on LoopBack1, VTEPs on LoopBack2.",
+        "operationId": "set_pip_pool_fabrics__site__pip_pool_put",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Site"
+            }
+          },
+          {
+            "name": "fabric_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fabric Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_set_pip_pool_fabrics__site__pip_pool_put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Set Pip Pool Fabrics  Site  Pip Pool Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/fabrics/{site}/relay-pool": {
       "put": {
         "summary": "Set Relay Pool",
@@ -13762,6 +13830,19 @@
           "prefix"
         ],
         "title": "Body_set_ipv6_pool_fabrics__site__ipv6_pool_put"
+      },
+      "Body_set_pip_pool_fabrics__site__pip_pool_put": {
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "title": "Prefix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "prefix"
+        ],
+        "title": "Body_set_pip_pool_fabrics__site__pip_pool_put"
       },
       "Body_set_relay_pool_fabrics__site__relay_pool_put": {
         "properties": {

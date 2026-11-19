@@ -14,6 +14,7 @@ import { FabricSnmp } from "./FabricSnmp";
 import { UsualWindowPanel } from "./Windows";
 import { FabricIpv6Pool } from "./Ipv6";
 import { FabricRelayPool } from "./Relay";
+import { PipLayout } from "./PipLayout";
 import { FabricNtp } from "./FabricNtp";
 import { RollbackPoints } from "./RollbackPoints";
 import { useCan, useLimits } from "./role";
@@ -25,7 +26,7 @@ import { useFetch } from "./useFetch";
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\d+: /, "");
 
 const POOLS: [keyof FabricSettings["pools"], string][] = [
-  ["loopback", "Loopbacks (LoopBack0)"], ["vtep", "VTEPs (LoopBack1)"], ["p2p", "Spine-leaf links"],
+  ["loopback", "Loopbacks (LoopBack0)"], ["vtep", "VTEPs (LoopBack1, LoopBack2 with PIPs)"], ["p2p", "Spine-leaf links"],
   ["mlag_bypass", "M-LAG bypass links"], ["gateways", "Segment gateways"],
   ["pip", "PIPs (LoopBack1; the pairs' VTEPs on LoopBack2)"],
 ];
@@ -90,6 +91,7 @@ export function Fabric({ site }: { site: string }) {
                 <Fragment key={key}><dt>{label}</dt><dd className="mono">{f.settings.pools[key] ?? "—"}</dd></Fragment>
               ))}
             </dl>
+            {!f.settings.pools.pip && site && <PipLayout site={site} onSaved={changed} />}
           </section>
         </div>
       )}

@@ -1812,6 +1812,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fabrics/{site}/pip-pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Pip Pool
+         * @description Move the fabric's M-LAG pairs to the PIP layout: own PIPs on LoopBack1, VTEPs on LoopBack2.
+         */
+        put: operations["set_pip_pool_fabrics__site__pip_pool_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fabrics/{site}/relay-pool": {
         parameters: {
             query?: never;
@@ -3443,6 +3463,11 @@ export interface components {
         };
         /** Body_set_ipv6_pool_fabrics__site__ipv6_pool_put */
         Body_set_ipv6_pool_fabrics__site__ipv6_pool_put: {
+            /** Prefix */
+            prefix: string;
+        };
+        /** Body_set_pip_pool_fabrics__site__pip_pool_put */
+        Body_set_pip_pool_fabrics__site__pip_pool_put: {
             /** Prefix */
             prefix: string;
         };
@@ -8416,6 +8441,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Body_set_ipv6_pool_fabrics__site__ipv6_pool_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_pip_pool_fabrics__site__pip_pool_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: {
+                fabric_session?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Body_set_pip_pool_fabrics__site__pip_pool_put"];
             };
         };
         responses: {
