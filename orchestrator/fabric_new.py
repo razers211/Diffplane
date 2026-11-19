@@ -36,7 +36,14 @@ def address_plan(supernet: str) -> dict[str, str]:
         raise SegmentError(f"give a /8 to /21 subnet to split (got /{net.prefixlen})")
     lower, upper = net.subnets(prefixlen_diff=1)
     small = list(lower.subnets(new_prefix=24))
-    return {**{key: str(small[i]) for i, key in enumerate(SMALL_POOLS)}, "gateways": str(upper)}
+    plan = {**{key: str(small[i]) for i, key in enumerate(SMALL_POOLS)}, "gateways": str(upper)}
+    # The PIP layout (owner, 2026-11-19: the heartbeat must not ride the bypass route over the
+    # peer-link): a /24 of its own, or on a /21 (four /24s) the bypass /24's upper half.
+    if len(small) > len(SMALL_POOLS):
+        plan["pip"] = str(small[len(SMALL_POOLS)])
+    else:
+        plan["mlag_bypass"], plan["pip"] = map(str, ipaddress.IPv4Network(plan["mlag_bypass"]).subnets(prefixlen_diff=1))
+    return plan
 
 
 async def proposed_mac(netbox: NetBoxClient) -> str:

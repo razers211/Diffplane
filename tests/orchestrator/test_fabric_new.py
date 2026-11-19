@@ -63,8 +63,11 @@ def context(nb, site):
 def test_the_proposed_address_plan_is_dc1s_split():
     assert address_plan("10.150.0.0/16") == {
         "loopback": "10.150.0.0/24", "vtep": "10.150.1.0/24", "p2p": "10.150.2.0/24", "mlag_bypass": "10.150.3.0/24",
-        "gateways": "10.150.128.0/17"}
+        "pip": "10.150.4.0/24", "gateways": "10.150.128.0/17"}
     assert address_plan("172.20.0.0/20")["gateways"] == "172.20.8.0/21"
+    # a /21 has four /24s below its gateways: the PIPs take the bypass /24's upper half
+    assert {k: v for k, v in address_plan("10.9.0.0/21").items() if k in ("mlag_bypass", "pip")} == {
+        "mlag_bypass": "10.9.3.0/25", "pip": "10.9.3.128/25"}
     for bad, why in (("8.8.0.0/16", "not private"), ("10.1.2.0/24", "/8 to /21"), ("10.0.0.300/16", "invalid")):
         with pytest.raises(SegmentError, match=why):
             address_plan(bad)
