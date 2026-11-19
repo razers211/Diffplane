@@ -70,7 +70,8 @@ class Mlag(PartialGenerator):
                        "peer", heartbeat["peer"])
             else:
                 yield "dual-active detection source ip", str(own.ip), "peer", str(peer.ip)
-            yield "priority", dfs_priority(device, peer_name)
+            if (priority := dfs_priority(device, peer_name)) != 100:   # VRP's default: never displayed, so never
+                yield "priority", priority                      # in the running config (CE6866, 2026-11-19)
 
         link = peer_link(device)
         if link is not None:

@@ -84,7 +84,7 @@ def test_dfs_priority_lower_hostname_wins():
 
     assert dfs_priority(devices["leaf1"], "leaf2") == 150
     assert dfs_priority(devices["leaf2"], "leaf1") == 100
-    assert "  priority 100\n" in render(devices["leaf2"])
+    assert "  priority" not in render(devices["leaf2"])   # 100 is the default, never displayed
 
 
 def test_dfs_heartbeat_uses_both_loopbacks():
