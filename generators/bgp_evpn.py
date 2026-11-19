@@ -3,7 +3,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import FABRIC_ROLES, MissingFabricSettings, device_value, fabric_links, fabric_value, fabric_settings, ipv4_regex, is_leaf, loopback, related
+from generators.fabric import FABRIC_ROLES, has_vtep, MissingFabricSettings, device_value, fabric_links, fabric_value, fabric_settings, ipv4_regex, is_leaf, loopback, related
 
 
 def fabric_asn(device: Any) -> int:
@@ -54,6 +54,8 @@ class BgpEvpn(PartialGenerator):
                                         "run the seed for its fabric")
         peer = f"peer */{ipv4_regex(pool)}/"
         return "\n".join(
+            # A VTEP's `evpn-overlay enable` is Nve's; everywhere else (spines) it is ours.
+            ([] if has_vtep(device) else ["evpn-overlay enable"]) +
             [
                 # Only the BGP process (numeric AS); never e.g. "bgp yang-mode enable".
                 "bgp */\\d+/",
@@ -74,6 +76,8 @@ class BgpEvpn(PartialGenerator):
         if router_id is None or not peers:
             return
         spine = not is_leaf(device) and fabric_value(device, "reflect_clients", True)   # imported fabrics: none
+        if not has_vtep(device):   # V300 refuses `l2vpn-family evpn` without it (a CE6866 on V300R025C10, 2026-11-19)
+            yield "evpn-overlay enable"
         with self.block("bgp", fabric_asn(device)):
             yield "router-id", str(router_id.ip)
             for _, address in peers:
