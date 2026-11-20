@@ -213,3 +213,19 @@ def test_shared_reads_refresh_ahead_and_cut_device_lookups_from_the_lists(monkey
         await nb.aclose()
 
     asyncio.run(scenario())
+
+
+def test_a_device_delete_waits_longer_than_other_calls():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen[request.url.path] = request.extensions["timeout"]["read"]
+        return httpx.Response(204)
+
+    async def scenario() -> None:
+        nb = NetBoxClient("http://netbox", "t", transport=httpx.MockTransport(handler))
+        await nb.delete("dcim/devices", 1)
+        await nb.delete("dcim/cables", 2)
+
+    asyncio.run(scenario())
+    assert seen == {"/api/dcim/devices/1/": 60.0, "/api/dcim/cables/2/": 5.0}

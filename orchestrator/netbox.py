@@ -149,7 +149,9 @@ class NetBoxClient:
     async def delete(self, endpoint: str, object_id: int) -> None:
         if endpoint == CONTEXTS and self.intent is not None:
             return await self.intent.delete(self, object_id)
-        await self._request("DELETE", f"{endpoint}/{object_id}/")
+        # A device takes its ports with it: over 5 s on a loaded host (deleting a fabric, 2026-11-20).
+        extra = {"timeout": 60.0} if endpoint == "dcim/devices" else {}
+        await self._request("DELETE", f"{endpoint}/{object_id}/", **extra)
 
     async def published_contexts(self) -> list[dict]:
         """The config contexts NetBox itself holds: the published copy of the intent documents."""
