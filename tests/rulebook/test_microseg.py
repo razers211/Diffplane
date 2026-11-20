@@ -43,7 +43,6 @@ def test_turning_it_off_removes_the_policy_first_and_epgs_by_id():
     assert result == [
         "undo traffic-segment default-policy permit",
         "undo segment-policy FABRIC",
-        "undo segment-policy statistics enable",
         "undo segment policy FABRIC",
         "undo segment classifier GBP-1-2",
         "undo segment classifier GBP-4-3",
@@ -92,3 +91,10 @@ def test_a_removed_rule_is_undone_with_its_whole_line():
     rule = "rule 80 permit ipv6 source-segment 2 destination-segment 1 protocol 58"
     result = lines(patch(AFTER, AFTER.replace(f"  {rule}\n", "")))
     assert result == ["segment classifier GBP-1-2", f"undo {rule}"]
+
+
+def test_a_switch_with_the_global_statistics_line_loses_it():
+    """Generated until 2026-11-20 (V300R025C10 has no such line); C00 accepted its undo."""
+    had = AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy permit\nsegment-policy statistics enable\n", 1)
+    assert had != AFTER
+    assert lines(patch(had, AFTER)) == ["undo segment-policy statistics enable"]
