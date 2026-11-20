@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Topology } from "./api";
-import { bundleLoad, layout, naturalCompare, pairs, problemCount, flowSeconds } from "./topology";
+import { bundleLoad, layout, mapLabel, naturalCompare, pairs, problemCount, flowSeconds } from "./topology";
 
 // Shape of GET /topology?site=example on the real bench.
 const example: Topology = {
@@ -115,3 +115,11 @@ describe("traffic dots", () => {
   });
 });
 
+
+describe("mapLabel", () => {
+  it("drops the fabric prefix of a name too long for a pair's gap, keeps short ones", () => {
+    expect(mapLabel({ name: "lab-ensp-leaf1", site: "lab-ensp" })).toBe("leaf1");
+    expect(mapLabel({ name: "east-leaf10", site: "east" })).toBe("east-leaf10");
+    expect(mapLabel({ name: "border-leaf-long1", site: "lab" })).toBe("border-leaf-long1");
+  });
+});

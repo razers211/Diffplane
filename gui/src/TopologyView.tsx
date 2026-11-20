@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchArchitecture, fetchHealth, fetchTopology, fetchTraffic, type DeployStep, type FabricTraffic, type LinkEnd, type Scored, type TopologyLink } from "./api";
 import { LEVEL_PILL } from "./Health";
-import { bundleLoad, flowSeconds, layout, problemCount, type Bundle, type PlacedNode } from "./topology";
+import { bundleLoad, flowSeconds, layout, mapLabel, problemCount, type Bundle, type PlacedNode } from "./topology";
 import { formatBps } from "./units";
 import { useFetch } from "./useFetch";
 
@@ -191,7 +191,7 @@ function SwitchBox({ placed, selected, onSelect, mark, health }: { placed: Place
   const w = spine ? 30 : 22, depth = spine ? 13 : 11;
   const ports = spine ? 5 : 4;
   const state = !node.in_netbox ? "unknown" : node.status !== "active" ? "planned" : node.collected ? "polled" : "silent";
-  const label = node.name.length > 14 && node.site && node.name.startsWith(`${node.site}-`) ? node.name.slice(node.site.length + 1) : node.name;
+  const label = mapLabel(node);
   return (
     <g
       className={`dev ${state}${selected ? " selected" : ""}${mark ? ` dep dep-${mark}` : ""}`}
