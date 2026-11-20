@@ -22,7 +22,11 @@ VERSION = f"HUAWEI {MODEL} uptime is 9 days, 3 hours, 7 minutes\n"
 
 
 def example_outputs() -> dict:
-    return {"config": (DATA / "leaf1.cfg").read_text(), "version": (DATA / "version.txt").read_text(),
+    # The switch as the platform generates it today: the fixture predates `advertise irb` (2026-11-20).
+    config = (DATA / "leaf1.cfg").read_text().replace(
+        "  undo policy vpn-target\n  peer 10.10.0.1 enable\n",
+        "  undo policy vpn-target\n  peer 10.10.0.1 enable\n  peer 10.10.0.1 advertise irb\n", 1)
+    return {"config": config, "version": (DATA / "version.txt").read_text(),
             "lldp": (DATA / "lldp-neighbor-brief.txt").read_text()}
 
 
@@ -56,7 +60,7 @@ def test_leaf1_as_it_runs():
     assert s.dfs.peer == "10.10.0.3" and s.dfs.priority == 150 and s.dfs.keyed
     assert s.nve == {"name": "Nve1", "source": "10.10.1.1", "pip_source": "10.10.0.2", "pip_peer": "10.10.0.3",
                      "mac": "0200-0a0a-0101", "vnis": []}
-    assert s.bgp.asn == 65001 and s.bgp.peers["10.10.0.1"].families == {"ipv4": ["enable"], "evpn": ["enable"]}
+    assert s.bgp.asn == 65001 and s.bgp.peers["10.10.0.1"].families == {"ipv4": ["enable"], "evpn": ["enable", "advertise irb"]}
     assert not s.bgp.evpn_policy_vpn_target
     uplink = s.interfaces["100GE1/0/1"]
     assert (uplink.address.compressed, uplink.description, uplink.mtu, uplink.ospf) == (

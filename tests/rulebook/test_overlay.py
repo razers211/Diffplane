@@ -52,3 +52,12 @@ def test_new_spine_peer_is_added_without_touching_existing_ones():
 
 def test_unchanged_overlay_needs_no_patch():
     assert patch(NVE + BGP, NVE + BGP) == ""
+
+
+def test_advertise_irb_is_added_after_the_peer_is_enabled_and_undone_alone():
+    irb = BGP + "  peer 10.10.0.1 advertise irb\n"
+    added = patch(BGP, irb).splitlines()
+    assert [line.strip() for line in added if "irb" in line] == ["peer 10.10.0.1 advertise irb"]
+    assert [line.strip() for line in patch(irb, BGP).splitlines() if "irb" in line] == ["undo peer 10.10.0.1 advertise irb"]
+    new = patch("", irb).splitlines()
+    assert new.index("  peer 10.10.0.1 enable") < new.index("  peer 10.10.0.1 advertise irb")

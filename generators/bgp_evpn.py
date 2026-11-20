@@ -3,7 +3,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import FABRIC_ROLES, has_vtep, MissingFabricSettings, device_value, fabric_links, fabric_value, fabric_settings, ipv4_regex, is_leaf, loopback, related
+from generators.fabric import FABRIC_ROLES, centralized, has_vtep, MissingFabricSettings, device_value, fabric_links, fabric_value, fabric_settings, ipv4_regex, is_leaf, loopback, related
 
 
 def fabric_asn(device: Any) -> int:
@@ -67,6 +67,7 @@ class BgpEvpn(PartialGenerator):
                 "        undo policy vpn-target",
                 f"        {peer} enable",
                 f"        {peer} reflect-client",
+                f"        {peer} advertise irb",
             ]
         )
 
@@ -91,3 +92,7 @@ class BgpEvpn(PartialGenerator):
                     yield "peer", address, "enable"
                     if spine:
                         yield "peer", address, "reflect-client"
+                    if not centralized(device):
+                        # Host routes (MAC/IP with the L3 VNI) from `arp collect host enable`: without them a
+                        # segment peered with another on the same leaf was unreachable (eNSP, 2026-11-20).
+                        yield "peer", address, "advertise irb"
