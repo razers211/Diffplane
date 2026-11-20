@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from annet.annlib.netdev.views.hardware import HardwareView
 
+from collector.hardware import model as reported_model
 from orchestrator import faceplate as fp
 from orchestrator.segments import SegmentError
 from seed import ports
@@ -69,9 +70,7 @@ def parse(system_xml: str, ports_xml: str) -> Found:
     info = ET.fromstring(system_xml).find(f".//{{{SYSTEM_NS}}}system-info")
     if info is None or not _text(info, SYSTEM_NS, "hardware-model"):
         raise SegmentError("the switch did not report its model (huawei-system system-info)")
-    model = _text(info, SYSTEM_NS, "hardware-model")
-    if not re.search(r"\d", model):   # an eNSP CE reports hardware-model "CE", product-name "CE6800"
-        model = _text(info, SYSTEM_NS, "product-name") or model
+    model = reported_model(_text(info, SYSTEM_NS, "hardware-model"), _text(info, SYSTEM_NS, "product-name"))
     # Annet commits only on a model it takes for a CE or NE: on any other it types the patch and quits.
     hw = HardwareView(f"{MANUFACTURER} {model}", "")
     if not (hw.Huawei.CE or hw.Huawei.NE):

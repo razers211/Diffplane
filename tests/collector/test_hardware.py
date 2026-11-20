@@ -129,3 +129,9 @@ def test_hardware_groups_take_turns_in_state_slots():
 
 def test_hardware_off_by_default():
     assert main.Collector(FabricCollector(), "x", "y", counter_interval=5, state_interval=25).hardware_every is None
+
+
+def test_a_model_without_digits_is_reported_by_its_product_name():
+    """The check port-layout compares this with NetBox, which switch_inventory fills the same way."""
+    assert hardware.model("CE", "CE6800") == "CE6800"
+    assert hardware.model("CE6881H-48S6CQ", "CE6881H") == "CE6881H-48S6CQ"

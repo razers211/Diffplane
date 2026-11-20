@@ -28,7 +28,7 @@ QUERIES = {
     "cpu-memory": f'<cpu-memory xmlns="{CPU_MEMORY}"><board-cpu-infos/><board-memory-infos/></cpu-memory>',
     "temperature": None,   # TEMPERATURE_COMMAND, not a subtree
     # what the switch is and runs (model, release, patch)
-    "system": f'<system xmlns="{SYSTEM}"><system-info><hardware-model/><product-version/><patch-version/>'
+    "system": f'<system xmlns="{SYSTEM}"><system-info><hardware-model/><product-name/><product-version/><patch-version/>'
               f'</system-info></system>',
 }
 GROUPS = {"environment": ("system", "fans-power", "cpu-memory", "temperature"), "optics": ("optics",)}
@@ -157,10 +157,16 @@ def parse_temperature(reply_xml: str, state: HardwareState) -> None:
                                         float(celsius), thresholds))
 
 
+def model(hardware_model: str, product_name: str) -> str:
+    """The switch's model: an eNSP CE reports hardware-model "CE", product-name "CE6800"."""
+    return hardware_model if re.search(r"\d", hardware_model) else (product_name or hardware_model)
+
+
 def parse_system(xml: str, state: HardwareState) -> None:
     info = ET.fromstring(xml).find(f".//{{{SYSTEM}}}system-info")
     if info is not None and _t(info, SYSTEM, "hardware-model"):
-        state.system = (_t(info, SYSTEM, "hardware-model"), _t(info, SYSTEM, "product-version"),
+        state.system = (model(_t(info, SYSTEM, "hardware-model"), _t(info, SYSTEM, "product-name")),
+                        _t(info, SYSTEM, "product-version"),
                         _t(info, SYSTEM, "patch-version"))
 
 
