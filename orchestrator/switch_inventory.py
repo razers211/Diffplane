@@ -21,6 +21,8 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
+from annet.annlib.netdev.views.hardware import HardwareView
+
 from orchestrator import faceplate as fp
 from orchestrator.segments import SegmentError
 from seed import ports
@@ -28,7 +30,7 @@ from seed.loader import MANUFACTURER
 
 SYSTEM_NS = "urn:huawei:yang:huawei-system"
 DEVM_NS = "urn:huawei:yang:huawei-devm"
-SYSTEM = (f'<system xmlns="{SYSTEM_NS}"><system-info><hardware-model/><product-version/><patch-version/><esn/>'
+SYSTEM = (f'<system xmlns="{SYSTEM_NS}"><system-info><hardware-model/><product-name/><product-version/><patch-version/><esn/>'
           f'</system-info></system>')
 PORTS = f'<devm xmlns="{DEVM_NS}"><ports><port><position/><hard-type/></port></ports></devm>'
 
@@ -67,7 +69,14 @@ def parse(system_xml: str, ports_xml: str) -> Found:
     info = ET.fromstring(system_xml).find(f".//{{{SYSTEM_NS}}}system-info")
     if info is None or not _text(info, SYSTEM_NS, "hardware-model"):
         raise SegmentError("the switch did not report its model (huawei-system system-info)")
-    found = Found(_text(info, SYSTEM_NS, "hardware-model"), _text(info, SYSTEM_NS, "product-version"),
+    model = _text(info, SYSTEM_NS, "hardware-model")
+    if not re.search(r"\d", model):   # an eNSP CE reports hardware-model "CE", product-name "CE6800"
+        model = _text(info, SYSTEM_NS, "product-name") or model
+    # Annet commits only on a model it takes for a CE or NE: on any other it types the patch and quits.
+    hw = HardwareView(f"{MANUFACTURER} {model}", "")
+    if not (hw.Huawei.CE or hw.Huawei.NE):
+        raise SegmentError(f"model {model!r} is not one Annet commits on (a CE or NE model name)")
+    found = Found(model, _text(info, SYSTEM_NS, "product-version"),
                   _text(info, SYSTEM_NS, "patch-version"), _text(info, SYSTEM_NS, "esn"))
     named = {}
     for port in ET.fromstring(ports_xml).iter(f"{{{DEVM_NS}}}port"):

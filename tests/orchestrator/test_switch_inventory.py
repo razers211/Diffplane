@@ -126,3 +126,13 @@ def test_the_sweep_reads_active_pinned_switches_only_and_never_during_a_rollout(
     pinned = ["leaf1"]
     assert reader.asked == pinned and [r["device"] for r in results] == pinned
     assert all(a[1] == "switch.inventory" for a in audited)
+
+
+def test_a_model_without_digits_takes_the_product_name_and_one_annet_would_not_commit_on_is_refused():
+    """An eNSP CE reports hardware-model "CE": Annet then sent no commit (preview, 2026-11-20)."""
+    def system(model, product):
+        return (f'<data><system xmlns="{si.SYSTEM_NS}"><system-info><hardware-model>{model}</hardware-model>'
+                f'<product-name>{product}</product-name></system-info></system></data>')
+    assert si.parse(system("CE", "CE6800"), fixture("ports-fibre")).model == "CE6800"
+    with pytest.raises(SegmentError, match="not one Annet commits on"):
+        si.parse(system("CE", ""), fixture("ports-fibre"))
