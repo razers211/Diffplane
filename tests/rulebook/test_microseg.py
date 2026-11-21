@@ -57,8 +57,9 @@ def test_turning_it_off_removes_the_policy_first_and_epgs_by_id():
 
 
 def test_learn_to_enforce_swaps_the_default_policy():
+    # deny is the switch's default: typed, never displayed, so not sent (owner, 2026-11-21)
     result = lines(patch(AFTER, AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy deny\n")))
-    assert result == ["undo traffic-segment default-policy permit", "traffic-segment default-policy deny"], result
+    assert result == ["undo traffic-segment default-policy permit"], result
     enforce = AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy deny\n")
     assert lines(patch(enforce, AFTER)) == ["undo traffic-segment default-policy deny", "traffic-segment default-policy permit"]
 
@@ -99,3 +100,8 @@ def test_a_switch_with_the_global_statistics_line_loses_it():
     had = AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy permit\nsegment-policy statistics enable\n", 1)
     assert had != AFTER
     assert lines(patch(had, AFTER)) == ["undo segment-policy statistics enable"]
+
+
+def test_an_enforce_switch_without_the_deny_line_is_in_sync():
+    enforce = AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy deny\n")
+    assert lines(patch(AFTER.replace("traffic-segment default-policy permit\n", ""), enforce)) == []

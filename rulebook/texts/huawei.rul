@@ -67,6 +67,7 @@ bgp %logic=rulebook.huawei.vpn.bgp %diff_logic=rulebook.huawei.bgp.reapply_after
 # retypes its line in place and its removal is `undo traffic-segment segment-id <id>`; `segment-policy statistics enable` before `segment-policy *`, which would key it as
 # "statistics". A classifier's rule is keyed by its number: retyped to change, undone in full.
 traffic-segment segment-id *
+traffic-segment default-policy *   %diff_logic=rulebook.huawei.microseg.default_deny
 segment-policy statistics enable
 segment-policy *
 segment classifier *
