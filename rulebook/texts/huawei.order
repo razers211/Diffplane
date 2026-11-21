@@ -10,8 +10,9 @@
 # the VPN instances and bridge domains its members name (removed below). EPGs are made after them
 # (the bridge-domain anchor further down). Removal order as accepted on a test switch.
 traffic-segment enable
-traffic-segment default-policy
+# Learn <-> Enforce: the old default policy goes before the new one is typed.
 undo traffic-segment default-policy %order_reverse
+traffic-segment default-policy
 undo segment-policy %order_reverse
 undo segment policy %order_reverse
 segment behavior

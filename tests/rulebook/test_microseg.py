@@ -56,10 +56,11 @@ def test_turning_it_off_removes_the_policy_first_and_epgs_by_id():
     ]
 
 
-def test_learn_to_enforce_only_drops_the_permit_default():
-    # deny is the default and is not displayed
-    assert lines(patch(AFTER, AFTER.replace("traffic-segment default-policy permit\n", ""))) == [
-        "undo traffic-segment default-policy permit"]
+def test_learn_to_enforce_swaps_the_default_policy():
+    result = lines(patch(AFTER, AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy deny\n")))
+    assert result == ["undo traffic-segment default-policy permit", "traffic-segment default-policy deny"], result
+    enforce = AFTER.replace("traffic-segment default-policy permit\n", "traffic-segment default-policy deny\n")
+    assert lines(patch(enforce, AFTER)) == ["undo traffic-segment default-policy deny", "traffic-segment default-policy permit"]
 
 
 def test_a_contract_leaves_the_policy_before_its_classifier_and_behavior_go():

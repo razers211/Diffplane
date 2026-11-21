@@ -168,6 +168,8 @@ class Microsegmentation(PartialGenerator):
         yield "traffic-segment enable"
         if current == "learn":
             yield "traffic-segment default-policy permit"
+        else:   # written out, though the YANG's default (owner, 2026-11-20)
+            yield "traffic-segment default-policy deny"
         # No global `segment-policy statistics enable`: V300R025C10 has none (it reads "statistics" as a
         # policy name, eNSP 2026-11-20); still owned, so a switch that has it loses it.
         for epg in sorted(groups.values(), key=lambda e: e.id):
