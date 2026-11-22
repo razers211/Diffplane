@@ -42,6 +42,7 @@ export function TopologyView({ site, deploy, title = "Fabric", path, stop }:
   const rates: FabricTraffic | null = view === "traffic" ? traffic.data?.interfaces ?? {} : null;
 
   const map = data ? layout(data, arch.data?.gateway_pair ?? null) : null;
+  const names = new Set(map?.nodes.map((n) => n.node.name));
   const problems = data ? problemCount(data) : 0;
   const node = selected?.kind === "node" ? map?.nodes.find((n) => n.name === selected.name) : undefined;
   const bundle = selected?.kind === "bundle" ? map?.bundles.find((b) => b.id === selected.id) : undefined;
@@ -116,6 +117,7 @@ export function TopologyView({ site, deploy, title = "Fabric", path, stop }:
                 <SwitchBox
                   key={n.name}
                   placed={n}
+                  names={names}
                   mark={deploy?.[n.node.name]}
                   health={scores[n.node.name]}
                   selected={selected?.kind === "node" && selected.name === n.name}
@@ -185,13 +187,13 @@ function BundleLine({ bundle, rates, nodes, selected, onSelect }: { bundle: Bund
   );
 }
 
-function SwitchBox({ placed, selected, onSelect, mark, health }: { placed: PlacedNode; selected: boolean; onSelect: () => void; mark?: DeployStep["status"]; health?: Scored }) {
+function SwitchBox({ placed, names, selected, onSelect, mark, health }: { placed: PlacedNode; names: ReadonlySet<string>; selected: boolean; onSelect: () => void; mark?: DeployStep["status"]; health?: Scored }) {
   const { x, y, kind, node } = placed;
   const spine = kind === "spine";
   const w = spine ? 30 : 22, depth = spine ? 13 : 11;
   const ports = spine ? 5 : 4;
   const state = !node.in_netbox ? "unknown" : node.status !== "active" ? "planned" : node.collected ? "polled" : "silent";
-  const label = mapLabel(node);
+  const label = mapLabel(node, names);
   return (
     <g
       className={`dev ${state}${selected ? " selected" : ""}${mark ? ` dep dep-${mark}` : ""}`}
