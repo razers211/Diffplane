@@ -188,5 +188,7 @@ describe("staggered", () => {
     expect(staggered([at("example-leaf1", 0), at("example-leaf2", 120)])).toEqual(new Set());
     expect(staggered([at("leaf1", 0), at("leaf2", 80)])).toEqual(new Set());
     expect(staggered([at("example-spine1", 0, 0), at("example-leaf1", 10, 1)])).toEqual(new Set());
+    // What is measured is the label drawn: a shortened name fits.
+    expect(staggered([{ ...at("example-leaf1", 0), label: "leaf1" }, { ...at("example-leaf2", 80), label: "leaf2" }])).toEqual(new Set());
   });
 });
