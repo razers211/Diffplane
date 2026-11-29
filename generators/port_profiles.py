@@ -17,6 +17,15 @@ def enabled(device: Any) -> bool:
     return bool(((_context(device).get("fabric") or {}).get("port_profiles") or {}).get("enabled"))
 
 
+def member_ports(device: Any) -> list[Any]:
+    """Physical members of server Eth-Trunks, once the fabric has taken their settings over (name,
+    on/off and copper speed per member; the frame size stays the trunk's)."""
+    if not ((_context(device).get("fabric") or {}).get("port_profiles") or {}).get("members"):
+        return []
+    trunks = {t.name for t in server_ports(device)[1]}
+    return [i for i in device.interfaces if i.lag is not None and i.lag.name in trunks and PHYSICAL.fullmatch(i.name)]
+
+
 def _tags(iface: Any) -> set[str]:
     return {t.slug for t in iface.tags or []}
 
@@ -65,21 +74,27 @@ class PortProfiles(PartialGenerator):
                 lines += ["    negotiation disable"] + [f"    speed {s}" for s in SPEEDS]
         for iface in trunks:
             lines += [f"interface {iface.name} %cant_delete=1", "    shutdown", "    jumboframe enable ~"]
+        for iface in member_ports(device):
+            lines += [f"interface {iface.name} %cant_delete=1", "    description ~", "    shutdown"]
+            if is_copper(_type(iface)):
+                lines += ["    negotiation disable"] + [f"    speed {s}" for s in SPEEDS]
         return "\n".join(lines)
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         if not enabled(device):
             return
         physical, trunks = server_ports(device)
-        for iface in physical + trunks:
+        members = member_ports(device)
+        for iface in physical + trunks + members:
             lines = []
-            if iface in physical and iface.description:
+            own = iface not in trunks   # a physical port: its own name and speed
+            if own and iface.description:
                 lines.append(("description", iface.description))
             if not iface.enabled:
                 lines.append(("shutdown",))
-            if iface.mtu:   # set only by the GUI's Expert frame size or an adoption that found the line
+            if iface.mtu and iface not in members:   # set only by the GUI's Expert frame size or an adoption that found the line
                 lines.append(("jumboframe enable", iface.mtu))
-            if iface in physical and iface.speed and is_copper(_type(iface)):
+            if own and iface.speed and is_copper(_type(iface)):
                 lines += [("negotiation disable",), ("speed", iface.speed // 1000)]
             if lines:
                 with self.block("interface", iface.name):

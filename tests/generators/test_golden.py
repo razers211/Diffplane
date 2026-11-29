@@ -139,15 +139,17 @@ async def example_qos(nb):
 
 async def example_ports(nb):
     """port settings managed in the example fabric: leaf1's 10GE1/0/3 (db untagged) named and off,
-    the M-LAG Eth-Trunk1 (web) named with 9000-byte frames on both leaves, a free port only named."""
+    the M-LAG Eth-Trunk1 (web) named with 9000-byte frames on both leaves, a free port only named, and
+    (members taken over) Eth-Trunk1's member 10GE1/0/2 named and off on leaf1 only."""
     from orchestrator import port_settings
     from orchestrator.fabric_ntp import _update_fabric
 
     await example_segments(nb)
-    await _update_fabric(nb, "example", {"port_profiles": {"enabled": True}})   # turned on (adoption: tests/orchestrator)
+    await _update_fabric(nb, "example", {"port_profiles": {"enabled": True, "members": True}})   # turned on (adoption: tests/orchestrator)
     await port_settings.set_port(nb, "leaf1", "10GE1/0/3", description="db-01 (rack A3, NIC 1)", enabled=False)
     await port_settings.set_port(nb, "leaf1", "Eth-Trunk1", description="esxi-01 bond", frame=9000)
     await port_settings.set_port(nb, "leaf1", "10GE1/0/10", description="spare")
+    await port_settings.set_port(nb, "leaf1", "10GE1/0/2", description="esxi-01 NIC 2", enabled=False)
 
 
 async def pip_ports(nb):

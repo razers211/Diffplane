@@ -1274,6 +1274,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .trunk-drops { display: flex; flex-wrap: wrap; gap: 8px; }
 .trunk-drop { display: grid; gap: 1px; text-align: left; margin: 0; padding: 6px 12px; border: 1px solid color-mix(in srgb, var(--p-trunk) 45%, var(--border)); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-size: 12px; }
 .trunk-drop span { color: var(--muted); }
+.trunk-members { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .trunk-drop.can { border-color: var(--accent); border-left-color: var(--p-trunk); border-style: dashed; }
 .trunk-drop.over, .trunk-drop.sel { border-color: var(--accent); background: var(--accent-soft); border-style: solid; }
 .bundle-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); border: 1px solid var(--accent); }
