@@ -109,6 +109,7 @@ function SwitchPorts({ site, device, segments: carried, version, onSaved }: {
   const trunks = useFetch(() => fetchTrunks(device), [device, version]);
   const [bundle, setBundle] = useState<string[]>([]);
   const [inspect, setInspect] = useState<string | null>(null);
+  const [member, setMember] = useState<string | null>(null);   // a physical port of the inspected trunk
   const [mlag, setMlag] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -123,6 +124,7 @@ function SwitchPorts({ site, device, segments: carried, version, onSaved }: {
   const both = !!data?.peer && mlag;
   const problem = data && bundle.length ? trunkProblem(data, String(data.next_number), bundle, both) : null;
   const inspected = inspect ? byName.get(inspect) : undefined;
+  const inspectedTrunk = inspect ? data?.trunks.find((t) => t.name === inspect) : undefined;
 
   const run = async (write: () => Promise<unknown>, text: string) => {
     setError(null);
@@ -147,22 +149,29 @@ function SwitchPorts({ site, device, segments: carried, version, onSaved }: {
           drop={canOperate ? (p) => (allowed.has(trunkOrPort(p)) ? targetOf(device, trunkOrPort(p)) : null) : undefined}
           paint={(p) => (p.kind === "segment" && p.segments[0] && colourOf(segments, p.segments[0].vni) ? `var(--s${colourOf(segments, p.segments[0].vni)})` : undefined)}
           pick={{
-            selected: [...bundle, ...(inspect ? [inspect] : [])],
+            selected: [...bundle, ...(inspect ? [inspect] : []), ...(member ? [member] : [])],
             // Any port but a fabric link or the peer-link: free ones bundle, the others show their segments and settings.
             refuse: (p) => (p.kind === "fabric" || p.kind === "peer" ? refusal(p, allowed) : null),
             target: trunkOrPort,
             onToggle: (t, p) => {
               if (p.kind === "free" && canOperate && data?.free_ports.includes(t)) {
                 setInspect(null);
+                setMember(null);
                 setBundle((b) => (b.includes(t) ? b.filter((x) => x !== t) : [...b, t]));
-              } else setInspect(inspect === t ? null : t);
+              } else {
+                // A trunk member opens its trunk and its own settings together.
+                const m = p.name !== t ? p.name : null;
+                const again = inspect === t && member === m;
+                setInspect(again ? null : t);
+                setMember(again ? null : m);
+              }
             },
           }}
         />
         {data && (
           <div className="trunk-drops">
             {data.trunks.filter((t) => t.kind !== "peer-link" && !t.service).map((t) => (
-              <button key={t.name} className={`trunk-drop${inspect === t.name ? " sel" : ""}`} onClick={() => setInspect(inspect === t.name ? null : t.name)}
+              <button key={t.name} className={`trunk-drop${inspect === t.name ? " sel" : ""}`} onClick={() => { setMember(null); setInspect(inspect === t.name ? null : t.name); }}
                       {...(canOperate && allowed.has(t.name) ? dropZone("port", "segment", targetOf(device, t.name)) : {})}>
                 <b>{t.name}</b><span>{t.kind === "m-lag" ? "M-LAG" : "single"} · {t.members.join(", ")}</span>
                 <span>{t.segments} segment{t.segments === 1 ? "" : "s"}</span>
@@ -205,6 +214,15 @@ function SwitchPorts({ site, device, segments: carried, version, onSaved }: {
               </div>
             ))}
             <PortSettingsPanel device={device} port={inspect} refresh={version} onSaved={settingsSaved} />
+            {inspectedTrunk && inspectedTrunk.members.length > 0 && (
+              <div className="trunk-members" role="group" aria-label={`Ports of ${inspect}`}>
+                <span className="muted small">Ports in it on {device}:</span>
+                {inspectedTrunk.members.map((m) => (
+                  <button key={m} className="small" aria-pressed={member === m} onClick={() => setMember(member === m ? null : m)}>{m}</button>
+                ))}
+              </div>
+            )}
+            {member && <PortSettingsPanel key={member} device={device} port={member} refresh={version} onSaved={settingsSaved} />}
           </div>
         )}
         {error && <p className="error">{error}</p>}

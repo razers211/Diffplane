@@ -951,13 +951,14 @@ export interface PortSetting {
   device: string; port: string; description: string; enabled: boolean; frame: number | null;
   speed: number | null;   // copper ports: fixed Mbit/s; null: negotiated (auto)
   copper: boolean; refusal: string | null; managed: boolean; carries: string[]; both: string[];
+  member_of: string | null;   // a trunk member's Eth-Trunk (its frame size is the trunk's)
 }
 export interface PortAdoption {
   switches: string[]; ports: number;
   changes: { device: string; port: string; netbox: PortValues; switch: PortValues }[];
 }
 export interface PortValues { description: string; enabled: boolean; frame: number | null; speed: number | null }
-export const fetchPortSettingsManaged = (site: string) => get<{ enabled: boolean }>("/fabrics/{site}/port-settings", { path: { site } });
+export const fetchPortSettingsManaged = (site: string) => get<{ enabled: boolean; members?: boolean }>("/fabrics/{site}/port-settings", { path: { site } });
 export const fetchPortAdoption = (site: string) => get<PortAdoption>("/fabrics/{site}/port-settings/adoption", { path: { site } });
 export const setPortSettingsManaged = (site: string, enabled: boolean) =>
   put<{ enabled: boolean; adopted: string[] }>("/fabrics/{site}/port-settings/enabled", { path: { site }, body: { enabled } });

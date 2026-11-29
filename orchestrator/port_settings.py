@@ -5,8 +5,12 @@ Intent is NetBox's own interface fields: `description`, `enabled` and `mtu` (her
 frame size: none is the switch's default 9216; on these layer-2 ports VRP's `mtu` is the routed
 MTU and unused), and `speed` on a copper port (kbit/s; none: negotiated, the default:
 auto or a fixed 10M/100M/1G/10G). A 10GE SFP+ port and an Eth-Trunk have no `speed`
-command, so only copper ports (their NetBox type, `seed.ports.is_copper`) take one; a trunk's members
-are not set (they are trunk members).
+command, so only copper ports (their NetBox type, `seed.ports.is_copper`) take one.
+
+**Trunk members:** a physical member of a server Eth-Trunk takes its own name, on/off and (copper)
+speed; its frame size stays the trunk's. A fabric managed before members were takes over its members'
+settings once (`members` in the document, the same read-first adoption, members only) before any
+member can be changed.
 
 Per fabric, off by default (fabric context key `port_profiles`). Turning it on **adopts** what the
 active switches have into NetBox first (the preview lists it), so the first diff is empty; from then
@@ -70,15 +74,20 @@ async def _excluded(nb, fabric: str) -> dict[str, dict[str, str]]:
     return found
 
 
-def refusal(device: str, iface: dict, routed: bool, excluded: dict[str, str]) -> str | None:
-    """Why this interface takes no port settings, or None (a server port or server trunk)."""
+def refusal(device: str, iface: dict, routed: bool, excluded: dict[str, str],
+            trunk: dict | None = None, trunk_routed: bool = False) -> str | None:
+    """Why this interface takes no port settings, or None (a server port, a server trunk or a member
+    of one: `trunk` is a member's Eth-Trunk, none when not looked up)."""
     name, kind = iface["name"], _kind(iface)
     if kind == "lag" and naming.is_trunk(name):
         pass
     elif kind == "virtual" or not naming.is_front_panel(name):
         return f"{device} {name}: only front-panel ports and server Eth-Trunks have port settings"
     elif iface.get("lag"):
-        return f"{device} {name} is a trunk member: set it on its trunk"
+        if trunk is None:
+            return f"{device} {name} is a trunk member: set it on its trunk"
+        if (why := refusal(device, trunk, trunk_routed, excluded)) is not None:
+            return f"{device} {name} is a member of {trunk['name']}, which takes no port settings ({why.split(': ', 1)[-1]})"
     if PEER_LINK_TAG in _tags(iface):
         return f"{device} {name} is the M-LAG peer-link"
     if routed or UNNUMBERED_TAG in _tags(iface):
@@ -117,8 +126,9 @@ def _speed(device: dict, iface: dict, value: int | None) -> int | None:
     return value * 1000 if value else None
 
 
-async def _port(nb, device_name: str, interface: str) -> tuple[dict, dict, str | None]:
-    """(device, interface, why it takes no settings or None)."""
+async def _port(nb, device_name: str, interface: str, members: bool = False) -> tuple[dict, dict, str | None]:
+    """(device, interface, why it takes no settings or None); a trunk member is refused unless `members`
+    (port settings take members of server trunks; port protection does not)."""
     device = await nb.find_one("dcim/devices", name=device_name)
     if device is None:
         raise SegmentError(f"no switch {device_name!r}")
@@ -128,11 +138,23 @@ async def _port(nb, device_name: str, interface: str) -> tuple[dict, dict, str |
     if iface is None:
         raise SegmentError(f"{device_name} has no interface {interface!r}")
     routed = bool(await nb.find("ipam/ip-addresses", interface_id=iface["id"]))
-    return device, iface, refusal(device_name, iface, routed, excluded.get(device_name, {}))
+    trunk, trunk_routed = None, False
+    if members and (lag := _ref_id(iface.get("lag"))) is not None:
+        trunk = await nb.find_one("dcim/interfaces", id=lag)
+        trunk_routed = bool(trunk and await nb.find("ipam/ip-addresses", interface_id=trunk["id"]))
+    return device, iface, refusal(device_name, iface, routed, excluded.get(device_name, {}), trunk, trunk_routed)
+
+
+def _member_of(iface: dict) -> str | None:
+    """A trunk member's Eth-Trunk name, or None."""
+    lag = iface.get("lag")
+    return None if not lag else (lag.get("name") if isinstance(lag, dict) else None) or "its Eth-Trunk"
 
 
 async def impact(nb, device: dict, iface: dict) -> list[str]:
     """What stops when this port or trunk is off: its segments, its service, its trunk's."""
+    if trunk := _member_of(iface):
+        return [f"one link of {trunk}"]
     segments = Segments(nb)
     site = (device.get("site") or {}).get("slug")
     names = {s["vni"]: s["name"] for s in await segments.all(site)} if _cf(iface, "segments") else {}
@@ -145,24 +167,33 @@ async def impact(nb, device: dict, iface: dict) -> list[str]:
 
 async def get_port(nb, device_name: str, interface: str) -> dict:
     """The port's settings, whether it takes them (and why not), and what turning it off stops."""
-    device, iface, reason = await _port(nb, device_name, interface)
+    device, iface, reason = await _port(nb, device_name, interface, members=True)
     fabric = (device.get("site") or {}).get("slug")
     mirror = await Segments(nb)._mirror(device, iface) if reason is None else None
+    doc = await document(nb, fabric)
+    member = _member_of(iface)
     return {"device": device_name, "port": interface, **settings_of(iface), "refusal": reason,
-            "copper": is_copper((iface.get("type") or {}).get("value")),
-            "managed": (await document(nb, fabric))["enabled"], "carries": await impact(nb, device, iface),
+            "copper": is_copper((iface.get("type") or {}).get("value")), "member_of": member,
+            "managed": doc["enabled"] and (not member or bool(doc.get("members"))), "carries": await impact(nb, device, iface),
             "both": [device_name, mirror[0]["name"]] if mirror else [device_name]}
 
 
 async def set_port(nb, device_name: str, interface: str, description=UNSET, enabled=UNSET, frame=UNSET,
                    speed=UNSET) -> dict:
     """Change a server port's or trunk's settings (an M-LAG trunk on both switches of its pair)."""
-    device, iface, reason = await _port(nb, device_name, interface)
+    device, iface, reason = await _port(nb, device_name, interface, members=True)
     fabric = (device.get("site") or {}).get("slug")
-    if not (await document(nb, fabric))["enabled"]:
+    doc = await document(nb, fabric)
+    if not doc["enabled"]:
         raise SegmentError(f"port settings are not managed in fabric {fabric} yet: turn them on first (Network › Ports)")
     if reason is not None:
         raise SegmentError(reason)
+    member = _member_of(iface)
+    if member and not doc.get("members"):
+        raise SegmentError(f"trunk members' settings are not taken over in fabric {fabric} yet: "
+                           "read the switches first (Network › Ports)")
+    if member and frame is not UNSET:
+        raise SegmentError(f"{device_name} {interface} is a member of {member}: its frame size is the trunk's")
     change = {}
     if description is not UNSET:
         change["description"] = _description(description or "")
@@ -210,9 +241,13 @@ def running_settings(text: str) -> dict[str, dict]:
     return found
 
 
-async def adoption(nb, annet, fabric: str) -> dict:
+async def adoption(nb, annet, fabric: str, members_only: bool | None = None) -> dict:
     """What turning port settings on would write into NetBox: each active switch's server ports whose
-    running settings differ from NetBox's, read now (nothing is written)."""
+    running settings differ from NetBox's, read now (nothing is written). On a fabric already managed
+    (`members_only`, by default when it is) only trunk members are taken over: its other ports' NetBox
+    values are intent that may not be deployed yet."""
+    if members_only is None:
+        members_only = (await document(nb, fabric))["enabled"]
     from orchestrator import hostkeys
 
     devices = [d for d in await nb.find("dcim/devices", site=fabric)
@@ -229,16 +264,23 @@ async def adoption(nb, annet, fabric: str) -> dict:
     if failed:
         raise SegmentError(f"could not read {', '.join(failed)}: nothing adopted")
     routed = {a.get("assigned_object_id") for found in addresses for a in found}
+    by_id = {i["id"]: i for i in interfaces}
     changes, ports = [], 0
     for device, text in zip(devices, texts):
         running = running_settings(text)
         for iface in interfaces:
             if _ref_id(iface.get("device")) != device["id"]:
                 continue
-            if refusal(device["name"], iface, iface["id"] in routed, excluded.get(device["name"], {})) is not None:
+            trunk = by_id.get(_ref_id(iface.get("lag")))
+            if members_only and trunk is None:
+                continue
+            if refusal(device["name"], iface, iface["id"] in routed, excluded.get(device["name"], {}),
+                       trunk, trunk is not None and trunk["id"] in routed) is not None:
                 continue
             ports += 1
             have = running.get(iface["name"], DEFAULT)
+            if trunk is not None:
+                have = {**have, "frame": settings_of(iface)["frame"]}   # a member's frame size is its trunk's: not adopted
             if have != settings_of(iface):
                 changes.append({"device": device["name"], "port": iface["name"], "id": iface["id"],
                                 "netbox": settings_of(iface), "switch": have})
@@ -256,13 +298,14 @@ async def set_enabled(nb, annet, fabric: str, enabled: bool) -> dict:
     stay on the switches and NetBox keeps the values."""
     doc = await document(nb, fabric)
     adopted = []
-    if enabled and not doc["enabled"]:
-        found = await adoption(nb, annet, fabric)
+    if enabled and not (doc["enabled"] and doc.get("members")):
+        found = await adoption(nb, annet, fabric, members_only=doc["enabled"])
         for change in found["changes"]:
             have = change["switch"]
             await nb.update("dcim/interfaces", change["id"], _fields(have))
             adopted.append(f"{change['device']} {change['port']}")
-    await _update_fabric(nb, fabric, {KEY: {**doc, "enabled": bool(enabled)}}, drop=(KEY,))
+    members = bool(enabled) or bool(doc.get("members"))
+    await _update_fabric(nb, fabric, {KEY: {**doc, "enabled": bool(enabled), "members": members}}, drop=(KEY,))
     return {"enabled": bool(enabled), "adopted": adopted}
 
 

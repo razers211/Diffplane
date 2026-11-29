@@ -17,7 +17,7 @@ interface 100GE1/0/1
  description to spine1 100GE1/0/1
 #
 interface 10GE1/0/1
- description member, left alone
+ description esxi-01 NIC 1
  eth-trunk 1
 #
 interface 10GE1/0/3
@@ -72,11 +72,13 @@ def test_turning_on_adopts_server_ports_only():
     found = run(port_settings.adoption(nb, Annet({"leaf1": RUNNING}), "example"))
     assert found["switches"] == ["leaf1"]
     assert {(c["device"], c["port"]): c["switch"] for c in found["changes"]} == {
+        ("leaf1", "10GE1/0/1"): {"description": "esxi-01 NIC 1", "enabled": True, "frame": None, "speed": None},
         ("leaf1", "10GE1/0/3"): {"description": "db-01 (rack A3)", "enabled": True, "frame": None, "speed": None},
         ("leaf1", "Eth-Trunk1"): {"description": "", "enabled": False, "frame": 9216, "speed": None},
     }
     result = run(port_settings.set_enabled(nb, Annet({"leaf1": RUNNING}), "example", True))
-    assert result == {"enabled": True, "adopted": ["leaf1 10GE1/0/3", "leaf1 Eth-Trunk1"]}
+    assert result == {"enabled": True, "adopted": ["leaf1 10GE1/0/1", "leaf1 10GE1/0/3", "leaf1 Eth-Trunk1"]}
+    assert run(port_settings.document(nb, "example")) == {"enabled": True, "members": True}
     assert iface(nb, "leaf1", "Eth-Trunk1") == {"description": "", "enabled": False, "frame": 9216, "speed": None}
     assert iface(nb, "leaf1", "100GE1/0/1")["description"] == ""   # a fabric link: not adopted
 
@@ -103,7 +105,8 @@ def test_settings_and_an_mlag_trunk_on_both_switches():
 
 
 @pytest.mark.parametrize("port, given, reason", [
-    ("10GE1/0/1", {"description": "x"}, "trunk member: set it on its trunk"),
+    ("10GE1/0/1", {"frame": 9000}, "its frame size is the trunk's"),
+    ("100GE1/0/5", {"description": "x"}, "member of Eth-Trunk0, which takes no port settings"),   # the peer-link's
     ("100GE1/0/1", {"enabled": False}, "fabric link"),
     ("Eth-Trunk0", {"enabled": False}, "peer-link"),
     ("MEth0/0/0", {"description": "x"}, "only front-panel ports"),
@@ -151,3 +154,34 @@ def test_a_copper_port_takes_a_fixed_speed_and_adopts_one():
         run(port_settings.set_port(nb, "leaf1", "10GE1/0/3", speed=2500))
     run(port_settings.set_port(nb, "leaf1", "10GE1/0/3", speed=None))
     assert iface(nb, "leaf1", "10GE1/0/3")["speed"] is None
+
+
+def test_a_trunk_member_has_its_own_name_on_off_and_speed():
+    """A server trunk's physical member is managed on its own switch (never mirrored)."""
+    nb = pinned(example_with_web(pool=False))
+    run(port_settings.set_enabled(nb, Annet({"leaf1": ""}), "example", True))
+    result = run(port_settings.set_port(nb, "leaf1", "10GE1/0/1", description="esxi-01 NIC 1", enabled=False))
+    assert (result["switches"], result["carries"]) == (["leaf1"], ["one link of Eth-Trunk1"])
+    assert iface(nb, "leaf2", "10GE1/0/1")["description"] == ""
+    shown = run(port_settings.get_port(nb, "leaf1", "10GE1/0/1"))
+    assert (shown["refusal"], shown["managed"], shown["member_of"], shown["enabled"]) == (None, True, "Eth-Trunk1", False)
+
+
+def test_a_fabric_managed_before_takes_its_members_over_once():
+    """A fabric managed before members were: they are refused until read, and that read adopts members
+    only (another port's NetBox value may be intent not deployed yet)."""
+    from orchestrator.fabric_ntp import _update_fabric
+
+    nb = pinned(example_with_web(pool=False))
+    run(_update_fabric(nb, "example", {"port_profiles": {"enabled": True}}))   # as stored before members were managed
+    run(port_settings.set_port(nb, "leaf1", "10GE1/0/3", description="saved, not deployed"))
+    with pytest.raises(SegmentError, match="not taken over"):
+        run(port_settings.set_port(nb, "leaf1", "10GE1/0/1", description="x"))
+    assert run(port_settings.get_port(nb, "leaf1", "10GE1/0/1"))["managed"] is False
+    found = run(port_settings.adoption(nb, Annet({"leaf1": RUNNING}), "example"))
+    assert [c["port"] for c in found["changes"]] == ["10GE1/0/1"]
+    result = run(port_settings.set_enabled(nb, Annet({"leaf1": RUNNING}), "example", True))
+    assert result["adopted"] == ["leaf1 10GE1/0/1"]
+    assert iface(nb, "leaf1", "10GE1/0/1")["description"] == "esxi-01 NIC 1"
+    assert iface(nb, "leaf1", "10GE1/0/3")["description"] == "saved, not deployed"
+    run(port_settings.set_port(nb, "leaf1", "10GE1/0/1", enabled=False))

@@ -49,7 +49,9 @@ export function PortSettingsManaged({ site, onChanged }: { site: string; onChang
   });
 
   if (!managed.data) return null;
-  if (managed.data.enabled) {
+  // Managed before trunk members were: their settings are taken over once, members only.
+  const members = managed.data.enabled && !managed.data.members;
+  if (managed.data.enabled && !members) {
     return (
       <p className="muted small port-managed" data-tour="ports-managed">
         Port names and on/off are managed here: click a port or trunk to change them.{" "}
@@ -67,10 +69,12 @@ export function PortSettingsManaged({ site, onChanged }: { site: string; onChang
   }
   return (
     <section className="panel port-adopt" data-tour="ports-managed">
-      <header><h2>Port names and on/off</h2><span className="hint">not managed in {site} yet</span></header>
+      <header><h2>{members ? "Trunk member ports" : "Port names and on/off"}</h2><span className="hint">not managed in {site} yet</span></header>
       <div className="pad">
         <p>
-          To name ports and turn them off from here, the platform first takes over what the switches have today.
+          {members
+            ? "To name and turn off the physical ports inside Eth-Trunks, the platform first takes over what the switches have on them today (only those ports)."
+            : "To name ports and turn them off from here, the platform first takes over what the switches have today."}{" "}
           Read them to see what it would take over; nothing changes on any switch.
         </p>
         {canOperate && !preview && <button disabled={busy} onClick={() => act(async () => setPreview(await fetchPortAdoption(site)))}>
@@ -78,7 +82,7 @@ export function PortSettingsManaged({ site, onChanged }: { site: string; onChang
         {preview && (
           <>
             <p>
-              {preview.switches.length} switch{preview.switches.length === 1 ? "" : "es"} read, {preview.ports} server ports and trunks.{" "}
+              {preview.switches.length} switch{preview.switches.length === 1 ? "" : "es"} read, {preview.ports} {members ? "trunk member ports" : "server ports and trunks"}.{" "}
               {preview.changes.length === 0 ? "Nothing to take over: every port has the defaults." : `${preview.changes.length} to take over:`}
             </p>
             {preview.changes.length > 0 && (
@@ -135,6 +139,7 @@ export function PortSettingsPanel({ device, port, refresh, onSaved }: {
   if (data.refusal) return <p className="muted small">No port settings: {data.refusal.replace(`${device} ${port}`, "this").replace(/^this: /, "")}.</p>;
   if (!data.managed) return <p className="muted small">Port names and on/off are not managed in this fabric yet (see the top of the page).</p>;
   const where = data.both.length > 1 ? `on ${data.both.join(" and ")}` : `on ${device}`;
+  const id = (field: string) => `port-${field}-${port.replace(/\W/g, "-")}`;   // a trunk and its member can show together
 
   const save = async (change: Parameters<typeof savePortSetting>[2], text: string) => {
     setError(null);
@@ -154,11 +159,11 @@ export function PortSettingsPanel({ device, port, refresh, onSaved }: {
 
   return (
     <div className="port-settings" data-tour="port-settings">
-      <h4>Port settings{data.both.length > 1 ? " · both switches" : ""}</h4>
+      <h4>{data.member_of ? `${port} · a member of ${data.member_of}, ${device} only` : `Port settings${data.both.length > 1 ? " · both switches" : ""}`}</h4>
       <div className="form-row">
-        <label htmlFor="port-name">
+        <label htmlFor={id("name")}>
           Name
-          <input id="port-name" value={name} maxLength={242} placeholder="e.g. web-01 NIC 1" disabled={!canOperate}
+          <input id={id("name")} value={name} maxLength={242} placeholder="e.g. web-01 NIC 1" disabled={!canOperate}
                  onChange={(e) => setName(e.target.value)} />
         </label>
         {canOperate && name.trim() !== data.description && (
@@ -194,12 +199,14 @@ export function PortSettingsPanel({ device, port, refresh, onSaved }: {
           <button onClick={() => setAsking(false)}>Keep it on</button>
         </div>
       )}
-      <button className="linklike small" aria-expanded={expert} onClick={() => setExpert(!expert)}>{expert ? "Hide Expert" : "Expert"}</button>
-      {expert && (
+      {data.member_of
+        ? <p className="muted small">Its frame size is {data.member_of}'s.</p>
+        : <button className="linklike small" aria-expanded={expert} onClick={() => setExpert(!expert)}>{expert ? "Hide Expert" : "Expert"}</button>}
+      {expert && !data.member_of && (
         <div className="form-row">
-          <label htmlFor="port-frame">
+          <label htmlFor={id("frame")}>
             Largest frame (bytes)
-            <input id="port-frame" className="mono narrow" inputMode="numeric" value={frame} placeholder={String(DEFAULT_FRAME)}
+            <input id={id("frame")} className="mono narrow" inputMode="numeric" value={frame} placeholder={String(DEFAULT_FRAME)}
                    disabled={!canOperate} onChange={(e) => setFrame(e.target.value)} />
           </label>
           {canOperate && frameValue !== data.frame && (
