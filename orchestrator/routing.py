@@ -125,6 +125,9 @@ class Routing:
             # there; services made before stay where they are.
             raise SegmentError(f"{fabric} has border leaves ({', '.join(sorted(borders))}): "
                                f"services sit on them, not on {device}")
+        kept = (await self.segments._vlan_trunks(site["slug"])).get(device, {})
+        if port in kept and vlan not in _vlan_set(kept[port]):
+            raise SegmentError(f"{device} {port} is kept as a VLAN trunk passing VLAN {kept[port]}, not {vlan}")
         if (port_obj.get("type") or {}).get("value") == "lag" and _is_mlag(port_obj):
             devices, iface, addresses = await self._on_pair(fabric, dev, port_obj, name, vlan, address, addresses, hop)
         else:
@@ -514,3 +517,14 @@ class Routing:
 def _is_mlag(iface: dict) -> bool:
     """An Eth-Trunk bound to its pair's M-LAG (NetBox tag `m-lag`)."""
     return any(t.get("slug") == "m-lag" for t in iface.get("tags") or [] if isinstance(t, dict))
+
+
+def _vlan_set(vlans: str) -> set[int]:
+    """VLANs of a VRP list as `port trunk allow-pass vlan` shows it ("2 to 4094", "10 20 to 30")."""
+    words, result = vlans.split(), set()
+    for i, word in enumerate(words):
+        if word == "to":
+            result |= set(range(int(words[i - 1]), int(words[i + 1]) + 1))
+        else:
+            result.add(int(word))
+    return result
