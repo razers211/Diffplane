@@ -84,3 +84,18 @@ def test_vlan_trunks_carry_no_segments(nb):
     assert "Eth-Trunk1" not in {p["name"] for p in run(segments.ports("leaf1"))}
     assert "Eth-Trunk1" in {p["name"] for p in run(segments.ports("leaf2"))}   # leaf2's own side has no VLAN trunk here
     run(segments.attach(SITE, "leaf1", "10GE1/0/3", 10500, None))   # its other ports as before
+
+
+def test_vlan_trunks_take_services_whose_vlan_they_pass():
+    """A kept VLAN trunk is offered to the service form (its services' VLANs ride it), and a service
+    on it must use a VLAN the trunk passes."""
+    netbox = FakeNetBox()
+    run(seed(netbox, parse(yaml.safe_load(EXAMPLE.read_text()))))
+    run(netbox.create("extras/config-contexts", {"name": f"overrides-{SITE}", "data": {"overrides": {"devices": {
+        "leaf1": {"vlan_trunks": {"Eth-Trunk1": {"vlans": "2 to 100 3000", "undo_vlan1": True}}}}}}}))
+    segments = Segments(netbox)
+    assert "Eth-Trunk1" not in {p["name"] for p in run(segments.ports("leaf1"))}
+    assert "Eth-Trunk1" in {p["name"] for p in run(segments.ports("leaf1", with_services=True))}
+    with pytest.raises(SegmentError, match="passing VLAN 2 to 100 3000, not 200"):
+        run(Routing(netbox).create_service(SITE, "ISP", "leaf1", "Eth-Trunk1", 200, "10.255.0.0/29", "10.255.0.6"))
+    run(Routing(netbox).create_service(SITE, "ISP", "leaf1", "Eth-Trunk1", 3000, "10.255.0.0/29", "10.255.0.6"))

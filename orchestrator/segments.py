@@ -428,8 +428,8 @@ class Segments:
         for iface in interfaces:
             if (self._refusal(device_name, iface, iface["id"] in routed) is not None
                     or (iface["name"] in service and not with_services)
-                    or iface["name"] in vlan_trunks.get(device_name, ())):
-                continue
+                    or (iface["name"] in vlan_trunks.get(device_name, ()) and not with_services)):
+                continue   # a kept VLAN trunk takes services (its VLANs ride it), never segments
             result.append({
                 "name": iface["name"],
                 "trunk": (iface.get("type") or {}).get("value") == "lag",
@@ -459,13 +459,14 @@ class Segments:
         except SegmentError as exc:
             raise SegmentError(f"M-LAG peer: {exc}") from exc
 
-    async def _vlan_trunks(self, fabric: str) -> dict[str, set[str]]:
+    async def _vlan_trunks(self, fabric: str) -> dict[str, dict[str, str]]:
         """Ports each switch keeps as VLAN trunks (an import's overrides). VRP refuses an
         L2 sub-interface for a VLAN its main port already passes ("the VLAN has been configured on
         interface Eth-Trunk1", a lab test), so such a port carries no segments."""
         context = await documents.find(self.nb, f"overrides-{fabric}")
         devices = ((((context or {}).get("data") or {}).get("overrides") or {}).get("devices") or {})
-        return {name: set(values.get("vlan_trunks") or {}) for name, values in devices.items()}
+        return {name: {port: str((kept or {}).get("vlans") or "") for port, kept in (values.get("vlan_trunks") or {}).items()}
+                for name, values in devices.items()}
 
     async def _border(self, device: dict) -> bool:
         """A border leaf of a symmetric fabric (routing only)."""
