@@ -4,7 +4,8 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.fabric import SEGMENT_VPN, SERVICE_VPN, address, check_vpn, device_routing, is_segment_vpn, owned
+from generators.fabric import (SEGMENT_VPN, SERVICE_VPN, address, check_vpn, device_routing, firewall_hops, is_segment_vpn,
+                               owned)
 
 # Parent rows written exactly as their owners write them (BgpEvpn, TenantBgp, FirewallBgp):
 # Annet merges identical rows, so the containers stay deletable by their owner. A more
@@ -45,7 +46,10 @@ class BgpPeers(PartialGenerator):
     TAGS = ["routing", "bgp"]
 
     def acl_huawei(self, device: Any) -> str:
-        peers = owned(device, "bgp_peers")
+        # A peer at a firewall's address is that service's session (FirewallBgp): a retired peer
+        # whose address a firewall service took since is handed over, not owned twice.
+        firewalls = firewall_hops(device)
+        peers = [p for p in owned(device, "bgp_peers") if (p.get("vpn"), address(p["address"])) not in firewalls]
         if not peers:
             return ""
         rows = ["bgp */\\d+/ %cant_delete=1"]

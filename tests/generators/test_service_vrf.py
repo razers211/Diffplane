@@ -114,3 +114,31 @@ def test_another_switch_gets_the_shared_instance_with_its_own_rd():
     first = render(devices["leaf1"])
     assert "route-distinguisher 10.0.0.3:3000" in block(first, "ip vpn-instance FW")   # unchanged there
     assert "Vlanif3008" not in first
+
+
+async def peer_handed_over(nb):
+    """A BGP peer in Routing in an ISP's instance, deleted (retired until a verified deploy), then a
+    firewall joining that instance takes its address: the session moves to the service."""
+    import pytest
+
+    from orchestrator.routing import Routing
+    from orchestrator.routing_intent import DeviceRouting, RoutingStore
+    from orchestrator.segments import SegmentError
+
+    await example_segments(nb)
+    routing, store = Routing(nb), RoutingStore(nb)
+    await routing.create_service("example", "ISP", "leaf1", "10GE1/0/5", 3002, "10.255.2.1/30", "10.255.2.2", kind="isp")
+    await store.set_device("example", "leaf1", DeviceRouting.model_validate(
+        {"bgp_peers": [{"vpn": "ISP", "address": "10.255.6.2", "asn": 65001}]}))
+    with pytest.raises(SegmentError, match="is a BGP peer in the routing of leaf1"):
+        await routing.create_service("example", "FW2", "leaf1", "10GE1/0/7", 3006, "10.255.6.1/30", "10.255.6.2",
+                                     65001, vrf="ISP")
+    await store.set_device("example", "leaf1", DeviceRouting())
+    await routing.create_service("example", "FW2", "leaf1", "10GE1/0/7", 3006, "10.255.6.1/30", "10.255.6.2",
+                                 65001, vrf="ISP")
+
+
+def test_a_retired_peer_at_a_firewalls_address_is_the_services():
+    config = render(leaf(peer_handed_over))   # no AclNotExclusiveError: BgpPeers gives the retired peer up
+    assert "peer 10.255.6.2 as-number 65001" in block(config, "bgp 65001")
+    assert patch_to(config, leaf(peer_handed_over)) == ""
