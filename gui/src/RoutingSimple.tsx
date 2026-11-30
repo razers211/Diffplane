@@ -3,7 +3,7 @@ import type { BgpPeer, DeviceRouting, ImportReport, PolicyNode, StaticRoute } fr
 import { putItem, removeItem, keyOf } from "./routingIntent";
 import {
   CHOICES, NAME, PREF, addNetwork, applyChoice, choiceBlocker, choiceOf, choiceText, connect, deleteName, disconnect, isAuto,
-  networkWords, prefWord, removeNetwork, setSteps, usedBy, type Choice, type Dir,
+  networkWords, prefWord, removeNetwork, setSteps, usedBy, type Choice, type Conn, type Dir,
 } from "./routingSimple";
 
 // The simple routing view of a switch or pair (prototype version 6): plain
@@ -18,8 +18,8 @@ const where = (vpn: string | null | undefined) => (vpn ? vpn : "Main routing tab
 /** A fabric-wide list or rule set: the other switches using it (null: this switch's own). */
 export type Elsewhere = (kind: "prefix_lists" | "route_policies", name: string) => string[] | null;
 
-export function RoutingSimple({ routing, vpns, ispVpns, save, edit, imports, onImport, elsewhere = () => null }: {
-  routing: DeviceRouting; vpns: string[]; ispVpns: string[]; save: Save; edit: boolean;
+export function RoutingSimple({ routing, vpns, ispVpns, firewalls = [], save, edit, imports, onImport, elsewhere = () => null }: {
+  routing: DeviceRouting; vpns: string[]; ispVpns: string[]; firewalls?: Conn[]; save: Save; edit: boolean;
   imports: ImportReport[]; onImport: () => void; elsewhere?: Elsewhere;
 }) {
   const peers = routing.bgp_peers ?? [];
@@ -40,8 +40,9 @@ export function RoutingSimple({ routing, vpns, ispVpns, save, edit, imports, onI
       <section className="panel" data-tour="routing-conns">
         <header><h2>Connections to other routers <Tip word="BGP peers" /></h2></header>
         <div className="simple-list">
-          {peers.length === 0 && <p className="muted">This switch has no connection to another router.</p>}
+          {peers.length + firewalls.length === 0 && <p className="muted">This switch has no connection to another router.</p>}
           {peers.map((p) => <Connection key={keyOf("bgp_peers", p)} routing={routing} peer={p} isp={isp(p)} save={save} edit={edit} sets={sets} lists={lists} />)}
+          {firewalls.map((p) => <Connection key={`fw ${keyOf("bgp_peers", p)}`} routing={routing} peer={p} isp={false} save={save} edit={edit} sets={sets} lists={lists} />)}
           {edit && <NewConnection routing={routing} vpns={vpns} ispVpns={ispVpns} save={save} />}
         </div>
       </section>
@@ -98,7 +99,7 @@ function Tip({ word }: { word: string }) {
 }
 
 function Connection({ routing, peer, isp, save, edit, sets, lists }: {
-  routing: DeviceRouting; peer: BgpPeer; isp: boolean; save: Save; edit: boolean; sets: string[]; lists: string[];
+  routing: DeviceRouting; peer: Conn; isp: boolean; save: Save; edit: boolean; sets: string[]; lists: string[];
 }) {
   const [open, setOpen] = useState<Dir | null>(null);
   const [asking, setAsking] = useState(false);
@@ -116,8 +117,9 @@ function Connection({ routing, peer, isp, save, edit, sets, lists }: {
     <div className="conn">
       <div className="ch">
         <b className="mono">{peer.address}</b>{isp && <span className="tag">internet provider</span>}
-        <span className="faint small">AS {peer.asn} · {where(peer.vpn)}</span>
-        {edit && (asking ? (
+        {peer.service && <span className="tag">firewall {peer.service}</span>}
+        <span className="faint small">AS {peer.asn} · {where(peer.vpn)}{peer.service && " · the session is the service's: its AS number is set on the Segments page"}</span>
+        {edit && !peer.service && (asking ? (
           <span className="inline">Disconnect this router?
             <button className="danger small" onClick={() => save(disconnect(routing, peer), `Connection to ${label(peer)} removed`)}>Yes, disconnect</button>
             <button className="small" onClick={() => setAsking(false)}>No</button>
@@ -133,7 +135,7 @@ function Connection({ routing, peer, isp, save, edit, sets, lists }: {
 }
 
 function Chooser({ routing, peer, dir, isp, sets, lists, save, onClose }: {
-  routing: DeviceRouting; peer: BgpPeer; dir: Dir; isp: boolean; sets: string[]; lists: string[]; save: Save; onClose: () => void;
+  routing: DeviceRouting; peer: Conn; dir: Dir; isp: boolean; sets: string[]; lists: string[]; save: Save; onClose: () => void;
 }) {
   const now = choiceOf(routing, peer, dir, isp);
   const [c, setC] = useState<Choice>({ id: now.id === "unset" ? "own" : now.id, list: now.list ?? lists[0], set: now.set ?? sets[0], lp: now.lp ?? 100 });

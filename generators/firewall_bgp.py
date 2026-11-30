@@ -4,12 +4,33 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.fabric import (has_overlay, in_segment, is_segment_vpn, local_services, retired_firewalls, scheme_vpns,
-                               service_scheme, service_vpn)
+from generators.fabric import (address, device_routing, has_overlay, in_segment, is_segment_vpn, local_services, owned,
+                               retired_firewalls, scheme_vpns, service_scheme, service_vpn)
+
+FILTERS = (("import_policy", "route-policy", "import"), ("export_policy", "route-policy", "export"),
+           ("import_prefix_list", "ip-prefix", "import"), ("export_prefix_list", "ip-prefix", "export"))
+
+
+def _filtered(device: Any) -> set[str]:
+    """Firewall next hops whose session has filters in routing intent, or had (retired): only their
+    filter lines are the platform's; filters typed by hand on another session stay."""
+    return {address(s["address"]) for s in owned(device, "service_sessions")}
+
+
+def _filters(device: Any) -> dict[tuple[str, str], dict]:
+    """(VPN instance, next hop as displayed) -> that firewall session's filters in routing intent."""
+    return {(s["vpn"], address(s["address"])): s for s in device_routing(device).get("service_sessions") or []}
+
+
+def _filter_lines(session: dict | None, hop: str) -> Iterator[tuple]:
+    for key, word, direction in FILTERS if session else ():
+        if session.get(key):
+            yield "peer", hop, word.replace("ip-", "ipv6-") if ":" in hop else word, session[key], direction
 
 
 class FirewallBgp(PartialGenerator):
-    """eBGP with each firewall that has an ASN, inside its service VPN instance.
+    """BGP with each firewall that has an ASN, inside its service VPN instance: eBGP, or iBGP when
+    the ASN is the fabric's. Its filters come from routing intent.
 
     The leaf advertises the segment subnets it stitches to the firewall (import-route
     static: the inter-VPN routes into the segments) and learns the firewall's routes.
@@ -40,14 +61,17 @@ class FirewallBgp(PartialGenerator):
             if not segment(r[0]):
                 hops4 += [h for h in r[1:] if ":" not in h]
                 hops6 += [h for h in r[1:] if ":" in h]
+        filtered = _filtered(device)
+        owned_filters = lambda hop: ([f"        peer {hop} route-policy ~", f"        peer {hop} ip-prefix ~",   # noqa: E731
+                                      f"        peer {hop} ipv6-prefix ~"] if hop in filtered else [])
         vpn = service_vpn(device)
         rows = ["bgp */\\d+/ %cant_delete=1", f"    vpn-instance {vpn}"]
         rows += [f"        peer {hop} ~" for hop in hops4 + hops6]
         rows += [f"    ipv4-family vpn-instance {vpn}", "        import-route static"]
-        rows += [f"        peer {hop} enable" for hop in hops4]
+        rows += [line for hop in hops4 for line in (f"        peer {hop} enable", *owned_filters(hop))]
         # the IPv6 session and family.
         rows += [f"    ipv6-family vpn-instance {vpn}", "        import-route static"]
-        rows += [f"        peer {hop} enable" for hop in hops6]
+        rows += [line for hop in hops6 for line in (f"        peer {hop} enable", *owned_filters(hop))]
         # A firewall in a segment's instance: TenantBgp owns those blocks and `import-route static`;
         # only the firewall's own peer lines here.
         inside: dict[str, list[str]] = {}
@@ -61,9 +85,9 @@ class FirewallBgp(PartialGenerator):
             hops = sorted(set(hops))
             rows += [f"    vpn-instance {vrf} %cant_delete=1", *(f"        peer {h} ~" for h in hops)]
             rows += [f"    ipv4-family vpn-instance {vrf} %cant_delete=1",
-                     *(f"        peer {h} enable" for h in hops if ":" not in h)]
+                     *(line for h in hops if ":" not in h for line in (f"        peer {h} enable", *owned_filters(h)))]
             rows += [f"    ipv6-family vpn-instance {vrf} %cant_delete=1",
-                     *(f"        peer {h} enable" for h in hops if ":" in h)]
+                     *(line for h in hops if ":" in h for line in (f"        peer {h} enable", *owned_filters(h)))]
         return "\n".join(rows)
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
@@ -72,6 +96,7 @@ class FirewallBgp(PartialGenerator):
         services = [s for s in local_services(device) if s.kind == "firewall" and s.asn is not None]
         if not services:
             return
+        filters = _filters(device)
         by_vrf: dict[str, list] = {}   # services sharing a VPN instance: one block each
         for service in services:
             by_vrf.setdefault(service.vrf, []).append(service)
@@ -94,6 +119,7 @@ class FirewallBgp(PartialGenerator):
                         yield "import-route static"
                     for service in group:
                         yield "peer", service.next_hop, "enable"
+                        yield from _filter_lines(filters.get((vrf, service.next_hop)), service.next_hop)
             for vrf, group in sorted(by_vrf.items()):
                 sixes = [s for s in group if s.ipv6 is not None]
                 if sixes:
@@ -102,3 +128,4 @@ class FirewallBgp(PartialGenerator):
                             yield "import-route static"
                         for service in sixes:
                             yield "peer", service.ipv6.next_hop, "enable"
+                            yield from _filter_lines(filters.get((vrf, service.ipv6.next_hop)), service.ipv6.next_hop)

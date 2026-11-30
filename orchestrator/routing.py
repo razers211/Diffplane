@@ -313,11 +313,8 @@ class Routing:
     async def _check_asn(self, site: dict, asn: int | None) -> None:
         if asn is None:
             return
-        if not 1 <= asn <= 4294967295:
+        if not 1 <= asn <= 4294967295:   # the fabric's own ASN too: iBGP
             raise SegmentError("the firewall ASN must be 1-4294967295")
-        ctx = await documents.find(self.nb, f"fabric-{site['slug']}")
-        if asn == (((ctx or {}).get("data") or {}).get("fabric") or {}).get("asn"):
-            raise SegmentError("the firewall ASN must differ from the fabric ASN (the session is eBGP)")
 
     async def delete_service(self, fabric: str, name: str) -> None:
         site = await self.segments._site(fabric)

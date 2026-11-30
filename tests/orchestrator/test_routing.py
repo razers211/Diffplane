@@ -195,7 +195,7 @@ def test_http_routing_flow_is_audited(nb):
         assert client.post("/services", json=service).status_code == 400
         response = client.patch("/services/example/FW", json={"asn": 65100})
         assert response.status_code == 200 and response.json()["asn"] == 65100
-        assert client.patch("/services/example/FW", json={"asn": 65001}).status_code == 400   # fabric ASN
+        assert client.patch("/services/example/FW", json={"asn": 0}).status_code == 400   # out of range
         assert [s["name"] for s in client.get("/services", params={"site": "example"}).json()] == ["FW"]
 
         response = client.put("/segments/example/10500/routing", json={"routed": True})
@@ -227,12 +227,30 @@ def test_firewall_asn_is_set_validated_and_published(nb):
     run(r.set_service_asn("example", "FIREWALL", None))
     assert context(nb)["services"]["FIREWALL"]["asn"] is None
 
-    with pytest.raises(SegmentError, match="differ from the fabric ASN"):
-        run(r.set_service_asn("example", "FIREWALL", 65001))
+    assert run(r.set_service_asn("example", "FIREWALL", 65001))["asn"] == 65001   # the fabric's own: iBGP
     with pytest.raises(SegmentError, match="1-4294967295"):
         run(r.set_service_asn("example", "FIREWALL", 0))
     with pytest.raises(SegmentError, match="no service"):
         run(r.set_service_asn("example", "NOPE", 65100))
+
+
+def test_firewall_session_filters_are_routing_intent(nb):
+    """A firewall's own session takes route-policies and prefix lists as an ISP peer does; its
+    filters must name a firewall with an ASN on the target, and existing lists and policies."""
+    from orchestrator.routing_intent import DeviceRouting, RoutingStore
+
+    run(Routing(nb).create_service("example", "FIREWALL", **FW, asn=65001))
+    store = RoutingStore(nb)
+    policies = {"route_policies": {"FW-IN": [{"node": 10, "action": "permit"}]}}
+    session = {"vpn": "FIREWALL", "address": "10.255.0.2", "import_policy": "FW-IN"}
+    run(store.set_device("example", "leaf1", DeviceRouting.model_validate({**policies, "service_sessions": [session]})))
+    assert run(store.load("example")).device("leaf1").service_sessions[0].import_policy == "FW-IN"
+    with pytest.raises(SegmentError, match="no BGP session of a firewall service"):
+        run(store.set_device("example", "leaf1", DeviceRouting.model_validate(
+            {**policies, "service_sessions": [{**session, "address": "10.255.0.3"}]})))
+    with pytest.raises(SegmentError, match="no route-policy NOPE"):
+        run(store.set_device("example", "leaf1", DeviceRouting.model_validate(
+            {**policies, "service_sessions": [{**session, "import_policy": "NOPE"}]})))
 
 
 # -- ISP services ----------------------------------------------------------

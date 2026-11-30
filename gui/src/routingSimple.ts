@@ -5,7 +5,7 @@
 // other policy is the engineers' own and shown as a rule set. Pure, so it is unit tested; the
 // orchestrator validates every save as before.
 
-import { putItem, putRule, removeRule, type BgpPeer, type DeviceRouting, type PolicyNode, type PrefixRule } from "./routingIntent";
+import { keyOf, putItem, putRule, removeItem, removeRule, type BgpPeer, type DeviceRouting, type PolicyNode, type PrefixRule, type ServiceSession } from "./routingIntent";
 
 export type Dir = "imp" | "exp";
 export type ChoiceId = "all" | "none" | "unset" | "default" | "own" | "list" | "set" | "expert";
@@ -21,10 +21,39 @@ const policyKey = (dir: Dir) => (dir === "imp" ? "import_policy" : "export_polic
 const listKey = (dir: Dir) => (dir === "imp" ? "import_prefix_list" : "export_prefix_list");
 export const isAuto = (name: string) => /-(IN|OUT)$/.test(name);
 
+/** A connection: a BGP peer of the routing intent, or a firewall service's own session (`service`
+ *  set), whose ASN is the service's and whose filters are kept in `service_sessions`. */
+export type Conn = BgpPeer & { service?: string };
+const FILTERS = ["import_policy", "export_policy", "import_prefix_list", "export_prefix_list"] as const;
+
+/** The firewall services' sessions on this target, with the filters routing intent gives them. */
+export function firewallConns(routing: DeviceRouting, services: { name: string; vrf?: string | null; next_hop: string; asn: number; ipv6?: { next_hop: string } | null }[]): Conn[] {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  return services.flatMap((s) => [s.next_hop, ...(s.ipv6 ? [s.ipv6.next_hop] : [])].map((hop) => {
+    const vpn = s.vrf ?? s.name;
+    const kept = (routing.service_sessions ?? []).find((x) => x.vpn === vpn && same(x.address, hop));
+    return { ...kept, vpn, address: hop, asn: s.asn, service: s.name };
+  }));
+}
+
+/** A connection written back: a peer replaced, or a firewall session's filters (none left: removed). */
+export function putConn(routing: DeviceRouting, conn: Conn): DeviceRouting {
+  if (!conn.service) return putItem(routing, "bgp_peers", conn);
+  const session: ServiceSession = { vpn: conn.vpn!, address: conn.address };
+  for (const k of FILTERS) if (conn[k]) session[k] = conn[k];
+  const key = keyOf("service_sessions", session);
+  const rest = (routing.service_sessions ?? []).filter((x) => keyOf("service_sessions", x) !== key);
+  if (FILTERS.some((k) => session[k])) return { ...routing, service_sessions: [...rest, session] };
+  return removeItem({ ...routing, service_sessions: rest }, "service_sessions", key);
+}
+
+const filtered = (routing: DeviceRouting): BgpPeer[] => [...(routing.bgp_peers ?? []), ...((routing.service_sessions ?? []) as BgpPeer[])];
+
 /** The policy name the platform writes for a plain choice: the peer's VPN instance when it is the
  *  only peer there, else the peer's address. */
 export function autoName(routing: DeviceRouting, peer: BgpPeer, dir: Dir): string {
-  const alone = !!peer.vpn && (routing.bgp_peers ?? []).filter((p) => p.vpn === peer.vpn).length === 1;
+  const others = filtered(routing).filter((p) => p.vpn === peer.vpn && p.address.toLowerCase() !== peer.address.toLowerCase());
+  const alone = !!peer.vpn && others.length === 0;
   return `${alone ? peer.vpn : `PEER-${peer.address.replace(/[.:]+/g, "-")}`}-${dir === "imp" ? "IN" : "OUT"}`;
 }
 
@@ -77,7 +106,7 @@ export function choiceBlocker(routing: DeviceRouting, dir: Dir, c: Choice, isp: 
 }
 
 /** The document with a plain choice applied to one peer, and the platform's policies nobody uses any more removed. */
-export function applyChoice(routing: DeviceRouting, peer: BgpPeer, dir: Dir, c: Choice): DeviceRouting {
+export function applyChoice(routing: DeviceRouting, peer: Conn, dir: Dir, c: Choice): DeviceRouting {
   let next = routing;
   let policy: string | null = null;
   if (c.id === "set") policy = c.set ?? null;
@@ -94,13 +123,13 @@ export function applyChoice(routing: DeviceRouting, peer: BgpPeer, dir: Dir, c: 
       : [{ node: 10, action: "permit", match_ip_prefix: match, apply_local_preference: lp }, { node: 20, action: "deny" }];
     next = { ...next, route_policies: { ...next.route_policies, [policy]: nodes } };
   }
-  next = putItem(next, "bgp_peers", { ...peer, [policyKey(dir)]: policy, [listKey(dir)]: null });
+  next = putConn(next, { ...peer, [policyKey(dir)]: policy, [listKey(dir)]: null });
   return prune(next);
 }
 
 function prune(routing: DeviceRouting): DeviceRouting {
   const used = new Set([
-    ...(routing.bgp_peers ?? []).flatMap((p) => [p.import_policy, p.export_policy]),
+    ...filtered(routing).flatMap((p) => [p.import_policy, p.export_policy]),
     ...(routing.aggregates ?? []).map((a) => a.suppress_policy),
   ]);
   const policies = Object.fromEntries(Object.entries(routing.route_policies ?? {}).filter(([n]) => !isAuto(n) || used.has(n)));
@@ -140,7 +169,7 @@ export const removeNetwork = (routing: DeviceRouting, name: string, index: numbe
 
 /** What uses a network list or a rule set, in words; empty when nothing does. */
 export function usedBy(routing: DeviceRouting, name: string, label: (p: BgpPeer) => string): string[] {
-  const peers = (routing.bgp_peers ?? []).flatMap((p) => [
+  const peers = filtered(routing).flatMap((p) => [
     ...(p.import_policy === name || p.import_prefix_list === name ? [`accepting from ${label(p)}`] : []),
     ...(p.export_policy === name || p.export_prefix_list === name ? [`sending to ${label(p)}`] : []),
   ]);
@@ -186,5 +215,5 @@ export function gateRules(routing: DeviceRouting, peer: BgpPeer, dir: Dir): Gate
 }
 
 /** A filter dropped on a peer: a route-policy or a prefix list replaces whatever filtered that direction. */
-export const setGate = (routing: DeviceRouting, peer: BgpPeer, dir: Dir, kind: "policy" | "plist" | null, name: string | null): DeviceRouting =>
-  prune(putItem(routing, "bgp_peers", { ...peer, [policyKey(dir)]: kind === "policy" ? name : null, [listKey(dir)]: kind === "plist" ? name : null }));
+export const setGate = (routing: DeviceRouting, peer: Conn, dir: Dir, kind: "policy" | "plist" | null, name: string | null): DeviceRouting =>
+  prune(putConn(routing, { ...peer, [policyKey(dir)]: kind === "policy" ? name : null, [listKey(dir)]: kind === "plist" ? name : null }));

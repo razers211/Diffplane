@@ -1,33 +1,31 @@
 import { useState } from "react";
-import type { Service } from "./api";
 import { draggable, dropZone, installDragDrop, useDrops } from "./dragdrop";
-import type { BgpPeer, DeviceRouting } from "./routingIntent";
+import type { DeviceRouting } from "./routingIntent";
 import { keyOf } from "./routingIntent";
-import { gateRules, isAuto, setGate, type Dir } from "./routingSimple";
+import { gateRules, isAuto, setGate, type Conn, type Dir } from "./routingSimple";
 
 // The expert view's route flow (prototype version 6): each BGP peer's routes come in from the
 // left through its import filter into the switch and leave to the right through its export filter.
-// A route-policy or prefix list dragged onto a filter becomes that direction's filter. Sessions the
-// platform derives from a firewall service are drawn dashed (not routing intent, not editable here).
+// A route-policy or prefix list dragged onto a filter becomes that direction's filter. A firewall
+// service's own session is drawn dashed: the session is the service's, its filters are set here.
 
 type Save = (next: DeviceRouting, what: string) => Promise<boolean>;
 
-interface Row { peer: BgpPeer; isp: boolean; service: boolean }
+interface Row { peer: Conn; isp: boolean; service: boolean }
 
-export function RouteFlow({ routing, devices, vpns, ispVpns, services, save, edit }: {
-  routing: DeviceRouting; devices: string[]; vpns: string[]; ispVpns: string[]; services: Service[]; save: Save; edit: boolean;
+export function RouteFlow({ routing, devices, vpns, ispVpns, firewalls, save, edit }: {
+  routing: DeviceRouting; devices: string[]; vpns: string[]; ispVpns: string[]; firewalls: Conn[]; save: Save; edit: boolean;
 }) {
   installDragDrop();
   const [open, setOpen] = useState<string | null>(null);
   const rows: Row[] = [
     ...(routing.bgp_peers ?? []).map((peer) => ({ peer, isp: !!peer.vpn && ispVpns.includes(peer.vpn), service: false })),
-    ...services.filter((s) => s.kind === "firewall" && s.asn != null && (s.devices ?? [s.device]).some((d) => devices.includes(d)))
-      .map((s) => ({ peer: { vpn: s.name, address: s.next_hop, asn: s.asn! }, isp: false, service: true })),
+    ...firewalls.map((peer) => ({ peer, isp: false, service: true })),
   ];
   useDrops({
     "rt-gate": (p, target) => {
       const [key, dir] = target.split("|") as [string, Dir];
-      const peer = (routing.bgp_peers ?? []).find((x) => keyOf("bgp_peers", x) === key);
+      const peer = rows.map((r) => r.peer).find((x) => keyOf("bgp_peers", x) === key);
       if (peer) save(setGate(routing, peer, dir, p.type as "policy" | "plist", p.label), `${peer.address} ${dir === "imp" ? "import" : "export"}: ${p.label}`);
     },
   });
@@ -46,7 +44,6 @@ export function RouteFlow({ routing, devices, vpns, ispVpns, services, save, edi
     </div>
   );
   const gate = (r: Row, dir: Dir, i: number) => {
-    if (r.service) return <div className="gatebox svcgate"><div className="gh"><b>set by the service</b></div><ul className="mini"><li className="ok">{dir === "imp" ? "its routes" : "segment subnets"}</li></ul></div>;
     const name = [r.peer[dir === "imp" ? "import_policy" : "export_policy"], r.peer[dir === "imp" ? "import_prefix_list" : "export_prefix_list"]].filter(Boolean).join(" + ");
     const warn = dir === "exp" && r.isp && !name;
     const id = `${i}|${dir}`;
@@ -67,7 +64,7 @@ export function RouteFlow({ routing, devices, vpns, ispVpns, services, save, edi
     );
   };
   const opened = open && rows[Number(open.split("|")[0])];
-  const openedPolicy = opened && !opened.service ? opened.peer[open!.endsWith("imp") ? "import_policy" : "export_policy"] : null;
+  const openedPolicy = opened ? opened.peer[open!.endsWith("imp") ? "import_policy" : "export_policy"] : null;
 
   return (
     <section className="panel" data-tour="route-flow">
@@ -96,11 +93,11 @@ export function RouteFlow({ routing, devices, vpns, ispVpns, services, save, edi
             .map((el, k) => <div key={`${i}-${k}`} className="cell" style={{ gridRow: i + 2, gridColumn: [1, 2, 3, 4, 6, 7, 8, 9][k], ["--o" as string]: i * 10 }}>{el}</div>))}
         </div>
         <figcaption>
-          Click a filter to read its rules. Green passes, red is dropped; the first rule that matches decides. Dashed: a session the platform derives from a firewall service.
+          Click a filter to read its rules. Green passes, red is dropped; the first rule that matches decides. Dashed: a firewall service's own session (its AS number is the service's; its filters are set here).
           {edit && " Drag a route-policy or a prefix list onto a filter to use it there."}
         </figcaption>
       </figure>
-      {opened && !opened.service && (
+      {opened && (
         <div className="gate-detail">
           <b>{opened.peer.address} · {open!.endsWith("imp") ? "what we accept" : "what we send"}</b>
           {openedPolicy ? (

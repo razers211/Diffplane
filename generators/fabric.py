@@ -734,7 +734,7 @@ def _routing_of(device: Any, part: str) -> dict:
 def _with_library(routing: dict, library: dict) -> dict:
     """The fabric library's prefix lists and route-policies this routing uses (defined
     once, written only where used; mirrors orchestrator.routing_intent.effective)."""
-    peers, own = routing.get("bgp_peers") or [], routing.get("route_policies") or {}
+    peers, own = [*(routing.get("bgp_peers") or []), *(routing.get("service_sessions") or [])], routing.get("route_policies") or {}
     shared_policies, shared_lists = library.get("route_policies") or {}, library.get("prefix_lists") or {}
     policies = {p.get(k) for p in peers for k in ("import_policy", "export_policy")}
     policies |= {a.get("suppress_policy") for a in routing.get("aggregates") or []}
