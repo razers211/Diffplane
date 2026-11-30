@@ -187,6 +187,32 @@ class BgpPeer(Strict):
         return ("peer", self.vpn, str(self.address))
 
 
+class ServiceSession(Strict):
+    """Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's
+    (FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an
+    ISP peer's are."""
+    vpn: str
+    address: Address
+    import_policy: str | None = None
+    export_policy: str | None = None
+    import_prefix_list: str | None = None
+    export_prefix_list: str | None = None
+
+    @field_validator("vpn")
+    @classmethod
+    def valid_vpn(cls, value):
+        return _vpn(value)
+
+    @field_validator("import_policy", "export_policy", "import_prefix_list", "export_prefix_list")
+    @classmethod
+    def valid_names(cls, value):
+        return _name(value)
+
+    @property
+    def key(self) -> tuple:
+        return ("session", self.vpn, str(self.address))
+
+
 class Aggregate(Strict):
     vpn: str | None = None
     prefix: Network
@@ -292,6 +318,7 @@ class DeviceRouting(Strict):
     bgp_peers: list[BgpPeer] = Field(default_factory=list)
     aggregates: list[Aggregate] = Field(default_factory=list)
     ospf: list[OspfProcess] = Field(default_factory=list)
+    service_sessions: list[ServiceSession] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique(self):
@@ -304,7 +331,7 @@ class DeviceRouting(Strict):
                 if kind == "prefix_lists" and len({r.prefix.version for r in rules}) > 1:
                     raise ValueError(f"prefix list {name}: IPv4 and IPv6 rules mix (VRP keeps them apart: "
                                      "ip ip-prefix and ip ipv6-prefix)")
-        for kind in ("static_routes", "bgp_peers", "aggregates", "ospf"):
+        for kind in KEYED:
             keys = [item.key for item in getattr(self, kind)]
             if len(keys) != len(set(keys)):
                 raise ValueError(f"{kind}: the same object twice")
@@ -317,7 +344,7 @@ class DeviceRouting(Strict):
             for node in nodes:
                 if node.match_ip_prefix and node.match_ip_prefix not in self.prefix_lists:
                     raise ValueError(f"route-policy {name} node {node.node}: no prefix list {node.match_ip_prefix}")
-        for peer in self.bgp_peers:
+        for peer in [*self.bgp_peers, *self.service_sessions]:
             for policy in (peer.import_policy, peer.export_policy):
                 if policy and policy not in self.route_policies:
                     raise ValueError(f"peer {peer.address}: no route-policy {policy}")
@@ -340,6 +367,8 @@ class DeviceRouting(Strict):
         uses: dict[str, list[str]] = {}
         for vpn, what, value in ([(s.vpn, f"static route {s.prefix}", s.prefix) for s in self.static_routes]
                                  + [(p.vpn, f"BGP peer {p.address}", p.address) for p in self.bgp_peers]
+                                 + [(p.vpn, f"the filters of firewall session {p.address}", p.address)
+                                    for p in self.service_sessions]
                                  + [(a.vpn, f"aggregate {a.prefix}", a.prefix) for a in self.aggregates]):
             if vpn and value.version == 6:
                 uses.setdefault(vpn, []).append(what)
@@ -353,6 +382,7 @@ class DeviceRouting(Strict):
         uses: dict[str, list[str]] = {}
         for vpn, what in ([(s.vpn, f"static route {s.prefix}") for s in self.static_routes]
                           + [(p.vpn, f"BGP peer {p.address}") for p in self.bgp_peers]
+                          + [(p.vpn, f"the filters of firewall session {p.address}") for p in self.service_sessions]
                           + [(a.vpn, f"aggregate {a.prefix}") for a in self.aggregates]
                           + [(o.vpn, f"ospf {o.process}") for o in self.ospf]):
             if vpn:
@@ -366,7 +396,7 @@ def _objects(routing: DeviceRouting) -> dict:
     for kind in ("prefix_lists", "as_path_filters", "community_filters", "route_policies"):
         for name, value in getattr(routing, kind).items():
             found[(kind, name)] = [v.model_dump(mode="json") for v in value]
-    for kind in ("static_routes", "bgp_peers", "aggregates", "ospf"):
+    for kind in KEYED:
         for item in getattr(routing, kind):
             found[item.key] = item.model_dump(mode="json")
     return found
@@ -401,9 +431,10 @@ SHARED = ("prefix_lists", "route_policies")
 
 def uses(routing: DeviceRouting) -> tuple[set[str], set[str]]:
     """(prefix lists, route-policies) a target's objects name."""
-    policies = {p for peer in routing.bgp_peers for p in (peer.import_policy, peer.export_policy) if p}
+    sessions = [*routing.bgp_peers, *routing.service_sessions]
+    policies = {p for peer in sessions for p in (peer.import_policy, peer.export_policy) if p}
     policies |= {a.suppress_policy for a in routing.aggregates if a.suppress_policy}
-    lists = {p for peer in routing.bgp_peers for p in (peer.import_prefix_list, peer.export_prefix_list) if p}
+    lists = {p for peer in sessions for p in (peer.import_prefix_list, peer.export_prefix_list) if p}
     lists |= {n.match_ip_prefix for nodes in routing.route_policies.values() for n in nodes if n.match_ip_prefix}
     return lists, policies
 
@@ -552,7 +583,7 @@ def vpns_on(device: str, services: list[dict], segments: list[dict], gateways: s
 
 
 NAMED = ("prefix_lists", "as_path_filters", "community_filters", "route_policies")
-KEYED = ("static_routes", "bgp_peers", "aggregates", "ospf")
+KEYED = ("static_routes", "bgp_peers", "aggregates", "ospf", "service_sessions")
 
 
 def retire(old: DeviceRouting, new: DeviceRouting, retired: DeviceRouting) -> DeviceRouting:
@@ -779,6 +810,7 @@ class RoutingStore:
             await self._check_service_peers(fabric, device, routing)
         await self._check_vpns(fabric, target, routing)
         current = await self.load(fabric)
+        await self._check_sessions(fabric, devices, routing, current.device(target))
         try:
             shared = library.applied(current.library) if library is not None else current.library
         except ValueError as exc:
@@ -812,8 +844,10 @@ class RoutingStore:
             wanted = {t: without_shared(DeviceRouting.model_validate(r), shared) for t, r in (devices or {}).items()}
             for target, routing in wanted.items():
                 if target not in current.devices or routing != current.device(target):
-                    for device in await self.check_target(fabric, target):
+                    names = await self.check_target(fabric, target)
+                    for device in names:
                         await self._check_service_peers(fabric, device, routing)
+                    await self._check_sessions(fabric, names, routing, current.device(target))
                     await self._check_vpns(fabric, target, routing)
             document = current.with_routing(wanted, shared)
         except ValueError as exc:
@@ -934,6 +968,25 @@ class RoutingStore:
                     and route.vpn in segment_vrfs:
                 raise SegmentError(f"the default route via {route.next_hop} in {route.vpn} is firewall service {name}'s: "
                                    "it is set by making it the segment's firewall, not here")
+
+    async def _check_sessions(self, fabric: str, devices: list[str], routing: DeviceRouting,
+                              before: DeviceRouting) -> None:
+        """Each new or changed firewall session's filters belong to a firewall service with an ASN on
+        this target (unchanged ones are kept: clearing the ASN leaves them unwritten, not invalid)."""
+        from orchestrator.segments import SegmentError
+
+        new = [s for s in routing.service_sessions if s not in before.service_sessions]
+        if not new:
+            return
+        everyone, _ = await self.fabric_state(fabric)
+        sessions = {(s.get("vrf") or s["name"], ipaddress.ip_address(hop))
+                    for s in everyone if s["kind"] == "firewall" and s.get("asn") is not None
+                    and set(s["devices"]) & set(devices)
+                    for hop in (s["next_hop"], *([s["ipv6"]["next_hop"]] if s.get("ipv6") else []))}
+        for session in new:
+            if (session.vpn, ipaddress.ip_address(str(session.address))) not in sessions:
+                raise SegmentError(f"{session.address} in {session.vpn} is no BGP session of a firewall service "
+                                   f"with an ASN on {' and '.join(devices)}")
 
     async def clear_retired(self, device: str) -> None:
         """A verified deploy left the device with an empty diff: its retired services are gone,

@@ -159,7 +159,7 @@ export function Services({
       <p className="muted">
         A firewall or an ISP router cabled to a leaf port, reached over a plain VLAN interface in its own VPN instance, or one it shares with another service or a routed segment
         (no VXLAN). Routed segments send their default route to a firewall; the first firewall is the default for new
-        routed segments. With an ASN, the leaf also runs eBGP (with BFD) with the firewall. An ISP service is the
+        routed segments. With an ASN, the leaf also runs BGP (with BFD) with the firewall: eBGP, or iBGP when the ASN is the fabric's; what it accepts and sends is chosen in Routing. An ISP service is the
         container only: its BGP session, with import and export policies, is set in the routing intent.
       </p>
       {services.length > 0 && (

@@ -14895,6 +14895,13 @@
             },
             "type": "array",
             "title": "Ospf"
+          },
+          "service_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceSession"
+            },
+            "type": "array",
+            "title": "Service Sessions"
           }
         },
         "additionalProperties": false,
@@ -17440,6 +17447,79 @@
           "next_hop"
         ],
         "title": "ServiceIpv6"
+      },
+      "ServiceSession": {
+        "properties": {
+          "vpn": {
+            "type": "string",
+            "title": "Vpn"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "ipv4"
+              },
+              {
+                "type": "string",
+                "format": "ipv6"
+              }
+            ],
+            "title": "Address"
+          },
+          "import_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Policy"
+          },
+          "export_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Policy"
+          },
+          "import_prefix_list": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Prefix List"
+          },
+          "export_prefix_list": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Prefix List"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "vpn",
+          "address"
+        ],
+        "title": "ServiceSession",
+        "description": "Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's\n(FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an\nISP peer's are."
       },
       "SnmpPasswords": {
         "properties": {

@@ -272,6 +272,24 @@ async def example_routing6(nb):
     }))
 
 
+async def example_fw_filters(nb):
+    """The dual-stack firewall FW in iBGP (the fabric's ASN), its session filtered from routing
+    intent: a route-policy in, a prefix list out, each family its own."""
+    from orchestrator.routing import Routing
+    from orchestrator.routing_intent import DeviceRouting, RoutingStore
+
+    await example_ipv6_services(nb)
+    await Routing(nb).set_service_asn("example", "FW", 65001)
+    await RoutingStore(nb).set_device("example", "leaf1+leaf2", DeviceRouting.model_validate({
+        "prefix_lists": {"FW-NETS": [{"index": 10, "action": "permit", "prefix": "10.100.0.0/16", "le": 24}],
+                         "FW-NETS6": [{"index": 10, "action": "permit", "prefix": "fd00:200::/48", "le": 64}]},
+        "route_policies": {"FW-IN": [{"node": 10, "action": "permit", "apply_local_preference": 200}]},
+        "service_sessions": [{"vpn": "FW", "address": "10.255.0.2", "import_policy": "FW-IN",
+                              "export_prefix_list": "FW-NETS"},
+                             {"vpn": "FW", "address": "fd00:255::2", "export_prefix_list": "FW-NETS6"}],
+    }))
+
+
 async def central_ipv6(nb):
     """the centralized fabric dual-stack: IPv6 only on the gateway pair (no L3 VNI or IPv6
     route target), web on DHCPv6 with its server in its own instance, db on SLAAC, the peering
@@ -376,6 +394,10 @@ CASES = [
     ("example-dci", device) for device in dci_devices("example") if device.hostname in ("leaf1", "spine1")
 ] + [
     ("example-pip-dci", device) for device in dci_devices("example-pip") if device.hostname == "p-leaf1"
+] + [
+    ("example-fw-filters", device)
+    for device in devices_from_fabric(ROOT / "tests" / "fixtures" / "example-small.yaml", prepare=example_fw_filters)
+    if device.hostname == "leaf1"
 ] + [
     ("example-routing", device)
     for device in devices_from_fabric(ROOT / "tests" / "fixtures" / "example-small.yaml", prepare=example_routing)

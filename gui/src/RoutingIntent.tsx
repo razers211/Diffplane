@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { fetchImports, fetchLibraryUse, fetchRoutingDocument, fetchRoutingTargets, fetchServices, importNow, saveTarget } from "./api";
 import { RouteFlow } from "./RouteFlow";
 import { RoutingSimple } from "./RoutingSimple";
+import { firewallConns } from "./routingSimple";
 import {
   count,
   keyOf,
@@ -287,6 +288,11 @@ export function RoutingTargetPage({ site, target }: { site: string; target: stri
   // An ISP service's instance: its own, or a shared one (a second ISP link joining another's).
   const ispVpns = [...new Set((services.data ?? []).filter((v) => v.kind === "isp").map((v) => v.vrf ?? v.name))]
     .filter((v) => vpns.includes(v));
+  // Firewall services with an ASN here: their own sessions, whose filters this page sets.
+  const firewalls = firewallConns(routing, (services.data ?? [])
+    .filter((s) => s.kind === "firewall" && s.asn != null && vpns.includes(s.vrf ?? s.name)
+      && (s.devices ?? [s.device]).some((d) => info?.devices.some((x) => x.name === d)))
+    .map((s) => ({ ...s, asn: s.asn! })));
 
   return (
     <div className="page">
@@ -330,7 +336,7 @@ export function RoutingTargetPage({ site, target }: { site: string; target: stri
     </section>
       {doc.data && view === "simple" && (
         <RoutingSimple routing={routing} vpns={vpns} save={save} edit={edit} elsewhere={elsewhere}
-                       ispVpns={ispVpns}
+                       ispVpns={ispVpns} firewalls={firewalls}
                        imports={(imports.data ?? []).filter((r) => info?.devices.some((d) => d.name === r.device))}
                        onImport={async () => {
                          setError(null);
@@ -340,7 +346,7 @@ export function RoutingTargetPage({ site, target }: { site: string; target: stri
       )}
       {doc.data && view === "expert" && (
         <>
-          <RouteFlow routing={routing} vpns={vpns} save={save} edit={edit} services={services.data ?? []}
+          <RouteFlow routing={routing} vpns={vpns} save={save} edit={edit} firewalls={firewalls}
                      devices={(info?.devices ?? []).map((d) => d.name)} ispVpns={ispVpns} />
           <PrefixLists {...props} />
           <AsPathFilters {...props} />
@@ -666,7 +672,7 @@ function BgpPeers(props: SectionProps) {
     if (await props.save(putItem(props.routing, "bgp_peers", peer), `Saved BGP peer ${address}`)) setF(empty);
   };
   return (
-    <Section title="BGP peers" help="eBGP/iBGP peers in the fabric ASN's BGP: in the global table (ipv4-family or ipv6-family unicast, by the peer's address) or a VPN instance (an IPv6 peer needs the instance's IPv6). Its prefix lists are its own family. A firewall service's own session is set on the service, not here.">
+    <Section title="BGP peers" help="eBGP/iBGP peers in the fabric ASN's BGP: in the global table (ipv4-family or ipv6-family unicast, by the peer's address) or a VPN instance (an IPv6 peer needs the instance's IPv6). Its prefix lists are its own family. A firewall service's own session is the service's (its AS number is set on the service); its filters are set in the route flow above or the simple view.">
       <Rows
         head={["VPN instance", "Address", "ASN", "Import", "Export"]}
         rows={itemRows(props, "bgp_peers", (p: { vpn?: string | null; address: string; asn: number; import_policy?: string | null; export_policy?: string | null; import_prefix_list?: string | null; export_prefix_list?: string | null }) => [

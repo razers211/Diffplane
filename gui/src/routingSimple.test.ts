@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BgpPeer, DeviceRouting } from "./routingIntent";
-import { addNetwork, applyChoice, autoName, choiceBlocker, choiceOf, connect, disconnect, gateRules, networkWords, setGate, setSteps, usedBy } from "./routingSimple";
+import { addNetwork, applyChoice, firewallConns, autoName, choiceBlocker, choiceOf, connect, disconnect, gateRules, networkWords, setGate, setSteps, usedBy } from "./routingSimple";
 
 const isp: BgpPeer = { vpn: "ISP-A", address: "203.0.113.9", asn: 64510 };
 const example: BgpPeer = { address: "10.255.9.2", asn: 65300 };
@@ -85,5 +85,27 @@ describe("route flow gates (expert view)", () => {
     const withList = setGate(r, { ...example, import_policy: "POL" }, "imp", "plist", "P");
     expect(withList.bgp_peers![0]).toMatchObject({ import_policy: null, import_prefix_list: "P" });
     expect(setGate(withList, withList.bgp_peers![0], "imp", null, null).bgp_peers![0]).toMatchObject({ import_policy: null, import_prefix_list: null });
+  });
+});
+
+describe("a firewall service's own session", () => {
+  const fw = [{ name: "FW", vrf: null, next_hop: "10.255.0.2", asn: 65001, ipv6: { next_hop: "FD00:255::2" } }];
+
+  it("takes a plain choice into service_sessions, never bgp_peers", () => {
+    const [conn] = firewallConns({}, fw);
+    expect(conn).toMatchObject({ vpn: "FW", address: "10.255.0.2", asn: 65001, service: "FW" });
+    const next = applyChoice({}, conn, "imp", { id: "none" });
+    expect(next.bgp_peers ?? []).toEqual([]);
+    expect(next.service_sessions).toEqual([{ vpn: "FW", address: "10.255.0.2", import_policy: "FW-IN" }]);
+    expect(next.route_policies?.["FW-IN"]).toEqual([{ node: 10, action: "deny" }]);
+    expect(firewallConns(next, fw)[0].import_policy).toBe("FW-IN");
+  });
+
+  it("is removed with its last filter, and its policy pruned", () => {
+    const [conn] = firewallConns({}, fw);
+    const set = applyChoice({}, conn, "imp", { id: "none" });
+    const back = applyChoice(set, firewallConns(set, fw)[0], "imp", { id: "all" });
+    expect(back.service_sessions).toEqual([]);
+    expect(back.route_policies?.["FW-IN"]).toBeUndefined();
   });
 });

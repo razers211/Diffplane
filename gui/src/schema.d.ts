@@ -3791,6 +3791,8 @@ export interface components {
             aggregates?: components["schemas"]["Aggregate"][];
             /** Ospf */
             ospf?: components["schemas"]["OspfProcess"][];
+            /** Service Sessions */
+            service_sessions?: components["schemas"]["ServiceSession"][];
         };
         /** DiffJob */
         DiffJob: {
@@ -4683,6 +4685,26 @@ export interface components {
             };
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ServiceSession
+         * @description Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's
+         *     (FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an
+         *     ISP peer's are.
+         */
+        ServiceSession: {
+            /** Vpn */
+            vpn: string;
+            /** Address */
+            address: string;
+            /** Import Policy */
+            import_policy?: string | null;
+            /** Export Policy */
+            export_policy?: string | null;
+            /** Import Prefix List */
+            import_prefix_list?: string | null;
+            /** Export Prefix List */
+            export_prefix_list?: string | null;
         };
         /** SnmpPasswords */
         SnmpPasswords: {

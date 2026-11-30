@@ -42,6 +42,15 @@ export interface BgpPeer {
   import_prefix_list?: string | null;
   export_prefix_list?: string | null;
 }
+/** Filters on a firewall service's own BGP session (the session itself is the service's). */
+export interface ServiceSession {
+  vpn: string;
+  address: string;
+  import_policy?: string | null;
+  export_policy?: string | null;
+  import_prefix_list?: string | null;
+  export_prefix_list?: string | null;
+}
 export interface Aggregate {
   vpn?: string | null;
   prefix: string;
@@ -63,6 +72,7 @@ export interface DeviceRouting {
   bgp_peers?: BgpPeer[];
   aggregates?: Aggregate[];
   ospf?: OspfProcess[];
+  service_sessions?: ServiceSession[];
 }
 
 export interface RoutingDocument {
@@ -89,12 +99,12 @@ export interface ImportReport {
 }
 
 export type NamedKind = "prefix_lists" | "as_path_filters" | "community_filters" | "route_policies";
-export type KeyedKind = "static_routes" | "bgp_peers" | "aggregates" | "ospf";
+export type KeyedKind = "static_routes" | "bgp_peers" | "aggregates" | "ospf" | "service_sessions";
 type Rule = PrefixRule | AsPathRule | CommunityRule | PolicyNode;
-type Item = StaticRoute | BgpPeer | Aggregate | OspfProcess;
+type Item = StaticRoute | BgpPeer | Aggregate | OspfProcess | ServiceSession;
 
 export const NAMED: NamedKind[] = ["prefix_lists", "as_path_filters", "community_filters", "route_policies"];
-export const KEYED: KeyedKind[] = ["static_routes", "bgp_peers", "aggregates", "ospf"];
+export const KEYED: KeyedKind[] = ["static_routes", "bgp_peers", "aggregates", "ospf", "service_sessions"];
 
 const number = (rule: Rule) => ("node" in rule ? rule.node : rule.index);
 
@@ -105,7 +115,8 @@ export function keyOf(kind: KeyedKind, item: Item): string {
       const s = item as StaticRoute;
       return [s.vpn ?? "", s.prefix, s.next_hop].join(" ");
     }
-    case "bgp_peers": {
+    case "bgp_peers":
+    case "service_sessions": {
       const p = item as BgpPeer;
       return [p.vpn ?? "", p.address].join(" ");
     }
@@ -201,6 +212,7 @@ const KIND_LABELS: Record<NamedKind | KeyedKind, [string, string]> = {
   bgp_peers: ["BGP peer", "BGP peers"],
   aggregates: ["aggregate", "aggregates"],
   ospf: ["OSPF process", "OSPF processes"],
+  service_sessions: ["filtered firewall session", "filtered firewall sessions"],
 };
 
 /** "2 prefix lists", "1 BGP peer"…: what a target holds, kinds with none left out. */
