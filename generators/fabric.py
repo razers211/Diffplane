@@ -770,6 +770,15 @@ def owned(device: Any, kind: str) -> list:
     return [*(current or []), *(retired or [])]
 
 
+def firewall_hops(device: Any) -> set[tuple[str, str]]:
+    """(VPN instance, next hop as displayed) of every firewall service on this device: their BGP
+    sessions are FirewallBgp's."""
+    if not has_overlay(device):
+        return set()
+    return {(s.vrf, hop) for s in local_services(device) if s.kind == "firewall"
+            for hop in (s.next_hop, *([s.ipv6.next_hop] if s.ipv6 is not None else []))}
+
+
 def platform_vpns(device: Any) -> set[str]:
     """VPN instances the platform creates on this device (TenantVrfs): segment instances and
     the services hosted here. Routing objects may only use these (or the global table)."""

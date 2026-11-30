@@ -4,7 +4,8 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.fabric import (address, device_routing, has_overlay, in_segment, is_segment_vpn, local_services, owned,
+from generators.fabric import (address, device_routing, firewall_hops, has_overlay, in_segment, is_segment_vpn,
+                               local_services, owned,
                                retired_firewalls, scheme_vpns, service_scheme, service_vpn)
 
 FILTERS = (("import_policy", "route-policy", "import"), ("export_policy", "route-policy", "export"),
@@ -12,9 +13,12 @@ FILTERS = (("import_policy", "route-policy", "import"), ("export_policy", "route
 
 
 def _filtered(device: Any) -> set[str]:
-    """Firewall next hops whose session has filters in routing intent, or had (retired): only their
-    filter lines are the platform's; filters typed by hand on another session stay."""
-    return {address(s["address"]) for s in owned(device, "service_sessions")}
+    """Firewall next hops whose session has filters in routing intent, or had (retired), or was a
+    routing-intent peer before a firewall service took its address: only their filter lines are the
+    platform's; filters typed by hand on another session stay."""
+    hops = firewall_hops(device)
+    return ({address(s["address"]) for s in owned(device, "service_sessions")}
+            | {address(p["address"]) for p in owned(device, "bgp_peers") if (p.get("vpn"), address(p["address"])) in hops})
 
 
 def _filters(device: Any) -> dict[tuple[str, str], dict]:

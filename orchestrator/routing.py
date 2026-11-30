@@ -153,6 +153,9 @@ class Routing:
                                    f"{' and '.join(sorted(shared))}"
                                    + ("" if other["vlan"] == vlan else " (its VPN instance's route distinguisher)"))
         joined = await self._joined(fabric, name, vrf, kind, asn, devices, six, others)
+        if kind == "firewall":
+            await self._no_peer_at(fabric, devices, (joined or {}).get("name") or name,
+                                   [str(hop), *([six["next_hop"]] if six else [])])
         if joined:
             await self._vrf_field()
         await self.nb.create("ipam/vrfs", {
@@ -251,6 +254,8 @@ class Routing:
             if (segment := await self._in_segment(fabric, service)) is not None and not segment["routing"].get("ipv6"):
                 raise SegmentError(f"service {name} sits in segment {segment['name']}'s VPN instance, which has no IPv6")
             six = await self._ipv6(fabric, ipv6, service["devices"] if service["addresses"] else None)
+            if service["kind"] == "firewall":
+                await self._no_peer_at(fabric, service["devices"], service["vrf"], [six["next_hop"]])
         updated = await self.nb.update("ipam/vrfs", vrf["id"], {"custom_fields": {"service_ipv6": six}})
         await self.segments.publish(fabric)
         return await self._service_json(updated)
@@ -309,6 +314,19 @@ class Routing:
         updated = await self.nb.update("ipam/vrfs", vrf["id"], {"custom_fields": {"service_asn": asn}})
         await self.segments.publish(fabric)
         return await self._service_json(updated)
+
+    async def _no_peer_at(self, fabric: str, devices: list[str], vrf: str, hops: list[str]) -> None:
+        """A firewall's session is its service's: a BGP peer in Routing at its address on its
+        switches would have two owners (Annet refuses the ACLs)."""
+        from orchestrator.routing_intent import RoutingStore
+
+        wanted = {ipaddress.ip_address(h) for h in hops}
+        for target, routing in (await RoutingStore(self.nb).load(fabric)).devices.items():
+            if set(target.split("+")) & set(devices):
+                for peer in routing.bgp_peers:
+                    if peer.vpn == vrf and ipaddress.ip_address(str(peer.address)) in wanted:
+                        raise SegmentError(f"{peer.address} in {vrf} is a BGP peer in the routing of {target}: "
+                                           "remove it there first (the firewall's session replaces it)")
 
     async def _check_asn(self, site: dict, asn: int | None) -> None:
         if asn is None:
