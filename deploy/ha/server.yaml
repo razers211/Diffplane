@@ -106,10 +106,12 @@ services:
         condition: service_healthy
   collector:
     profiles: [active]
+    restart: "no"   # the agent starts it on the leader only (as ztp)
     ports:
       - "9108:9108"   # both servers' Prometheus scrape it through the VIP
   flows:
     profiles: [active]
+    restart: "no"   # the agent starts it on the leader only (as ztp)
     environment:
       CLICKHOUSE_CLUSTER: fabric   # tables created on both replicas (flows/store.py)
     # the switches export to the southbound VIP; only the active server runs flows and holds it,
@@ -118,12 +120,14 @@ services:
       - "${FLOWS_PORT:-2055}:2055/udp"
   syslog:
     profiles: [active]
+    restart: "no"   # the agent starts it on the leader only (as ztp)
     environment:
       CLICKHOUSE_CLUSTER: fabric   # its table replicated like the flows tables
     ports: !override   # to the southbound VIP, held with the service by the active server
       - "${SYSLOG_PORT:-514}:5514/udp"
   sftpd:
     profiles: [active]
+    restart: "no"   # the agent starts it on the leader only (as ztp)
     volumes:
       - ./ha/tls:/tls:ro   # the host key travels with the certificate: the same on both servers
     ports: !override   # the switches pull images from the southbound VIP
