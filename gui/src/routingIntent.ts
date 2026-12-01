@@ -251,15 +251,19 @@ export function withLibrary(own: DeviceRouting, library: DeviceRouting | undefin
 
 /** An edited page back into the target's own objects and a library change. A name the target
  *  has stays its own, as do the simple view's per-connection policies (`*-IN`, `*-OUT`); any
- *  other list or policy is fabric-wide. Only what changed goes to the library. */
-export function splitLibrary(next: DeviceRouting, own: DeviceRouting, library: DeviceRouting | undefined): { routing: DeviceRouting; library: LibraryChange } {
+ *  other list or policy is fabric-wide, unless another target has its own by that name (the
+ *  library cannot take it: a switch and its pair may each have an identical copy). Only what
+ *  changed goes to the library. */
+export function splitLibrary(next: DeviceRouting, own: DeviceRouting, library: DeviceRouting | undefined,
+                             others: DeviceRouting[] = []): { routing: DeviceRouting; library: LibraryChange } {
   const routing: DeviceRouting = { ...next };
   const change: LibraryChange = {};
   for (const kind of SHARED) {
     const mine: Record<string, unknown> = {};
     const shared: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(next[kind] ?? {})) {
-      const local = name in (own[kind] ?? {}) || (kind === "route_policies" && /-(IN|OUT)$/.test(name) && !(name in (library?.[kind] ?? {})));
+      const local = name in (own[kind] ?? {}) || others.some((o) => name in (o[kind] ?? {}))
+        || (kind === "route_policies" && /-(IN|OUT)$/.test(name) && !(name in (library?.[kind] ?? {})));
       if (local) mine[name] = value;
       else if (JSON.stringify(library?.[kind]?.[name]) !== JSON.stringify(value)) shared[name] = value;
     }
