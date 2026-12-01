@@ -131,6 +131,7 @@ services:
   ztp:
     # DHCP and TFTP only where the VIPs are. It idles until ZTP is configured.
     profiles: [active]
+    restart: "no"   # the agent starts it on the leader; Docker alone would bring DHCP back on a rebooted standby
 
   # -- on both servers ---------------------------------------------------------------------------
   backup:
