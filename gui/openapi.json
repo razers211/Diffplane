@@ -17510,6 +17510,11 @@
               }
             ],
             "title": "Export Prefix List"
+          },
+          "allow_as_loop": {
+            "type": "boolean",
+            "title": "Allow As Loop",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17519,7 +17524,7 @@
           "address"
         ],
         "title": "ServiceSession",
-        "description": "Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's\n(FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an\nISP peer's are."
+        "description": "Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's\n(FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an\nISP peer's are. allow_as_loop: accept routes that carry the fabric's own ASN once (segment\nroutes coming back through the firewall into an ISP service's VPN instance), `peer <ip>\nallow-as-loop`."
       },
       "SnmpPasswords": {
         "properties": {

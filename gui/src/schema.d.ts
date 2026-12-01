@@ -4690,7 +4690,9 @@ export interface components {
          * ServiceSession
          * @description Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's
          *     (FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an
-         *     ISP peer's are.
+         *     ISP peer's are. allow_as_loop: accept routes that carry the fabric's own ASN once (segment
+         *     routes coming back through the firewall into an ISP service's VPN instance), `peer <ip>
+         *     allow-as-loop`.
          */
         ServiceSession: {
             /** Vpn */
@@ -4705,6 +4707,11 @@ export interface components {
             import_prefix_list?: string | null;
             /** Export Prefix List */
             export_prefix_list?: string | null;
+            /**
+             * Allow As Loop
+             * @default false
+             */
+            allow_as_loop: boolean;
         };
         /** SnmpPasswords */
         SnmpPasswords: {

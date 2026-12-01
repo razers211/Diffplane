@@ -50,6 +50,7 @@ export interface ServiceSession {
   export_policy?: string | null;
   import_prefix_list?: string | null;
   export_prefix_list?: string | null;
+  allow_as_loop?: boolean; // accept routes carrying the fabric's own ASN once (they came back through the firewall)
 }
 export interface Aggregate {
   vpn?: string | null;

@@ -30,6 +30,8 @@ def _filter_lines(session: dict | None, hop: str) -> Iterator[tuple]:
     for key, word, direction in FILTERS if session else ():
         if session.get(key):
             yield "peer", hop, word.replace("ip-", "ipv6-") if ":" in hop else word, session[key], direction
+    if session and session.get("allow_as_loop"):
+        yield "peer", hop, "allow-as-loop"   # V300 stores allow-as-loop 1 bare
 
 
 class FirewallBgp(PartialGenerator):
@@ -67,7 +69,8 @@ class FirewallBgp(PartialGenerator):
                 hops6 += [h for h in r[1:] if ":" in h]
         filtered = _filtered(device)
         owned_filters = lambda hop: ([f"        peer {hop} route-policy ~", f"        peer {hop} ip-prefix ~",   # noqa: E731
-                                      f"        peer {hop} ipv6-prefix ~"] if hop in filtered else [])
+                                      f"        peer {hop} ipv6-prefix ~", f"        peer {hop} allow-as-loop ~",
+                                      f"        peer {hop} allow-as-loop"] if hop in filtered else [])
         vpn = service_vpn(device)
         rows = ["bgp */\\d+/ %cant_delete=1", f"    vpn-instance {vpn}"]
         rows += [f"        peer {hop} ~" for hop in hops4 + hops6]
