@@ -6,7 +6,7 @@ from annet.generators import PartialGenerator
 
 from generators.dci import uplink_ports
 from generators.fabric import _context, fabric_links, management
-from seed.ports import is_copper
+from seed import ports as seed_ports   # the module, not the name: seed.model imports generators (naming), a loop
 
 PHYSICAL = re.compile(r"\d*GE\d+/\d+/\d+")
 DEFAULT_FRAME = 9216   # every port's and Eth-Trunk's jumbo frame size unless set (a test switch)
@@ -70,13 +70,13 @@ class PortProfiles(PartialGenerator):
         lines = []
         for iface in physical:
             lines += [f"interface {iface.name} %cant_delete=1", "    description ~", "    shutdown", "    jumboframe enable ~"]
-            if is_copper(_type(iface)):
+            if seed_ports.is_copper(_type(iface)):
                 lines += ["    negotiation disable"] + [f"    speed {s}" for s in SPEEDS]
         for iface in trunks:
             lines += [f"interface {iface.name} %cant_delete=1", "    shutdown", "    jumboframe enable ~"]
         for iface in member_ports(device):
             lines += [f"interface {iface.name} %cant_delete=1", "    description ~", "    shutdown"]
-            if is_copper(_type(iface)):
+            if seed_ports.is_copper(_type(iface)):
                 lines += ["    negotiation disable"] + [f"    speed {s}" for s in SPEEDS]
         return "\n".join(lines)
 
@@ -94,7 +94,7 @@ class PortProfiles(PartialGenerator):
                 lines.append(("shutdown",))
             if iface.mtu and iface not in members:   # set only by the GUI's Expert frame size or an adoption that found the line
                 lines.append(("jumboframe enable", iface.mtu))
-            if own and iface.speed and is_copper(_type(iface)):
+            if own and iface.speed and seed_ports.is_copper(_type(iface)):
                 lines += [("negotiation disable",), ("speed", iface.speed // 1000)]
             if lines:
                 with self.block("interface", iface.name):
