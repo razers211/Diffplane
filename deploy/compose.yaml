@@ -38,6 +38,12 @@ x-netbox: &netbox
 services:
   netbox:
     <<: *netbox
+    # A NetBox killed hard (a frozen VM, power loss) leaves Unit's socket and pid file in the
+    # container; the launch script then talks to the dead socket, gives up and exits on every start.
+    command:
+      - sh
+      - -c
+      - rm -f /opt/unit/unit.sock /opt/unit/unit.pid && exec /opt/netbox/docker-entrypoint.sh /opt/netbox/launch-netbox.sh
     depends_on:
       netbox-postgres:
         condition: service_healthy
