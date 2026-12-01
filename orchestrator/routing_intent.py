@@ -190,13 +190,16 @@ class BgpPeer(Strict):
 class ServiceSession(Strict):
     """Filters on a firewall service's own BGP session: the session (ASN, BFD) stays the service's
     (FirewallBgp); its route-policies and prefix lists per direction are routing intent, as an
-    ISP peer's are."""
+    ISP peer's are. allow_as_loop: accept routes that carry the fabric's own ASN once (segment
+    routes coming back through the firewall into an ISP service's VPN instance), `peer <ip>
+    allow-as-loop`."""
     vpn: str
     address: Address
     import_policy: str | None = None
     export_policy: str | None = None
     import_prefix_list: str | None = None
     export_prefix_list: str | None = None
+    allow_as_loop: bool = False
 
     @field_validator("vpn")
     @classmethod

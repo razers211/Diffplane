@@ -3,7 +3,7 @@ import type { BgpPeer, DeviceRouting, ImportReport, PolicyNode, StaticRoute } fr
 import { putItem, removeItem, keyOf } from "./routingIntent";
 import {
   CHOICES, NAME, PREF, addNetwork, applyChoice, choiceBlocker, choiceOf, choiceText, connect, deleteName, disconnect, isAuto,
-  networkWords, prefWord, removeNetwork, setSteps, usedBy, type Choice, type Conn, type Dir,
+  networkWords, prefWord, putConn, removeNetwork, setSteps, usedBy, type Choice, type Conn, type Dir,
 } from "./routingSimple";
 
 // The simple routing view of a switch or pair (prototype version 6): plain
@@ -130,6 +130,15 @@ function Connection({ routing, peer, isp, save, edit, sets, lists }: {
       {open === "imp" && <Chooser routing={routing} peer={peer} dir="imp" isp={isp} sets={sets} lists={lists} save={save} onClose={() => setOpen(null)} />}
       {line("exp")}
       {open === "exp" && <Chooser routing={routing} peer={peer} dir="exp" isp={isp} sets={sets} lists={lists} save={save} onClose={() => setOpen(null)} />}
+      {peer.service && (
+        <div className="ask">
+          <span className="q">Our routes back</span>
+          <span className="a">{peer.allow_as_loop ? "Accepted, even when they already passed through this fabric" : "Dropped when they already passed through this fabric"}
+            <span className="faint small"> · accept them when the firewall passes the fabric's networks on into this VPN instance</span></span>
+          {edit && <button onClick={() => save(putConn(routing, { ...peer, allow_as_loop: !peer.allow_as_loop }),
+            `${label(peer)}: our routes back ${peer.allow_as_loop ? "dropped" : "accepted"}`)}>{peer.allow_as_loop ? "Drop them" : "Accept them"}</button>}
+        </div>
+      )}
     </div>
   );
 }

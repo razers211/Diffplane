@@ -274,7 +274,8 @@ async def example_routing6(nb):
 
 async def example_fw_filters(nb):
     """The dual-stack firewall FW in iBGP (the fabric's ASN), its session filtered from routing
-    intent: a route-policy in, a prefix list out, each family its own."""
+    intent: a route-policy in, a prefix list out, each family its own; the IPv6 session accepts
+    routes carrying the fabric's ASN once (allow-as-loop)."""
     from orchestrator.routing import Routing
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
 
@@ -286,7 +287,8 @@ async def example_fw_filters(nb):
         "route_policies": {"FW-IN": [{"node": 10, "action": "permit", "apply_local_preference": 200}]},
         "service_sessions": [{"vpn": "FW", "address": "10.255.0.2", "import_policy": "FW-IN",
                               "export_prefix_list": "FW-NETS"},
-                             {"vpn": "FW", "address": "fd00:255::2", "export_prefix_list": "FW-NETS6"}],
+                             {"vpn": "FW", "address": "fd00:255::2", "export_prefix_list": "FW-NETS6",
+                              "allow_as_loop": True}],
     }))
 
 

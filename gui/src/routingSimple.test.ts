@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BgpPeer, DeviceRouting } from "./routingIntent";
-import { addNetwork, applyChoice, firewallConns, autoName, choiceBlocker, choiceOf, connect, disconnect, gateRules, networkWords, setGate, setSteps, usedBy } from "./routingSimple";
+import { addNetwork, applyChoice, firewallConns, putConn, autoName, choiceBlocker, choiceOf, connect, disconnect, gateRules, networkWords, setGate, setSteps, usedBy } from "./routingSimple";
 
 const isp: BgpPeer = { vpn: "ISP-A", address: "203.0.113.9", asn: 64510 };
 const example: BgpPeer = { address: "10.255.9.2", asn: 65300 };
@@ -107,5 +107,15 @@ describe("a firewall service's own session", () => {
     const back = applyChoice(set, firewallConns(set, fw)[0], "imp", { id: "all" });
     expect(back.service_sessions).toEqual([]);
     expect(back.route_policies?.["FW-IN"]).toBeUndefined();
+  });
+
+  it("keeps allow-as-loop alone, and with the filters when a choice changes", () => {
+    const [conn] = firewallConns({}, fw);
+    const on = putConn({}, { ...conn, allow_as_loop: true });
+    expect(on.service_sessions).toEqual([{ vpn: "FW", address: "10.255.0.2", allow_as_loop: true }]);
+    const both = applyChoice(on, firewallConns(on, fw)[0], "imp", { id: "none" });
+    expect(both.service_sessions).toEqual([{ vpn: "FW", address: "10.255.0.2", import_policy: "FW-IN", allow_as_loop: true }]);
+    const off = putConn(on, { ...firewallConns(on, fw)[0], allow_as_loop: false });
+    expect(off.service_sessions).toEqual([]);
   });
 });

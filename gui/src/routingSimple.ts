@@ -23,7 +23,7 @@ export const isAuto = (name: string) => /-(IN|OUT)$/.test(name);
 
 /** A connection: a BGP peer of the routing intent, or a firewall service's own session (`service`
  *  set), whose ASN is the service's and whose filters are kept in `service_sessions`. */
-export type Conn = BgpPeer & { service?: string };
+export type Conn = BgpPeer & { service?: string; allow_as_loop?: boolean };
 const FILTERS = ["import_policy", "export_policy", "import_prefix_list", "export_prefix_list"] as const;
 
 /** The firewall services' sessions on this target, with the filters routing intent gives them. */
@@ -36,14 +36,16 @@ export function firewallConns(routing: DeviceRouting, services: { name: string; 
   }));
 }
 
-/** A connection written back: a peer replaced, or a firewall session's filters (none left: removed). */
+/** A connection written back: a peer replaced, or a firewall session's filters and allow-as-loop
+ *  (none left: removed). */
 export function putConn(routing: DeviceRouting, conn: Conn): DeviceRouting {
   if (!conn.service) return putItem(routing, "bgp_peers", conn);
   const session: ServiceSession = { vpn: conn.vpn!, address: conn.address };
   for (const k of FILTERS) if (conn[k]) session[k] = conn[k];
+  if (conn.allow_as_loop) session.allow_as_loop = true;
   const key = keyOf("service_sessions", session);
   const rest = (routing.service_sessions ?? []).filter((x) => keyOf("service_sessions", x) !== key);
-  if (FILTERS.some((k) => session[k])) return { ...routing, service_sessions: [...rest, session] };
+  if (FILTERS.some((k) => session[k]) || session.allow_as_loop) return { ...routing, service_sessions: [...rest, session] };
   return removeItem({ ...routing, service_sessions: rest }, "service_sessions", key);
 }
 
