@@ -273,7 +273,8 @@ export function RoutingTargetPage({ site, target }: { site: string; target: stri
     setError(null);
     setNotice(null);
     try {
-      const parts = splitLibrary(next, own, library);
+      const others = Object.entries(doc.data?.devices ?? {}).filter(([t]) => t !== target).map(([, r]) => r);
+      const parts = splitLibrary(next, own, library, others);
       await saveTarget(site, target, parts.routing, parts.library);
       setNotice(`${what}. ${currentDraft() ? `It is in draft #${currentDraft()!.id}, applied at its window's start.` : "Prepare a deploy to apply it."}`);
       doc.reload();

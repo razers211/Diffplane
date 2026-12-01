@@ -103,6 +103,16 @@ describe("the fabric library", () => {
     expect(change).toEqual({ prefix_lists: { NEW: OWN } });                         // OWN unchanged: not sent
   });
 
+  it("keeps a new list local when another target already has its own by that name", () => {
+    // One switch of a pair alone takes the default route; the pair's routing already has DEFAULT.
+    const DEFAULT = [{ index: 10, action: "permit" as const, prefix: "0.0.0.0/0" }];
+    const pair = { prefix_lists: { DEFAULT } };
+    const next = { ...withLibrary({}, undefined), prefix_lists: { DEFAULT } };
+    const { routing, library: change } = splitLibrary(next, {}, undefined, [pair]);
+    expect(routing.prefix_lists).toEqual({ DEFAULT });
+    expect(change).toEqual({});
+  });
+
   it("sends a deleted library object as null", () => {
     const view = withLibrary({}, library);
     const { library: change } = splitLibrary({ ...view, prefix_lists: {} }, {}, library);
