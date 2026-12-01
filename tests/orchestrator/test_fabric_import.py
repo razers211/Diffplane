@@ -442,11 +442,11 @@ def imported_services(config):
     import re
 
     config = re.sub(r"route-distinguisher \S+:3000\n", "route-distinguisher 3000:3000\n", config)
-    config = re.sub(r"  ip address (10.255.0.\d) 255.255.255.248\n  mac-address \S+\n  m-lag ip address 10.255.0.3 "
-                    r"255.255.255.248\n", r"  ip address 10.255.0.3 255.255.255.248\n  arp proxy enable\n  mac-address "
-                    r"0200-fc00-3000\n  m-lag ip address \1 255.255.255.248\n", config)
-    config = config.replace("    peer 10.255.0.6 as-number 65100\n    peer 10.255.0.6 bfd enable\n",
-                            "    peer 10.255.0.6 as-number 65002\n    peer 10.255.0.6 connect-interface Vlanif3000\n")
+    config = re.sub(r"(  arp proxy enable\n  mac-address )\S+\n", r"\g<1>0200-fc00-3000\n", config)
+    # the session sourced from the Vlanif, no address
+    config = re.sub(r"    peer 10.255.0.6 as-number 65100\n    peer 10.255.0.6 connect-interface Vlanif3000 \S+\n"
+                    r"    peer 10.255.0.6 bfd enable\n",
+                    "    peer 10.255.0.6 as-number 65002\n    peer 10.255.0.6 connect-interface Vlanif3000\n", config)
     return config.replace("ip vpn-instance FW\n", "ip vpn-instance KEEP\nip vpn-instance FW\n")
 
 
@@ -456,7 +456,14 @@ def test_imported_service_forms_are_adopted():
     switches = generated("example-central", central_routing)
     for outputs in switches.values():
         outputs["config"] = imported_services(outputs["config"])
-    plan = round_trip("example-central", switches)
+    result = preview({"name": "example-central", "switches": switches})
+    assert "error" not in result and result["plan"]["misfits"] == {}
+    # BGP over M-LAG: the first deploy only adds each switch's own source address
+    assert {n: [line.strip() for line in p.splitlines() if line.startswith("  ")]
+            for n, p in result["patches"].items() if p} == {
+        n: ["undo peer 10.255.0.6 connect-interface", f"peer 10.255.0.6 connect-interface Vlanif3000 10.255.0.{i}", "quit"]
+        for i, n in ((1, "c-gw1"), (2, "c-gw2"))}
+    plan = result["plan"]
     assert plan["overrides"]["services"] == {"FW": {"rd": "3000:3000", "arp_proxy": True, "mac": "0200-fc00-3000",
                                                     "connect_interface": True, "bfd": False, "shared_main": True}}
     assert plan["overrides"]["devices"]["c-gw1"]["kept_vpns"] == ["KEEP"]
