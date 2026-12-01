@@ -238,9 +238,11 @@ def test_a_pair_service_is_the_dual_active_gateway_on_both_leaves():
         config = pair_firewall()[leaf]
         assert ("interface Vlanif3005\n"
                 "  ip binding vpn-instance FW\n"
-                f"  ip address {main} 255.255.255.248\n"
+                "  ip address 10.100.105.3 255.255.255.248\n"
+                "  arp proxy enable\n"
                 "  mac-address 0201-0a64-6903\n"
-                "  m-lag ip address 10.100.105.3 255.255.255.248\n") in config, leaf
+                f"  m-lag ip address {main} 255.255.255.248\n") in config, leaf
+        assert f"    peer 10.100.105.6 connect-interface Vlanif3005 {main}\n" in config, leaf
         assert "  port link-type trunk\n  port trunk allow-pass vlan 3005\n" in config
         assert "ip vpn-instance FW\n" in config
 
@@ -249,6 +251,7 @@ def test_a_pair_service_routes_identically_on_both_leaves():
     def routing(config):
         return sorted(line.strip() for line in config.splitlines()
                       if line.startswith("ip route-static vpn-instance") or "peer 10.100.105.6" in line
+                      and "connect-interface" not in line   # each sourced from its own address
                       or line.strip() == "import-route static")
 
     leaf1, leaf2 = (routing(pair_firewall()[leaf]) for leaf in ("leaf1", "leaf2"))

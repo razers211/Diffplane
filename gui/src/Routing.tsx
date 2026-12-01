@@ -333,7 +333,7 @@ export function Services({
               </label>
             </fieldset>
             {!typed ? (
-              <label title="M-LAG pair: .1 and .2 for the leaves, .3 shared M-LAG address">
+              <label title="M-LAG pair: .3 shared by both switches (the gateway), .1 and .2 each switch's own (its BGP session to the firewall)">
                 Subnet <input id="svc-subnet" value={form.address} onChange={set("address")} placeholder="10.255.0.0/29" />
               </label>
             ) : (
@@ -345,7 +345,7 @@ export function Services({
                   {peer} address <input id="svc-peer" value={peerAddr} onChange={(e) => setPeerAddr(e.target.value)} placeholder="10.255.0.2/29" />
                 </label>
                 <label>
-                  Shared M-LAG address <input id="svc-mlag" value={form.address} onChange={set("address")} placeholder="10.255.0.3/29" />
+                  Shared address <input id="svc-mlag" value={form.address} onChange={set("address")} placeholder="10.255.0.3/29" />
                 </label>
               </>
             )}
@@ -361,7 +361,7 @@ export function Services({
         </label>
         {(
           <>
-            <label title={onTrunk ? "Optional: ::1 and ::2 for the leaves, ::3 shared M-LAG address" : "Optional: the service's IPv6 subnet (the platform picks ::1)"}>
+            <label title={onTrunk ? "Optional: ::3 shared by both switches (the gateway), ::1 and ::2 each switch's own" : "Optional: the service's IPv6 subnet (the platform picks ::1)"}>
               IPv6 subnet <input value={address6} onChange={(e) => setAddress6(e.target.value)} placeholder="optional, fd00:255::/64" />
             </label>
             <label>
