@@ -4,6 +4,8 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
+
 from generators.fabric import MissingFabricSettings, fabric_settings, fabric_value, ip_with_mask, ipv4_regex, has_overlay, loopback, mlag_peer_name, pip_layout, pip_loopback, related
 
 
@@ -11,7 +13,7 @@ def _bypass(device: Any) -> tuple[int, ipaddress.IPv4Interface] | None:
     vlan = fabric_settings(device).mlag_bypass_vlan
     if vlan is None:
         return None
-    address = loopback(device, f"Vlanif{vlan}")  # any interface with one address
+    address = loopback(device, naming.svi(naming.vendor_of(device), vlan))  # any interface with one address
     return (vlan, address) if address is not None else None
 
 
@@ -20,6 +22,11 @@ def bypass_vlan(device: Any) -> int | None:
     if not has_overlay(device) or mlag_peer_name(device) is None or (bypass := _bypass(device)) is None:
         return None
     return bypass[0]
+
+
+# EOS: the bypass VLAN is the MLAG pair's peer VLAN (its own address, the peer's address and the
+# pair's OSPF link), kept to the peer-link by a trunk group and out of spanning tree.
+PEER_TRUNK_GROUP = "mlag-peer"
 
 
 def peer_address(own: ipaddress.IPv4Interface) -> ipaddress.IPv4Address:
@@ -77,3 +84,37 @@ class MlagBypass(PartialGenerator):
             yield "ip address", ip_with_mask(own)
             yield "reserved for vxlan bypass"
         yield "ip route-static", str(peer_loopback.ip), "255.255.255.255", str(peer_address(own)), "preference 1"
+
+    # EOS (forms seen in a vEOS-lab 4.33 config session, stored as typed).
+
+    def acl_arista(self, device: Any) -> str:
+        if (vlan := bypass_vlan(device)) is None:
+            return ""
+        return "\n".join([
+            f"no spanning-tree vlan-id {vlan}",
+            f"vlan {vlan}",
+            "    name ~",
+            "    trunk group ~",
+            f"interface Vlan{vlan}  %cant_delete=0",
+            "    description ~",
+            "    mtu *",
+            "    no autostate",
+            "    ip address ~",
+            "    ip ospf ~",
+        ])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if (vlan := bypass_vlan(device)) is None:
+            return
+        _, own = _bypass(device)
+        yield "no spanning-tree vlan-id", vlan
+        with self.block("vlan", vlan):
+            yield "name", PEER_TRUNK_GROUP
+            yield "trunk group", PEER_TRUNK_GROUP
+        with self.block("interface", naming.svi(naming.ARISTA, vlan)):
+            yield "description", f"mlag peer {mlag_peer_name(device)}"
+            yield "mtu 9216"
+            yield "no autostate"
+            yield "ip address", own.with_prefixlen
+            yield "ip ospf network point-to-point"
+            yield "ip ospf area 0.0.0.0"
