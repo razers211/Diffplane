@@ -14,3 +14,11 @@ class Hostname(PartialGenerator):
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         yield "sysname", device.hostname
+
+    def acl_arista(self, _: Any) -> str:
+        return """
+        hostname
+        """
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        yield "hostname", device.hostname

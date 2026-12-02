@@ -105,6 +105,13 @@ and every Huawei golden unchanged:
    in the one fabric ASN, spines as route reflectors (no per-switch ASN, no eBGP underlay). An
    MLAG pair also peers in OSPF over a VLAN on its peer-link (the fabric's bypass VLAN) and
    shares its VTEP on Loopback1.
+   *Underlay built:* `hostname`, the loopbacks, the routed uplinks (`no switchport`, MTU 9216,
+   the /30), `ip routing` and OSPF (`router ospf 1` with the router ID only, `ip ospf area`,
+   point-to-point and BFD per link), goldens in `example-eos`. On a vEOS-lab 4.33 fabric of two
+   spines and three pairs, Annet's patches were committed in EOS config sessions, every diff
+   was empty afterwards and OSPF and BFD came up on every uplink. EOS adds `max-lsa 12000` to
+   the process by itself (not owned), and `ip routing` is owned exactly, never the management
+   VRF's.
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.

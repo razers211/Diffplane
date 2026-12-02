@@ -3,15 +3,15 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
 from generators.fabric import ip_with_mask, has_overlay, loopback, pip_layout
 
 
 def owned_loopbacks(device: Any) -> list[str]:
-    """LoopBack0 on every device; LoopBack1 (shared VTEP address) on leaves and on a gateway
-    pair of spines; in the PIP layout LoopBack1 is the PIP and LoopBack2 the VTEP."""
-    if not has_overlay(device):
-        return ["LoopBack0"]
-    return ["LoopBack0", "LoopBack1", "LoopBack2"] if pip_layout(device) else ["LoopBack0", "LoopBack1"]
+    """Loopback 0 on every device; 1 (shared VTEP address) on leaves and on a gateway pair of
+    spines; in the PIP layout 1 is the PIP and 2 the VTEP. Named in the switch's vendor's form."""
+    count = 1 if not has_overlay(device) else 3 if pip_layout(device) else 2
+    return [naming.loopback(naming.vendor_of(device), n) for n in range(count)]
 
 
 class Loopbacks(PartialGenerator):
@@ -29,3 +29,14 @@ class Loopbacks(PartialGenerator):
                 continue
             with self.block("interface", name):
                 yield "ip address", ip_with_mask(address)
+
+    # EOS (unverified until the lab deploy; forms seen in a vEOS-lab 4.33 config session):
+    # `ip address <ip>/32`.
+    def acl_arista(self, device: Any) -> str:
+        return self.acl_huawei(device)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        for name in owned_loopbacks(device):
+            if (address := loopback(device, name)) is not None:
+                with self.block("interface", name):
+                    yield "ip address", address.with_prefixlen

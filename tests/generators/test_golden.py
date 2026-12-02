@@ -13,7 +13,7 @@ from tests.generators.harness import devices_from_fabric, render
 from tests.helpers import pip_dc, seed
 
 ROOT = Path(__file__).resolve().parents[2]
-FABRICS = ["example", "example-central", "example-central-spines", "example-pip"]
+FABRICS = ["example", "example-central", "example-central-spines", "example-pip", "example-eos"]
 
 
 async def example_segments(nb):
