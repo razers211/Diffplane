@@ -112,6 +112,13 @@ and every Huawei golden unchanged:
    was empty afterwards and OSPF and BFD came up on every uplink. EOS adds `max-lsa 12000` to
    the process by itself (not owned), and `ip routing` is owned exactly, never the management
    VRF's.
+   *MLAG built:* the bypass VLAN is the pair's peer VLAN (`trunk group mlag-peer`, out of
+   spanning tree), its SVI holds the pair's /30 and OSPF link (`no autostate`, MTU 9216), the
+   peer-link is a trunk Port-Channel in that trunk group with LACP members, server MLAG
+   Port-Channels carry `mlag <n>`, and `mlag configuration` names the SVI, the peer's address
+   and the peer-link. On the vEOS-lab fabric all three pairs went Active with empty diffs and
+   OSPF between the peers. The lab's virtual links must carry more than 9216 bytes: at 9000 the
+   MLAG agents never finished connecting (full-size TCP segments were dropped).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.

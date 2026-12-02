@@ -4,6 +4,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
 from generators.fabric import (own_loopback, description, device_value, dfs_priority, fabric_value, has_overlay, mlag_peer_name,
                                mlag_trunks, peer_link, related, trunk_description)
 
@@ -93,3 +94,52 @@ class Mlag(PartialGenerator):
             for member in trunk.members:
                 with self.block("interface", member):
                     yield "eth-trunk", trunk.number
+
+    # EOS (forms seen in a vEOS-lab 4.33 config session, stored as typed): the peer-link carries
+    # the peer VLAN's trunk group; the pair talks over the bypass VLAN (MlagBypass owns it).
+    def acl_arista(self, device: Any) -> str:
+        from generators.mlag_bypass import bypass_vlan
+
+        if bypass_vlan(device) is None:
+            return ""
+        lines = ["mlag configuration", "    ~ %global"]
+        for trunk in [t for t in [peer_link(device), *mlag_trunks(device)] if t is not None]:
+            lines += [
+                f"interface {trunk.name}  %cant_delete=0",
+                "    description ~",
+                "    switchport mode trunk",
+                "    switchport trunk group ~",
+                "    mlag ~",
+            ]
+            for member in trunk.members:
+                lines += [f"interface {member}", "    channel-group ~"]
+        return "\n".join(lines)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        from generators.mlag_bypass import PEER_TRUNK_GROUP, _bypass, bypass_vlan, peer_address
+
+        peer_name = mlag_peer_name(device)
+        link = peer_link(device)
+        if (vlan := bypass_vlan(device)) is None or link is None:
+            return
+        _, own = _bypass(device)
+        with self.block("mlag configuration"):
+            yield "domain-id mlag"
+            yield "local-interface", naming.svi(naming.ARISTA, vlan)
+            yield "peer-address", str(peer_address(own))
+            yield "peer-link", link.name
+        with self.block("interface", link.name):
+            yield "description", description(device, link.name, f"peer-link to {peer_name}")
+            yield "switchport mode trunk"
+            yield "switchport trunk group", PEER_TRUNK_GROUP
+        for member in link.members:
+            with self.block("interface", member):
+                yield "channel-group", link.number, "mode active"
+        for trunk in mlag_trunks(device):
+            with self.block("interface", trunk.name):
+                if (text := trunk_description(device, trunk.name)) is not None:
+                    yield "description", text
+                yield "mlag", trunk.number
+            for member in trunk.members:
+                with self.block("interface", member):
+                    yield "channel-group", trunk.number, "mode active"
