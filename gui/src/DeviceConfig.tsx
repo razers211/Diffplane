@@ -176,6 +176,7 @@ function Interfaces({ name }: { name: string }) {
       {error && <p className="error">{error}</p>}
       {data && rows.length === 0 && <p className="muted">No interface data yet{all ? "" : " (none up)"}.</p>}
       {rows.length > 0 && (
+        <div className="tablewrap">
         <table className="devices">
           <thead>
             <tr>
@@ -217,6 +218,7 @@ function Interfaces({ name }: { name: string }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

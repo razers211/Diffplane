@@ -73,6 +73,7 @@ function Images({ images, error, reload }: { images: SoftwareImage[] | null; err
       {error && <p className="error">Could not load the images: {error}</p>}
       {images && images.length === 0 && <p className="muted">No image yet.</p>}
       {images && images.length > 0 && (
+        <div className="tablewrap">
         <table className="devices">
           <thead>
             <tr><th>File</th><th>Kind</th><th>Release</th><th className="num">Size</th><th>SHA-256</th><th>Uploaded</th>{isAdmin && <th />}</tr>
@@ -107,6 +108,7 @@ function Images({ images, error, reload }: { images: SoftwareImage[] | null; err
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {isAdmin && (
         <div className="upload-row" data-tour="software-upload">
@@ -229,6 +231,7 @@ export function UpgradeJobs({ site }: { site: string }) {
       <h2>Upgrades{site ? ` — ${site}` : ""}</h2>
       {error && <p className="error">{error}</p>}
       {jobs.length > 0 && (
+        <div className="tablewrap">
         <table className="devices">
           <thead><tr><th>Upgrade</th><th>Status</th><th>To</th><th>Switches</th><th>Requested</th><th>Approved by</th></tr></thead>
           <tbody>
@@ -244,6 +247,7 @@ export function UpgradeJobs({ site }: { site: string }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

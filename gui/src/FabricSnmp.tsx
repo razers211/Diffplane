@@ -133,6 +133,7 @@ export function FabricSnmp({ site, onSaved }: { site: string; onSaved: (text: st
 
       <h3>Readers (SNMPv3, read only)</h3>
       {readers.length === 0 ? <p className="muted small">None yet. A reader is a login your monitoring system uses, with its own two passwords.</p> : (
+        <div className="tablewrap">
         <table className="dense" data-tour="snmp-readers">
           <thead><tr><th>Name</th><th>Security</th><th>Passwords</th><th /></tr></thead>
           <tbody>
@@ -158,6 +159,7 @@ export function FabricSnmp({ site, onSaved }: { site: string; onSaved: (text: st
             })}
           </tbody>
         </table>
+        </div>
       )}
       {readers.length > 0 && (
         <p className="small">
@@ -167,6 +169,7 @@ export function FabricSnmp({ site, onSaved }: { site: string; onSaved: (text: st
         </p>
       )}
       {onSwitches && (
+        <div className="tablewrap">
         <table className="dense">
           <thead><tr><th>Switch</th>{readers.map((r) => <th key={r} className="mono">{r}</th>)}</tr></thead>
           <tbody>
@@ -182,6 +185,7 @@ export function FabricSnmp({ site, onSaved }: { site: string; onSaved: (text: st
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {passwordsFor && (
         <div className="form-row">
@@ -223,6 +227,7 @@ export function FabricSnmp({ site, onSaved }: { site: string; onSaved: (text: st
 
       <h3>Trap targets</h3>
       {Object.keys(a.traps).length === 0 ? <p className="muted small">None: the switches send no SNMP traps.</p> : (
+        <div className="tablewrap">
         <table className="dense" data-tour="snmp-traps">
           <thead><tr><th>Name</th><th>Address</th><th>Sent as</th><th /></tr></thead>
           <tbody>
@@ -234,6 +239,7 @@ export function FabricSnmp({ site, onSaved }: { site: string; onSaved: (text: st
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {canOperate && (
         <div className="form-row">

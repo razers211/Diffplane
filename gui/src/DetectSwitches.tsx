@@ -117,6 +117,7 @@ export function DetectSwitches({ session, onSession, names, onUse }: {
         </div>
       ) : (
         <>
+          <div className="tablewrap">
           <table className="devices">
             <thead><tr><th>Address</th><th>Host key</th><th>Status</th><th>Detected</th><th /></tr></thead>
             <tbody>
@@ -125,6 +126,7 @@ export function DetectSwitches({ session, onSession, names, onUse }: {
               ))}
             </tbody>
           </table>
+          </div>
           <div className="inline pad">
             <button className="primary" disabled={!session.switches.some((s) => s.approved) || !!busy}
               onClick={() => step("detect", async () => onSession(await detectImport(session.id)))}>

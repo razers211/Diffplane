@@ -193,8 +193,8 @@ function SegmentRow({
           {r ? (
             <>
               <span className="pill info">routed</span> <span className="mono small">{r.gateway}</span>
-              {r.firewall && <span className="pill">via {r.firewall}</span>}
-              {peerNames.length > 0 && <span className="pill">↔ {peerNames.join(", ")}</span>}
+              {r.firewall && <> <span className="pill">via {r.firewall}</span></>}
+              {peerNames.length > 0 && <> <span className="pill">↔ {peerNames.join(", ")}</span></>}
             </>
           ) : (
             <span className="faint">layer 2</span>

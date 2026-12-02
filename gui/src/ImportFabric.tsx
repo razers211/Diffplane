@@ -201,12 +201,14 @@ export function ImportFabric({ onCreated }: { onCreated: (site: string) => void 
               Compare each fingerprint with the switch's own display (<code>display rsa local-key-pair public</code>)
               before approving. A switch whose keys are not approved is never logged into.
             </p>
+            <div className="tablewrap">
             <table className="devices">
               <thead><tr><th>Address</th><th>Sysname</th><th>Host key</th><th>Status</th></tr></thead>
               <tbody>
                 {session.switches.map((s) => <SwitchRow key={s.address} s={s} session={session.id} onSession={setSession} />)}
               </tbody>
             </table>
+            </div>
             <div className="inline">
               <button className="primary" disabled={!session.switches.some((s) => s.approved) || !!busy}
                 onClick={() => step("read", async () => setSession(await readImport(session.id)))}>
@@ -270,6 +272,7 @@ export function ImportFabric({ onCreated }: { onCreated: (site: string) => void 
                 ({plan.devices.filter((d) => d.planned).length} planned) · {plan.links.length} links · {plan.segments.length} segments ·{" "}
                 {plan.services.length} services
               </p>
+              <div className="tablewrap">
               <table className="devices">
                 <thead><tr><th>Switch</th><th>Role</th><th>Model</th><th>Management</th><th>LoopBack0</th><th>VTEP</th></tr></thead>
                 <tbody>
@@ -290,6 +293,7 @@ export function ImportFabric({ onCreated }: { onCreated: (site: string) => void 
                   ))}
                 </tbody>
               </table>
+              </div>
             </>
           )}
           {plan && preview.patches && <ImportReport plan={plan} entries={preview.entries ?? []} patches={patches} />}

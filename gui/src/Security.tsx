@@ -186,6 +186,7 @@ export function Security({ site }: { site: string }) {
           <span className="hint">Every routed segment is a group; a named group takes part of it</span>
         </header>
         {segments.length === 0 && <p className="empty muted">No routed segment yet: route a segment on the Segments page first.</p>}
+        <div className="tablewrap">
         <table className="devices">
           <thead><tr><th>ID</th><th>Group</th><th>Members</th><th>Inside the group</th><th /></tr></thead>
           <tbody>
@@ -217,6 +218,7 @@ export function Security({ site }: { site: string }) {
             ))}
           </tbody>
         </table>
+        </div>
         {group && (
           <div className="form-row">
             <label htmlFor="g-name">Group name (in {segments.find((s) => s.segment === group.segment)?.name})

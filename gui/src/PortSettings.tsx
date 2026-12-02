@@ -87,12 +87,14 @@ export function PortSettingsManaged({ site, onChanged }: { site: string; onChang
             </p>
             {preview.changes.length > 0 && (
               <div className="table-wrap">
+                <div className="tablewrap">
                 <table className="dense">
                   <thead><tr><th>Switch</th><th>Port</th><th>On the switch</th></tr></thead>
                   <tbody>{preview.changes.map((c) => (
                     <tr key={`${c.device} ${c.port}`}><td>{c.device}</td><td className="mono">{c.port}</td><td>{describe(c.switch)}</td></tr>
                   ))}</tbody>
                 </table>
+                </div>
               </div>
             )}
             <div className="actions">

@@ -163,6 +163,7 @@ export function Services({
         container only: its BGP session, with import and export policies, is set in the routing intent.
       </p>
       {services.length > 0 && (
+        <div className="tablewrap">
         <table className="devices">
           <thead>
             <tr>
@@ -241,6 +242,7 @@ export function Services({
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {canOperate && (
       <form className="form-row" onSubmit={submit}>

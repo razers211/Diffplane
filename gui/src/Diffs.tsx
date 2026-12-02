@@ -62,6 +62,7 @@ export function DiffJobs({ site }: { site: string }) {
       {error && <p className="error">Could not load jobs: {error}</p>}
       {data && jobs.length === 0 && <p className="muted">No diff has been run yet.</p>}
       {jobs.length > 0 && (
+        <div className="tablewrap">
         <table className="devices" data-tour="check-list">
           <thead>
             <tr>
@@ -99,6 +100,7 @@ export function DiffJobs({ site }: { site: string }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

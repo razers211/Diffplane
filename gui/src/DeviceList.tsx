@@ -67,6 +67,7 @@ export function DeviceList({ site }: { site: string }) {
         {devices.loading && !devices.data && <p className="muted">Loading devices…</p>}
         {devices.data && all.length === 0 && <p className="muted">No devices{site ? ` in fabric "${site}"` : ""}.</p>}
         {rows.length > 0 && (
+          <div className="tablewrap">
           <table className="devices" data-tour="switch-list">
             <thead>
               <tr>
@@ -104,6 +105,7 @@ export function DeviceList({ site }: { site: string }) {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </section>
     </div>

@@ -74,6 +74,7 @@ export function Inventory() {
         </div>
       )}
       <div className="panel" data-tour="inventory-list">
+        <div className="tablewrap">
         <table>
           <thead>
             <tr><th>Serial</th><th>Model</th><th>MEth MAC</th><th /></tr>
@@ -107,6 +108,7 @@ export function Inventory() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
     </section>
   );

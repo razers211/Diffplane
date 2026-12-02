@@ -217,6 +217,7 @@ function Page({ site }: { site: string }) {
       <section className="panel" data-tour="protection-list">
         <header><h2>Protected ports</h2><span className="hint">every switch of {site}</span></header>
         {rows.length === 0 ? <p className="empty muted">No port protected yet.</p> : (
+          <div className="tablewrap">
           <table className="devices">
             <thead><tr><th>Switch</th><th>Port</th><th>Template</th><th /></tr></thead>
             <tbody>
@@ -229,6 +230,7 @@ function Page({ site }: { site: string }) {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
