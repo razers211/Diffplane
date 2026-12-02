@@ -119,6 +119,13 @@ and every Huawei golden unchanged:
    and the peer-link. On the vEOS-lab fabric all three pairs went Active with empty diffs and
    OSPF between the peers. The lab's virtual links must carry more than 9216 bytes: at 9000 the
    MLAG agents never finished connecting (full-size TCP segments were dropped).
+   *EVPN overlay built:* `router bgp <fabric ASN>` with the router ID, `no bgp default
+   ipv4-unicast`, iBGP to the fabric peers' Loopback0 (`update-source Loopback0`, `send-community
+   extended`, spines' leaves as `route-reflector-client`), activated in `address-family evpn`;
+   only peers in the loopback pool are owned. A VTEP's `interface Vxlan1` takes the shared VTEP
+   loopback on UDP 4789. On the vEOS-lab fabric every EVPN session came up (six per spine) with
+   empty diffs. `Vxlan1` is down with no VNI mapped; that it comes up with the first segment is
+   unverified (segments, next).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.

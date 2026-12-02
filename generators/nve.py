@@ -55,3 +55,21 @@ class Nve(PartialGenerator):
                 peer = loopback(related(self.storage, [peer_name])[peer_name], pip_loopback(device))
                 yield "pip-source", str(own.ip), "peer", str(peer.ip), "bypass"
                 yield "mac-address", device_value(device, "nve_mac", nve_mac(vtep.ip))
+
+    # EOS (forms seen in a vEOS-lab 4.33 config session, stored as typed): the VTEP is the
+    # loopback holding the pair's shared address; the pair needs no PIP or NVE MAC of its own.
+    def acl_arista(self, device: Any) -> str:
+        if not has_vtep(device):
+            return ""
+        return "\n".join([
+            "interface Vxlan1  %cant_delete=0",
+            "    vxlan source-interface ~",
+            "    vxlan udp-port ~",
+        ])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not has_vtep(device):
+            return
+        with self.block("interface", "Vxlan1"):
+            yield "vxlan source-interface", vtep_loopback(device)
+            yield "vxlan udp-port 4789"
