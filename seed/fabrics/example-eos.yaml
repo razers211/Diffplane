@@ -1,0 +1,62 @@
+# Example Arista fabric: 2 spines, 3 MLAG pairs (two leaf pairs, one border pair) on vEOS-lab.
+# Every leaf has its first uplink on Ethernet6 and its second on Ethernet5; each pair is cabled
+# on Ethernet7-8. EOS forms are unverified until the lab deploy (ROADMAP.md, Second vendor).
+fabric:
+  name: example-eos
+  vendor: arista
+  asn: 65020                  # fabric ASN: iBGP EVPN, spines are route reflectors
+  prefixes:
+    loopback: 10.60.0.0/24    # Loopback0 on every switch, /32 each
+    vtep: 10.60.1.0/24        # Loopback1 on leaves, one shared /32 per MLAG pair
+    p2p: 10.61.0.0/24         # spine-leaf links, one /30 each
+    mlag_bypass: 10.62.0.0/24 # /30 per MLAG pair on its peer-link VLAN
+    gateways: 10.160.0.0/16   # segment gateway subnets (/24 each by default)
+  mlag:
+    bypass_vlan: 4093         # VLAN over the peer-link: the pair's OSPF link
+  gateway_mac: 0000-5e00-0160
+
+services:
+  ntp_servers: [192.0.2.1, 192.0.2.2]   # placeholders (TEST-NET-1)
+  snmp:
+    location: example-eos-dc
+    contact: noc@example.com
+
+spines:
+  - name: eos-spine1
+    model: vEOS-lab
+  - name: eos-spine2
+    model: vEOS-lab
+
+leaf_pairs:
+  - leaves: [eos-leaf1, eos-leaf2]
+    model: vEOS-lab
+    role: leaf
+    peer_link:
+      trunk: 10
+      members: [Ethernet7, Ethernet8]
+  - leaves: [eos-leaf3, eos-leaf4]
+    model: vEOS-lab
+    role: leaf
+    peer_link:
+      trunk: 10
+      members: [Ethernet7, Ethernet8]
+  - leaves: [eos-border1, eos-border2]
+    model: vEOS-lab
+    role: border-leaf
+    peer_link:
+      trunk: 10
+      members: [Ethernet7, Ethernet8]
+
+links:
+  - {spine: eos-spine1, spine_port: Ethernet1, leaf: eos-leaf1, leaf_port: Ethernet6}
+  - {spine: eos-spine1, spine_port: Ethernet2, leaf: eos-leaf2, leaf_port: Ethernet6}
+  - {spine: eos-spine1, spine_port: Ethernet3, leaf: eos-leaf3, leaf_port: Ethernet6}
+  - {spine: eos-spine1, spine_port: Ethernet4, leaf: eos-leaf4, leaf_port: Ethernet6}
+  - {spine: eos-spine1, spine_port: Ethernet5, leaf: eos-border1, leaf_port: Ethernet6}
+  - {spine: eos-spine1, spine_port: Ethernet6, leaf: eos-border2, leaf_port: Ethernet6}
+  - {spine: eos-spine2, spine_port: Ethernet1, leaf: eos-leaf1, leaf_port: Ethernet5}
+  - {spine: eos-spine2, spine_port: Ethernet2, leaf: eos-leaf2, leaf_port: Ethernet5}
+  - {spine: eos-spine2, spine_port: Ethernet3, leaf: eos-leaf3, leaf_port: Ethernet5}
+  - {spine: eos-spine2, spine_port: Ethernet4, leaf: eos-leaf4, leaf_port: Ethernet5}
+  - {spine: eos-spine2, spine_port: Ethernet5, leaf: eos-border1, leaf_port: Ethernet5}
+  - {spine: eos-spine2, spine_port: Ethernet6, leaf: eos-border2, leaf_port: Ethernet5}

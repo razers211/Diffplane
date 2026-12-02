@@ -38,3 +38,26 @@ class FabricLinks(PartialGenerator):
                     yield "ip address unnumbered interface LoopBack0"
                 else:
                     yield "ip address", ip_with_mask(link.address)
+
+    # EOS (unverified until the lab deploy; forms seen in a vEOS-lab 4.33 config session, which
+    # stores them as `description`, `mtu`, `no switchport`, `ip address <ip>/<len>`). Unnumbered
+    # links come from an import only (Huawei), so an EOS link always has its address.
+    def acl_arista(self, device: Any) -> str:
+        return "\n".join(
+            f"interface {link.interface}\n"
+            "    description ~\n"
+            "    mtu *\n"
+            "    no switchport\n"
+            "    ip address ~"
+            for link in fabric_links(device)
+        )
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        for link in fabric_links(device):
+            if link.address is None:
+                continue
+            with self.block("interface", link.interface):
+                yield "description", description(device, link.interface, f"to {link.peer_device} {link.peer_interface}")
+                yield "mtu", FABRIC_MTU
+                yield "no switchport"
+                yield "ip address", link.address.with_prefixlen

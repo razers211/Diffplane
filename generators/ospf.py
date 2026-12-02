@@ -3,6 +3,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
 from generators.fabric import own_loopback, fabric_links, fabric_value, loopback, pip_layout
 from generators.loopbacks import owned_loopbacks
 from generators.ospf_auth import KEYCHAIN, ospf_auth
@@ -49,7 +50,7 @@ class Ospf(PartialGenerator):
             with self.block("area", AREA):
                 pass
         for name in owned_loopbacks(device):
-            if pip_layout(device) and name == "LoopBack1":
+            if pip_layout(device) and name == naming.loopback(naming.vendor_of(device), 1):
                 continue   # the PIP is reached over the M-LAG bypass only (imported fabrics)
             if loopback(device, name) is not None:
                 with self.block("interface", name):
@@ -64,3 +65,35 @@ class Ospf(PartialGenerator):
                     yield "ospf authentication-mode keychain", KEYCHAIN
                 if fabric_value(device, "link_ospf_bfd", True):
                     yield "ospf bfd enable"
+
+    # EOS (unverified until the lab deploy; forms seen in a vEOS-lab 4.33 config session): routing
+    # is off by default (`no ip routing`); interfaces join the area with `ip ospf area`, BFD per
+    # link with `ip ospf neighbor bfd`. EOS adds `max-lsa 12000` to the process by itself, so only
+    # the router ID is owned there.
+    def acl_arista(self, device: Any) -> str:
+        interfaces = owned_loopbacks(device) + [link.interface for link in fabric_links(device)]
+        return "\n".join(
+            [
+                "ip routing$",   # exactly: never `ip routing vrf <management VRF>`
+                f"router ospf {PROCESS}",
+                "    router-id ~",
+                *(f"interface {name}\n    ip ospf ~" for name in interfaces),
+            ]
+        )
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        router_id = own_loopback(device)
+        if router_id is None:
+            return
+        yield "ip routing"
+        with self.block("router ospf", PROCESS):
+            yield "router-id", str(router_id.ip)
+        for name in owned_loopbacks(device):
+            if loopback(device, name) is not None:
+                with self.block("interface", name):
+                    yield "ip ospf area", AREA
+        for link in fabric_links(device):
+            with self.block("interface", link.interface):
+                yield "ip ospf neighbor bfd"
+                yield "ip ospf network point-to-point"
+                yield "ip ospf area", AREA
