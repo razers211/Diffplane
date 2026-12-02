@@ -465,7 +465,7 @@ a.tile:hover { background: var(--surface-2); text-decoration: none; }
 .panel > header h2 { margin: 0; }
 .panel > header .hint { color: var(--muted); font-size: 13px; margin-left: auto; }
 .panel .empty { padding: 14px 16px; color: var(--muted); }
-.panel .tablewrap { overflow-x: auto; }
+.tablewrap { overflow-x: auto; }
 /* Overview layout A: the fabric map, and what needs you beside it. */
 .cols-map { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: start; }
 .cols-map .side { display: grid; gap: 24px; min-width: 0; }

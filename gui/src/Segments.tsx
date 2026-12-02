@@ -104,6 +104,7 @@ function FabricSegments({ site }: { site: string }) {
         {error && <p className="error">{error}</p>}
         {data && data.length === 0 && <p className="muted">No segments yet{canOperate ? ": start with New segment." : "."}</p>}
         {data && data.length > 0 && (
+          <div className="tablewrap">
           <table className="devices segments" data-tour="segments">
             <thead>
               <tr>
@@ -136,6 +137,7 @@ function FabricSegments({ site }: { site: string }) {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
@@ -421,6 +423,7 @@ function SegmentCard({
       {segment.attachments.length === 0 ? (
         <p className="muted">Not attached to any port.</p>
       ) : (
+        <div className="tablewrap">
         <table className="devices">
           <thead>
             <tr>
@@ -457,6 +460,7 @@ function SegmentCard({
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {canOperate && segment.fabric && <AttachForm segments={[segment]} site={segment.fabric} onDone={onDone} />}
       {error && <p className="error">{error}</p>}
