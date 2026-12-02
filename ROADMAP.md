@@ -101,6 +101,10 @@ and every Huawei golden unchanged:
 3. **Arista generators and goldens** for the first-version scope: underlay, EVPN with spines as
    route reflectors, MLAG pairs with a shared VTEP, segments (VLAN-to-VNI) on ports and
    port-channels, anycast gateways in one VRF per routed segment, NTP, SNMP, syslog.
+   The routing design is the Huawei one: OSPF area 0 on the fabric links with BFD, iBGP EVPN
+   in the one fabric ASN, spines as route reflectors (no per-switch ASN, no eBGP underlay). An
+   MLAG pair also peers in OSPF over a VLAN on its peer-link (the fabric's bypass VLAN) and
+   shares its VTEP on Loopback1.
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.
