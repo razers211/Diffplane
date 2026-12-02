@@ -177,6 +177,7 @@ export function Dci({ site }: { site: string }) {
               <button onClick={() => setForm({ name: link.name, split: link.split_group, sides: [sideForm(link.sides[0]), sideForm(link.sides[1])] })}>Edit</button>
               <button onClick={() => act(() => deleteDciLink(link.name), `DC link ${link.name} deleted.`)}>Delete</button>
             </header>
+            <div className="tablewrap">
             <table className="devices">
               <thead><tr><th>Border</th><th>Uplink</th><th>Address</th><th>Neighbour</th><th className="num">ASN</th><th>Deployed</th></tr></thead>
               <tbody>
@@ -196,9 +197,11 @@ export function Dci({ site }: { site: string }) {
                 }))}
               </tbody>
             </table>
+            </div>
             <h3>Stretched segments</h3>
             {link.segments.length === 0 && <p className="empty muted">None yet.</p>}
             {link.segments.length > 0 && (
+              <div className="tablewrap">
               <table className="devices">
                 <thead><tr><th>Segment</th>{link.sides.map((s) => <th key={s.fabric} className="num">VNI in {s.fabric}</th>)}<th className="num">DCI VNI</th><th /></tr></thead>
                 <tbody>
@@ -212,6 +215,7 @@ export function Dci({ site }: { site: string }) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
             <Stretch link={link} waitingFor={wait} act={act} onDone={() => view.reload()} />
           </section>

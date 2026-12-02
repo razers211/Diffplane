@@ -88,6 +88,7 @@ export function FabricSwitchLogin({ site, onSaved }: { site: string; onSaved: (t
         login. Accounts already on a switch are left alone. To reset a password, delete the account, deploy, and add it again.
       </p>
       {l.accounts.length > 0 && (
+        <div className="tablewrap">
         <table className="dense">
           <tbody>
             {l.accounts.map((a) => (
@@ -99,6 +100,7 @@ export function FabricSwitchLogin({ site, onSaved }: { site: string; onSaved: (t
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {canOperate && (
         <div className="form-row">

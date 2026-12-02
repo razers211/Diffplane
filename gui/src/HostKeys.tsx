@@ -13,6 +13,7 @@ const PORTS: ["22" | "830", string][] = [["22", "SSH (Annet)"], ["830", "NETCONF
 export function KeyRows({ keys }: { keys: KeyInfo[] }) {
   if (keys.length === 0) return <p className="faint small">none</p>;
   return (
+    <div className="tablewrap">
     <table className="devices keys">
       <tbody>
         {keys.map((k) => (
@@ -23,6 +24,7 @@ export function KeyRows({ keys }: { keys: KeyInfo[] }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 

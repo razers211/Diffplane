@@ -102,6 +102,7 @@ export function DeployJobs({ site }: { site: string }) {
       {error && <p className="error">Could not load deploys: {error}</p>}
       {data && jobs.length === 0 && <p className="muted">No deploy yet.</p>}
       {jobs.length > 0 && (
+        <div className="tablewrap">
         <table className="devices" data-tour="deploy-list">
           <thead>
             <tr>
@@ -151,10 +152,12 @@ export function DeployJobs({ site }: { site: string }) {
             })}
           </tbody>
         </table>
+        </div>
       )}
       {passwords.length > 0 && (
         <>
           <h2>SNMP password jobs</h2>
+          <div className="tablewrap">
           <table className="devices">
             <thead><tr><th>Job</th><th>Status</th><th>Switches</th><th>Requested</th><th>Approved by</th></tr></thead>
             <tbody>
@@ -169,6 +172,7 @@ export function DeployJobs({ site }: { site: string }) {
               ))}
             </tbody>
           </table>
+          </div>
         </>
       )}
     </section>
@@ -422,6 +426,7 @@ export function Audit() {
       </div>
       {error && <p className="error">{error}</p>}
       {rows.length > 0 && (
+        <div className="tablewrap">
         <table className="devices">
           <thead>
             <tr>
@@ -454,6 +459,7 @@ export function Audit() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {data && rows.length === 0 && <p className="muted">Nothing matches.</p>}
     </section>

@@ -120,6 +120,7 @@ export function Qos({ site }: { site: string }) {
           <h2>Queue plan</h2>
           <span className="hint">every port, leaves and spines · Huawei's default DSCP mapping</span>
         </header>
+        <div className="tablewrap">
         <table className="devices">
           <thead><tr><th className="num">Queue</th><th>Class</th><th>Traffic</th><th>Scheduling</th><th className="num">Weight</th></tr></thead>
           <tbody>
@@ -134,6 +135,7 @@ export function Qos({ site }: { site: string }) {
             ))}
           </tbody>
         </table>
+        </div>
         <p className="faint small">Strict-priority queues are served first; weighted queues share what is left by weight.</p>
       </section>
 
@@ -154,6 +156,7 @@ export function Qos({ site }: { site: string }) {
           <span className="hint">everything entering a port or trunk · an M-LAG trunk on both leaves</span>
         </header>
         {marked.length > 0 && (
+          <div className="tablewrap">
           <table className="devices">
             <thead><tr><th>Switch</th><th>Port</th><th>Mark</th><th /></tr></thead>
             <tbody>
@@ -167,6 +170,7 @@ export function Qos({ site }: { site: string }) {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         {canOperate && (
           <div className="form-row">

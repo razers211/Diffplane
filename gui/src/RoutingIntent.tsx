@@ -100,6 +100,7 @@ export function RoutingTargets({ site }: { site: string }) {
       {targets.error && <p className="error">Could not load targets: {targets.error}</p>}
       {doc.error && <p className="error">Could not load routing intent: {doc.error}</p>}
       {list.length > 0 && (
+        <div className="tablewrap">
         <table className="devices" data-tour="routing-targets">
           <thead>
             <tr>
@@ -139,6 +140,7 @@ export function RoutingTargets({ site }: { site: string }) {
             })}
           </tbody>
         </table>
+        </div>
       )}
     </section>
       <ImportTable site={site} reports={imports.data ?? []} devices={null} onDone={imports.reload} />
@@ -191,6 +193,7 @@ function ImportTable({
       </p>
       {rows.length === 0 && <p className="muted">No import has run since the orchestrator started.</p>}
       {rows.length > 0 && (
+        <div className="tablewrap">
         <table className="devices">
           <thead>
             <tr>
@@ -227,6 +230,7 @@ function ImportTable({
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {error && <p className="error">{error}</p>}
       </div>
@@ -387,6 +391,7 @@ function Section({ title, help, children }: { title: string; help?: string; chil
 function Rows({ head, rows }: { head: string[]; rows: { key: string; cells: ReactNode[]; remove?: () => void }[] }) {
   if (rows.length === 0) return <p className="muted">None.</p>;
   return (
+    <div className="tablewrap">
     <table className="devices">
       <thead>
         <tr>
@@ -415,6 +420,7 @@ function Rows({ head, rows }: { head: string[]; rows: { key: string; cells: Reac
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
