@@ -92,3 +92,67 @@ def test_eos_vlan_lists_are_written_as_the_switch_stores_them():
 
     assert eos_vlans([502, 500, 501, 600, 700, 701]) == "500-502,600,700-701"
     assert eos_vlans([5]) == "5"
+
+
+def _seeded_eos():
+    import asyncio
+
+    from seed.model import load
+    from tests.helpers import seed
+    from tests.seed.fake_netbox import FakeNetBox
+
+    nb = FakeNetBox()
+    asyncio.run(seed(nb, load(ROOT / "seed" / "fabrics" / "example-eos.yaml")))
+    return nb
+
+
+def test_routed_segments_never_touch_the_management_vrf():
+    """Arista switches own VRFs shaped <name>-<bd_id> only: MGMT stays out of every patch."""
+    from tests.generators.test_golden import eos_routing
+
+    device = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing)
+                  if d.hostname == "eos-leaf1")
+    lines = [line.strip() for line in patch_to(RUNNING, device).splitlines()]
+    assert "vrf instance web-500" in lines and "ip address virtual 10.160.0.1/24" in lines
+    assert not [line for line in lines if "MGMT" in line or "Management1" in line]
+
+
+def test_what_arista_does_not_build_yet_is_refused():
+    import asyncio
+
+    import pytest
+
+    from orchestrator import dhcp_relay, ipv6
+    from orchestrator.routing import Routing
+    from orchestrator.segments import SegmentError, Segments
+
+    nb = _seeded_eos()
+    asyncio.run(Segments(nb).create("example-eos", "web", 10500, 500))
+    routing = Routing(nb)
+    with pytest.raises(SegmentError, match="a firewall service is not built for Arista"):
+        asyncio.run(routing.set_routing("example-eos", 10500, True, firewall="FW"))
+    assert asyncio.run(routing.set_routing("example-eos", 10500, True))["routed"]
+    with pytest.raises(SegmentError, match="IPv6 on a segment is not built for Arista"):
+        asyncio.run(ipv6.set_ipv6(nb, "example-eos", 10500, True))
+    with pytest.raises(SegmentError, match="DHCP relay is not built for Arista"):
+        asyncio.run(dhcp_relay.set_relay(nb, "example-eos", 10500, [{"address": "192.0.2.10"}]))
+
+
+def test_an_arista_gateway_mac_is_never_a_vrrp_mac():
+    """EOS refuses a virtual router MAC in 00:00:5e:00:01/02:xx (vEOS-lab 4.33)."""
+    import asyncio
+
+    import pytest
+
+    from generators import naming
+    from orchestrator.fabric_ntp import set_gateway_mac
+    from orchestrator.segments import SegmentError
+
+    assert naming.gateway_mac_error(naming.ARISTA, "0000-5e00-0160")
+    assert naming.gateway_mac_error(naming.ARISTA, "0000-5e00-0260")
+    assert naming.gateway_mac_error(naming.ARISTA, "0200-0000-0160") is None
+    assert naming.gateway_mac_error(naming.HUAWEI, "0000-5e00-0160") is None
+    nb = _seeded_eos()
+    with pytest.raises(SegmentError, match="VRRP MAC"):
+        asyncio.run(set_gateway_mac(nb, "example-eos", "00:00:5e:00:01:60"))
+    assert asyncio.run(set_gateway_mac(nb, "example-eos", "02:00:00:00:01:61")) == "0200-0000-0161"

@@ -13,7 +13,7 @@ fabric:
     gateways: 10.160.0.0/16   # segment gateway subnets (/24 each by default)
   mlag:
     bypass_vlan: 4093         # VLAN over the peer-link: the pair's OSPF link
-  gateway_mac: 0000-5e00-0160
+  gateway_mac: 0200-0000-0160
 
 services:
   ntp_servers: [192.0.2.1, 192.0.2.2]   # placeholders (TEST-NET-1)

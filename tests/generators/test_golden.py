@@ -60,6 +60,16 @@ async def eos_segments(nb):
     await segments.attach("example-eos", "eos-leaf3", "Ethernet2", 10500, 500)
 
 
+async def eos_routing(nb):
+    """The Arista segments with web and db routed and peered (each its VRF and anycast gateway)."""
+    from orchestrator.routing import Routing
+
+    await eos_segments(nb)
+    routing = Routing(nb)
+    await routing.set_routing("example-eos", 10500, True)
+    await routing.set_routing("example-eos", 10501, True, peers=[10500])
+
+
 async def central_routing(nb):
     """A centralized fabric: web on a leaf trunk behind the firewall on the gateway pair,
     db on another leaf pair peered with web, no firewall."""
@@ -348,6 +358,10 @@ CASES = [
     ("example-eos-segments", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_segments)
     if device.hostname in ("eos-leaf1", "eos-leaf2", "eos-leaf3", "eos-spine1")
+] + [
+    ("example-eos-routed", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing)
+    if device.hostname in ("eos-leaf1", "eos-leaf3", "eos-border1", "eos-spine1")
 ] + [
     ("example-central-routed", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-central.yaml", prepare=central_routing)

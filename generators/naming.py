@@ -24,6 +24,17 @@ _FRONT_PANEL_RE = re.compile(r"\d{0,3}GE\d+/\d+/\d+|Ethernet\d+(?:/\d+){0,2}")
 _VIRTUAL_RE = re.compile(r"(?:LoopBack|Loopback|Vlanif|Vlan|Vbdif|Nve|Vxlan)\d+")
 
 
+def gateway_mac_error(vendor: str, mac: str) -> str | None:
+    """Why a vendor's switches refuse this gateway MAC (hhhh-hhhh-hhhh), or None.
+
+    EOS refuses a virtual router MAC in the VRRP range 00:00:5e:00:01/02:xx ("Virtual router MAC
+    address assigned as a VRRP MAC address not supported on this platform", vEOS-lab 4.33).
+    """
+    if vendor == ARISTA and mac.lower().startswith(("0000-5e00-01", "0000-5e00-02")):
+        return f"{mac} is a VRRP MAC (0000-5e00-01xx/02xx), which Arista switches refuse as a gateway MAC"
+    return None
+
+
 def vendor_of(device) -> str:
     """The switch's vendor, as Annet names it ("huawei" when it cannot tell)."""
     hw = getattr(device, "hw", None)

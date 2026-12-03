@@ -5,7 +5,12 @@ from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
 from generators.fabric import (own_loopback, MANAGED_VPN, centralized, in_segment, service_scheme, managed_vpn, has_overlay, local_services,
-                               routed_segments, tenant_vrfs)
+                               mlag_peer_name, routed_segments, tenant_vrfs)
+
+# A segment's VRF is <name>-<bd_id>, a shape no other VRF has (service names may not end in
+# -<digits>). Arista switches own VRFs of that shape only: the management VRF, whatever its
+# name, is never touched.
+SEGMENT_VRF = r"[A-Za-z][A-Za-z0-9_-]*-\d+"
 
 
 class TenantVrfs(PartialGenerator):
@@ -78,3 +83,44 @@ class TenantVrfs(PartialGenerator):
                 if six:   # as a segment's
                     with self.block("ipv6-family"):
                         yield "route-distinguisher", rd
+
+    # Arista EOS: a VRF per routed segment with its L3 VNI on Vxlan1 and its EVPN routes in BGP
+    # (RD <Loopback0>:<bd_id>, the L3 route target both ways, peered segments' imported, connected
+    # routes redistributed). Symmetric fabrics only; services, IPv6 and relay are refused by the API.
+    # An MLAG pair's shared VTEP advertises the pair's system MAC as router MAC, so routed traffic
+    # sent to the VTEP is accepted by either switch.
+    def acl_arista(self, device: Any) -> str:
+        if not has_overlay(device):
+            return ""
+        return "\n".join([f"vrf instance */{SEGMENT_VRF}/", "    ~ %global",
+                          f"ip routing vrf */{SEGMENT_VRF}/",
+                          "interface Vxlan1", "    vxlan vrf ~", "    vxlan virtual-router ~",
+                          "router bgp */\\d+/ %cant_delete=1", f"    vrf */{SEGMENT_VRF}/", "        ~ %global"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not has_overlay(device):
+            return
+        segments = tenant_vrfs(device)
+        if not segments:
+            return
+        router_id = own_loopback(device).ip
+        asn = fabric_asn(device)
+        routed = routed_segments(device)
+        for segment in segments:
+            yield "vrf instance", segment.vrf
+        for segment in segments:
+            yield "ip routing vrf", segment.vrf
+        with self.block("interface", "Vxlan1"):
+            if mlag_peer_name(device) is not None:
+                yield "vxlan virtual-router encapsulation mac-address mlag-system-id"
+            for segment in segments:
+                yield "vxlan vrf", segment.vrf, "vni", segment.l3_vni
+        with self.block("router bgp", asn):
+            for segment in segments:
+                imports = {segment.l3_vni} | {routed[p].l3_vni for p in segment.peers if p in routed}
+                with self.block("vrf", segment.vrf):
+                    yield "rd", f"{router_id}:{segment.bd_id}"
+                    for vni in sorted(imports):
+                        yield "route-target import evpn", f"{asn}:{vni}"
+                    yield "route-target export evpn", segment.l3_rt(asn)
+                    yield "redistribute connected"

@@ -13,7 +13,7 @@ service's VRF = {"address": the Vlanif's, "next_hop": the firewall's or ISP rout
 
 import ipaddress
 
-from orchestrator.segments import SegmentError, _cf, _ref_id, display_name
+from orchestrator.segments import SegmentError, _cf, _ref_id, display_name, refuse_on_arista
 
 POOL = "IPv6 gateways"            # "<fabric name> IPv6 gateways"
 RELAY = "IPv6 relay loopbacks"    # its first /64: "<fabric name> IPv6 relay loopbacks"
@@ -145,6 +145,8 @@ async def set_ipv6(nb, fabric: str, vni: int, enabled: bool, hosts: str = "slaac
     from orchestrator import dhcp_relay
     from orchestrator.segments import Segments
 
+    if enabled:
+        await refuse_on_arista(nb, fabric, "IPv6 on a segment")
     segments = Segments(nb)
     site = await segments._site(fabric)
     l2vpns = {l["identifier"]: l for l in await segments._l2vpns(site)}

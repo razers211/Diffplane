@@ -9,6 +9,7 @@ import asyncio
 import ipaddress
 import re
 
+from generators import naming
 from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
 from orchestrator.segments import SegmentError
@@ -84,6 +85,10 @@ async def set_gateway_mac(nb: NetBoxClient, site: str, mac: str) -> str:
         raise SegmentError("gateway MAC: 12 hex digits, e.g. 0000-5e00-0101")
     if int(mac[:2], 16) & 1:
         raise SegmentError("gateway MAC: a multicast MAC cannot be a gateway (first byte must be even)")
+    context = await documents.find(nb, f"fabric-{site}")
+    vendor = (((context or {}).get("data") or {}).get("fabric") or {}).get("vendor") or naming.HUAWEI
+    if (error := naming.gateway_mac_error(vendor, mac)) is not None:
+        raise SegmentError(f"gateway MAC: {error}")
     await _update_fabric(nb, site, {"gateway_mac": mac}, drop=("gateway_mac",))
     return mac
 
