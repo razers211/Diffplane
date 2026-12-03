@@ -97,7 +97,7 @@ and every Huawei golden unchanged:
    *Built:* `fabric.vendor` in the fabric YAML and New fabric (absent means Huawei), the
    manufacturer of each model's NetBox device type follows it (Annet's breed comes from it), a
    fabric refuses another vendor's models, vEOS-lab's ports assumed `Ethernet1-8` until read, and
-   deploys and upgrades to Arista switches refused until step 5.
+   upgrades of Arista switches refused (deploys: step 5).
 3. **Arista generators and goldens** for the first-version scope: underlay, EVPN with spines as
    route reflectors, MLAG pairs with a shared VTEP, segments (VLAN-to-VNI) on ports and
    port-channels, anycast gateways in one VRF per routed segment, NTP, SNMP, syslog.
@@ -167,6 +167,13 @@ and every Huawei golden unchanged:
    (placeholder servers).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
+   *Built, not yet deployed from the platform:* Annet's EOS deploy (`configure session`, `commit`,
+   `write memory`) on approval as for Huawei. Until the collector (step 6) a switch is verified by
+   an empty diff and its links read over SSH (`show interfaces status | json`, through gnetcli and
+   the pinned key) before and after, so a fabric link that was up and went down fails it; the
+   `write memory` is its save. Host keys are pinned on port 22 alone (EOS has no NETCONF here) and
+   the collector leaves Arista switches alone, so they have no health score, alerts or traffic yet.
+   Upgrades stay Huawei only.
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.
 7. **EVE-NG lab** (2 spines, 2 MLAG pairs, 2 hosts on vEOS-lab): each form checked on the console,
    then deploys and removals with an empty diff, and traffic between the pairs.

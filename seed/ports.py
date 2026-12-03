@@ -10,7 +10,7 @@ a switch of the model has been read.
 
 import re
 
-from seed.model import interface_type
+from seed import model as seed_model   # the module, not the name: seed.model imports generators, which import this
 
 # Annet's vendor names (generators/naming.py), spelled out: importing generators here is circular.
 HUAWEI, ARISTA = "huawei", "arista"
@@ -55,7 +55,7 @@ def layout(model: str | None) -> dict[str, str]:
     if model in LEARNED:
         return LEARNED[model]
     copper = _BOOTSTRAP_COPPER.get(model or "", set())
-    return {p: "10gbase-t" if p in copper else interface_type(p) for p in BOOTSTRAP.get(model or "", [])}
+    return {p: "10gbase-t" if p in copper else seed_model.interface_type(p) for p in BOOTSTRAP.get(model or "", [])}
 
 
 def ports_of(model: str | None) -> list[str]:

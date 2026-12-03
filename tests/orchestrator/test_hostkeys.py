@@ -309,3 +309,35 @@ def test_pinning_from_the_api_needs_the_approver_role(monkeypatch):
         app.dependency_overrides.pop(get_netbox, None)
         app.dependency_overrides.pop(get_accounts, None)
     assert [a for _, a, _ in accounts.events] == ["hostkey.pin", "hostkey.forget"]
+
+
+def arista_netbox():
+    from pathlib import Path
+
+    import yaml
+
+    from seed.model import parse
+    from tests.orchestrator.test_deploys import FakeNetBox, seed
+
+    nb = FakeNetBox()
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "example-arista.yaml"
+    run(seed(nb, parse(yaml.safe_load(fixture.read_text())), active={"eos-leaf1": "172.24.5.11/24"}))
+    return nb
+
+
+def test_an_arista_switch_is_pinned_on_ssh_alone():
+    """EOS is reached over SSH only: port 830 is never fetched, so it is never required."""
+    nb = arista_netbox()
+    key = rsa_key()
+    asked = []
+
+    def fetch(host, port):
+        asked.append(port)
+        return hostkeys.Offer([key], ["rsa-sha2-512"])
+
+    shown = run(hostkeys.offer(nb, "eos-leaf1", fetch=fetch))
+    assert list(shown["offered"]) == ["22"] and shown["same_on_both_ports"]
+    run(hostkeys.pin_approved(nb, "eos-leaf1", [key], fetch=fetch))
+    assert hostkeys.pins(device(nb, "eos-leaf1")) == {22: [key], 830: []}
+    assert set(asked) == {22}
+    assert run(hostkeys.offer(nb, "eos-leaf1", fetch=fetch))["unchanged"] is True

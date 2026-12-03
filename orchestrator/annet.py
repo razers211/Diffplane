@@ -117,7 +117,7 @@ class AnnetRunner:
                 raise AnnetError(f"{exc}\n\nlast lines of the deploy transcript:\n{transcript}") from exc
             raise
 
-    async def commands(self, device: str, ip: str, steps: list) -> list[str]:
+    async def commands(self, device: str, ip: str, steps: list, kind: str = "huawei") -> list[str]:
         """Send switch commands outside a config patch (orchestrator/switch_cli.py) through a gnetcli
         server of their own, so under the same bound and host-key check as Annet's runs."""
         from orchestrator import switch_cli
@@ -125,7 +125,7 @@ class AnnetRunner:
         await self._connecting(device)
         async with self._gnetcli:
             with measure("switch-cli"):
-                return await switch_cli.run(device, ip, steps)
+                return await switch_cli.run(device, ip, steps, kind=kind)
 
     async def trial(self, device: str, ip: str, patch: str, check, hide: tuple[str, ...]) -> None:
         """The patch under `commit trial`: reverts by itself unless `check` finds both logins work.

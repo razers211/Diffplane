@@ -322,3 +322,14 @@ def test_the_collector_takes_the_login_set_in_the_gui(tmp_path):
     assert shared_login(str(tmp_path)) == ("reader", "s3cret-pw")
     (tmp_path / "collector.json").write_text('{"login": null, "password": null}')
     assert shared_login(str(tmp_path)) is None
+
+
+def test_an_arista_switch_is_not_polled_over_netconf():
+    """No NETCONF on Arista: the collector leaves it alone (no failure recorded) until gNMI."""
+    from orchestrator import hostkeys
+    from tests.orchestrator.test_hostkeys import arista_netbox, rsa_key
+
+    nb = arista_netbox()
+    found = asyncio.run(nb.find_one("dcim/devices", name="eos-leaf1"))
+    asyncio.run(nb.update("dcim/devices", found["id"], {"custom_fields": {hostkeys.FIELD: {"22": [rsa_key()]}}}))
+    assert "eos-leaf1" not in asyncio.run(main.active_devices(nb))
