@@ -35,6 +35,15 @@ FIELD = "ssh_host_keys"
 SSH_PORT = 22         # gnetcli (annet fetch and deploy)
 NETCONF_PORT = 830    # collector
 PORTS = (SSH_PORT, NETCONF_PORT)
+
+
+def ports_of(device: dict) -> tuple[int, ...]:
+    """The ports pinned for a switch: an Arista switch is reached over SSH only (no NETCONF)."""
+    from generators import naming
+    from seed import ports
+
+    model = (device.get("device_type") or {}).get("model")
+    return PORTS if ports.vendor_of_model(model) == naming.HUAWEI else (SSH_PORT,)
 # Host key algorithm -> the key it is signed with. The three RSA algorithms share one key.
 FETCHABLE = {
     "ssh-ed25519": "ssh-ed25519",
@@ -272,7 +281,7 @@ def describe(pinned: dict[int, list[str]]) -> str:
         name = "SSH" if port == SSH_PORT else "NETCONF"
         lines.append(f"  port {port} ({name}):")
         lines += [f"    {key.split()[0]:<22} {fingerprint(key)}" for key in pinned.get(port) or []] or ["    (none)"]
-    if set(pinned.get(SSH_PORT) or []) != set(pinned.get(NETCONF_PORT) or []):
+    if pinned.get(NETCONF_PORT) and set(pinned.get(SSH_PORT) or []) != set(pinned[NETCONF_PORT]):
         lines.append("  note: ports 22 and 830 present different keys")
     return "\n".join(lines)
 
@@ -291,7 +300,7 @@ async def _fetch_all(device: dict, fetch) -> dict[int, Offer]:
     if ip is None:
         raise HostKeyError(f"{device['name']} has no management address: activate it first")
     fetch = fetch or fetch_keys   # looked up at call time (tests replace it)
-    return {port: await asyncio.to_thread(fetch, ip, port) for port in PORTS}
+    return {port: await asyncio.to_thread(fetch, ip, port) for port in ports_of(device)}
 
 
 async def offer(netbox, name: str, fetch=None) -> dict:
@@ -299,15 +308,15 @@ async def offer(netbox, name: str, fetch=None) -> dict:
     device = await _device(netbox, name)
     offers = await _fetch_all(device, fetch)
     fetched = {port: sorted(o.keys) for port, o in offers.items()}
-    plan_pin(fetched, [])   # refuses a port that offers no key
+    plan_pin(fetched, [], tuple(fetched))   # refuses a port that offers no key
     current = pins(device)
     return {
         "device": name,
         "address": address(device),
         "offered": {str(port): [key_info(k) for k in keys] for port, keys in fetched.items()},
         "pinned": {str(port): [key_info(k) for k in keys] for port, keys in current.items()},
-        "unchanged": current == fetched,
-        "same_on_both_ports": set(fetched[SSH_PORT]) == set(fetched[NETCONF_PORT]),
+        "unchanged": {port: current[port] for port in fetched} == fetched,
+        "same_on_both_ports": set(fetched[SSH_PORT]) == set(fetched.get(NETCONF_PORT, fetched[SSH_PORT])),
         "unsupported": {str(port): o.unsupported for port, o in offers.items() if o.unsupported},
     }
 
@@ -320,11 +329,11 @@ async def pin_approved(netbox, name: str, keys: list[str], fetch=None) -> dict:
         raise HostKeyError("no keys approved")
     offers = await _fetch_all(device, fetch)
     fetched = {port: o.keys for port, o in offers.items()}
-    new = plan_pin(fetched, given)   # refuses keys the switch offers that were not approved
+    new = plan_pin(fetched, given, tuple(fetched))   # refuses keys the switch offers that were not approved
     offered = sorted({k for v in new.values() for k in v})
     if offered != given:
         raise HostKeyError("the switch no longer offers the keys you approved; fetch them again")
-    await netbox.update("dcim/devices", device["id"], {"custom_fields": {FIELD: {str(port): new[port] for port in PORTS}}})
+    await netbox.update("dcim/devices", device["id"], {"custom_fields": {FIELD: {str(port): new[port] for port in new}}})
     return {"device": name, "address": address(device), "fingerprints": [fingerprint(k) for k in offered]}
 
 
@@ -387,12 +396,12 @@ async def command(netbox, action: str, name: str, keys: list[str], confirm=input
     if ip is None:
         raise HostKeyError(f"{name} has no management address (primary IP) in NetBox")
     given = [parse_key(k) for k in keys]
-    offers = {port: await asyncio.to_thread(fetch, ip, port) for port in PORTS}
+    offers = {port: await asyncio.to_thread(fetch, ip, port) for port in ports_of(device)}
     for port, offer in offers.items():
         print(f"port {port} lists host key algorithms: {', '.join(offer.algorithms) or '(none)'}")
         if offer.unsupported:
             print(f"  warning: cannot read {', '.join(offer.unsupported)}; those are not pinned")
-    new = plan_pin({port: offer.keys for port, offer in offers.items()}, given)
+    new = plan_pin({port: offer.keys for port, offer in offers.items()}, given, tuple(offers))
     print(f"{name} ({ip}) offers:")
     print(describe(new))
     if any(current.values()):
@@ -408,7 +417,7 @@ async def command(netbox, action: str, name: str, keys: list[str], confirm=input
         print("not pinned")
         return 1
     await netbox.update("dcim/devices", device["id"],
-                        {"custom_fields": {FIELD: {str(port): new[port] for port in PORTS}}})
+                        {"custom_fields": {FIELD: {str(port): new[port] for port in new}}})
     await audit("hostkey.pin", f"{name} {ip} " + " ".join(sorted({fingerprint(k) for v in new.values() for k in v})))
     print(f"{name}: pinned")
     return 0

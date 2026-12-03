@@ -56,7 +56,7 @@ def check_output(step: Step, output: str) -> None:
         raise SwitchCliError(f"{shown}: the switch did not answer {step.expect!r}")
 
 
-async def run(device: str, ip: str, steps: list, abort: Step | None = None) -> list[str]:
+async def run(device: str, ip: str, steps: list, abort: Step | None = None, kind: str = "huawei") -> list[str]:
     """Send the steps in one session and return each one's output. Stops at the first failure.
 
     A step may be an async check, which runs while the session stays open and returns what is
@@ -66,7 +66,7 @@ async def run(device: str, ip: str, steps: list, abort: Step | None = None) -> l
     from gnetclisdk.starter import GnetcliStarter
 
     conf = AppSettings()   # the same GNETCLI_* environment Annet's gnetcli adapter reads
-    params = HostParams(device="huawei", ip=ip, credentials=conf.make_dev_credentials())
+    params = HostParams(device=kind, ip=ip, credentials=conf.make_dev_credentials())   # gnetcli's device type
     outputs = []
     # A free port of its own, as Annet's runs (deploy/annet/context.yml): runs may overlap.
     async with GnetcliStarter(conf.server_path, replace(conf.server_conf, port="127.0.0.1:0")) as url:

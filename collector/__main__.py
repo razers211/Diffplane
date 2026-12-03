@@ -152,6 +152,8 @@ async def active_devices(netbox: NetBoxClient) -> dict[str, Target | None]:
     for d in devices:
         if not d.get("primary_ip4"):
             continue
+        if hostkeys.ports_of(d) == (hostkeys.SSH_PORT,):   # shortcut: no NETCONF on Arista; gNMI comes with ROADMAP's Arista step 6
+            continue
         check = hostkeys.netconf_check(d)
         pins = tuple(sorted(hostkeys.pins(d)[hostkeys.NETCONF_PORT]))
         found[d["name"]] = Target(hostkeys.address(d), pins, check) if check else None
