@@ -57,6 +57,35 @@ class Gateways(PartialGenerator):
                 yield from _relay(device, segment)
 
 
+    # Arista EOS: an anycast SVI per routed segment attached here, in the segment's VRF, with the
+    # fabric's gateway MAC as the virtual router MAC (stored as 02:00:00:00:01:60). Owns every
+    # VLAN interface but the MLAG peer VLAN's (MlagBypass's).
+    def acl_arista(self, device: Any) -> str:
+        from generators.mlag_bypass import bypass_vlan
+
+        if not has_overlay(device):
+            return ""
+        keep = f"(?!{bypass}$)" if (bypass := bypass_vlan(device)) is not None else ""
+        return "\n".join(["ip virtual-router mac-address ~",
+                          f"interface */Vlan{keep}\\d+/  %cant_delete=0", "    ~ %global"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not has_overlay(device):
+            return
+        segments = gateway_segments(device)
+        if not segments:
+            return
+        mac = (device.config_context or {}).get("fabric", {}).get("gateway_mac")
+        if not mac:
+            raise MissingGatewayMac(f"{device.name}: fabric.gateway_mac is not set in the fabric YAML")
+        digits = mac.replace("-", "").lower()
+        yield "ip virtual-router mac-address", ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+        for segment in segments:
+            with self.block("interface", f"Vlan{segment.bd_id}"):
+                yield "vrf", segment.vrf
+                yield "ip address virtual", segment.gateway.with_prefixlen
+
+
 def _ipv6(device: Any, segment) -> Iterator[str | tuple[str, ...]]:
     """The IPv6 anycast gateway (::1 of the segment's /64) next to the IPv4 one, and how its
     hosts get addresses: router advertisements (halted by default on V300) for SLAAC and DHCPv6,

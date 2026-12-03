@@ -133,7 +133,25 @@ and every Huawei golden unchanged:
    a trunk allowing their VLANs (written as EOS does, `500-502`), the untagged one as native VLAN.
    Every VLAN but the MLAG peer VLAN and the switchport lines of every server port are owned.
    On the vEOS-lab fabric the diffs were empty, `Vxlan1` came up and the two pairs sharing a
-   segment flood it to each other's VTEP; MAC learning between hosts is unverified (no hosts).
+   segment flood it to each other's VTEP. Two hosts, each dual-homed by LACP to an MLAG pair's
+   server Port-Channel in one segment, ping each other, and each pair learns the other's host by
+   EVPN behind the other pair's shared VTEP.
+   *Gateways built (symmetric fabrics):* a routed segment gets `vrf instance <name>-<bd>` and
+   `ip routing vrf` where it has a gateway or a VRF (a border leaf has every routed segment's VRF,
+   with no VLAN), its L3 VNI on `Vxlan1` (`vxlan vrf <vrf> vni <L3 VNI>`), and in BGP `vrf <vrf>`
+   with `rd <Loopback0>:<bd>`, `route-target import evpn` of its own and its peered segments' L3
+   route targets, `route-target export evpn` of its own and `redistribute connected`; the
+   leaf where it is attached gets `interface Vlan<bd>` with `vrf` and `ip address virtual
+   <gateway>/<len>`, and the fabric's gateway MAC as `ip virtual-router mac-address` (stored with
+   colons). An MLAG pair's `Vxlan1` adds `vxlan virtual-router encapsulation mac-address
+   mlag-system-id`, so both switches advertise the pair's system MAC as router MAC. EOS refuses
+   a gateway MAC in the VRRP range (`0000-5e00-01xx`, `-02xx`), so Arista fabrics refuse one too.
+   Only VRFs shaped `<name>-<bd>` are owned, so the management VRF is never touched, and every
+   VLAN interface but the MLAG peer VLAN's. Not built for Arista yet, and refused by the API:
+   gateways in a centralized fabric, firewall services, IPv6 and DHCP relay. On the vEOS-lab
+   fabric two routed, peered segments with a host each, on two different pairs, ping each other
+   through both anycast gateways over the L3 VNI; unrouting one segment removed its VRF, SVI,
+   L3 VNI and BGP VRF, and every diff was empty after each step.
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.

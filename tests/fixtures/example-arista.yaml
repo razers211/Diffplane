@@ -11,7 +11,7 @@ fabric:
     gateways: 10.150.0.0/16
   mlag:
     bypass_vlan: 4093
-  gateway_mac: 0000-5e00-0150
+  gateway_mac: 0200-0000-0150
 
 services:
   ntp_servers: []

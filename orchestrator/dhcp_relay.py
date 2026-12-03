@@ -13,7 +13,7 @@ on each gateway leaf with one /32 from the fabric's `relay loopbacks` pool.
 import ipaddress
 
 from orchestrator import documents
-from orchestrator.segments import SegmentError, _cf, _ref_id, display_name
+from orchestrator.segments import SegmentError, _cf, _ref_id, display_name, refuse_on_arista
 
 MAX_SERVERS = 8
 FIRST, LAST = 2, 1023          # LoopBack0 and 1 are the switch's own and its VTEP; V300 offers 0-1023
@@ -98,6 +98,8 @@ async def set_relay(nb, fabric: str, vni: int, servers: list[dict]) -> dict:
     """Relay a routed segment's DHCP to `servers` (empty: relay off)."""
     from orchestrator.segments import Segments
 
+    if servers:
+        await refuse_on_arista(nb, fabric, "DHCP relay")
     segments = Segments(nb)
     site = await segments._site(fabric)
     l2vpns = {l["identifier"]: l for l in await segments._l2vpns(site)}

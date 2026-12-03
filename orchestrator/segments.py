@@ -41,6 +41,12 @@ class SegmentError(Exception):
     pass
 
 
+async def refuse_on_arista(nb, fabric: str, what: str) -> None:
+    """Refuse what the Arista generators do not build yet, rather than accept intent no switch gets."""
+    if _vendor(await documents.find(nb, f"fabric-{fabric}")) == "arista":
+        raise SegmentError(f"{fabric} is an Arista fabric: {what} is not built for Arista switches yet")
+
+
 @dataclass(frozen=True)
 class Attachment:
     device: str

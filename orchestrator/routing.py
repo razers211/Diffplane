@@ -27,7 +27,7 @@ import re
 from generators.fabric import segment_vpn, v6
 from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError, Segments, _cf, _ref_id, display_name, name_error
+from orchestrator.segments import SegmentError, Segments, _cf, _ref_id, display_name, name_error, refuse_on_arista
 
 KINDS = ("firewall", "isp")
 SERVICE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,30}")
@@ -413,6 +413,15 @@ class Routing:
 
         if (error := name_error(display_name(segment), _cf(segment, "bd_id"))) is not None:
             raise SegmentError(f"rename the segment before routing it: {error}")
+        context = await documents.find(self.nb, f"fabric-{fabric}")
+        settings = ((context or {}).get("data") or {}).get("fabric") or {}
+        if settings.get("vendor") == "arista":
+            if settings.get("architecture") == "centralized":
+                await refuse_on_arista(self.nb, fabric, "routing in a centralized fabric")
+            if firewall == "default":   # no firewall service on Arista yet: route without one
+                firewall = None
+            elif firewall is not None:
+                await refuse_on_arista(self.nb, fabric, "a firewall service")
         # Only firewall services carry segments' default routes; ISP access is decided later.
         everyone = await self.services(fabric)
         services = [s["name"] for s in everyone if s["kind"] == "firewall"]

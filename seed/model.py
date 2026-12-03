@@ -284,6 +284,8 @@ def _validate(fabric: Fabric, settings_only: bool = False) -> None:
         raise FabricError(f"fabric.gateway_mac must look like 0000-5e00-0101, got {mac!r}")
     if mac is not None and int(str(mac)[:2], 16) & 1:
         raise FabricError(f"fabric.gateway_mac {mac} is a multicast address")
+    if mac is not None and (error := naming.gateway_mac_error(fabric.vendor, str(mac))):
+        raise FabricError(f"fabric.gateway_mac: {error}")
     names = list(pools)
     for i, a in enumerate(names):
         for b in names[i + 1:]:
