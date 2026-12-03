@@ -48,11 +48,18 @@ def leaf1():
                 if d.hostname == "eos-leaf1")
 
 
+def _manages_management(lines: list[str]) -> list[str]:
+    """Patch lines that would change the management VRF or port (NTP, SNMP and syslog only name
+    the VRF as their path)."""
+    return [line for line in lines if line.removeprefix("no ").startswith(
+        ("vrf instance MGMT", "ip routing vrf MGMT", "ip route vrf MGMT", "interface Management", "management "))]
+
+
 def test_the_underlay_patch_never_touches_the_management_vrf():
     patch = patch_to(RUNNING, leaf1())
     lines = [line.strip() for line in patch.splitlines()]
     assert "ip routing" in lines and "router ospf 1" in lines
-    assert not [line for line in lines if "MGMT" in line or "Management1" in line or "username" in line]
+    assert not _manages_management(lines) and not [line for line in lines if "username" in line]
 
 
 def test_eos_own_ospf_defaults_are_left_alone():
@@ -114,7 +121,7 @@ def test_routed_segments_never_touch_the_management_vrf():
                   if d.hostname == "eos-leaf1")
     lines = [line.strip() for line in patch_to(RUNNING, device).splitlines()]
     assert "vrf instance web-500" in lines and "ip address virtual 10.160.0.1/24" in lines
-    assert not [line for line in lines if "MGMT" in line or "Management1" in line]
+    assert not _manages_management(lines)
 
 
 def test_what_arista_does_not_build_yet_is_refused():
@@ -156,3 +163,54 @@ def test_an_arista_gateway_mac_is_never_a_vrrp_mac():
     with pytest.raises(SegmentError, match="VRRP MAC"):
         asyncio.run(set_gateway_mac(nb, "example-eos", "00:00:5e:00:01:60"))
     assert asyncio.run(set_gateway_mac(nb, "example-eos", "02:00:00:00:01:61")) == "0200-0000-0161"
+
+
+async def _syslog_on(nb):
+    from orchestrator.fabric_ntp import set_syslog
+
+    await set_syslog(nb, "example-eos", True, "192.0.2.50", 5514)
+
+
+def test_ntp_snmp_and_syslog_go_through_the_management_vrf(monkeypatch):
+    """Only referenced: the VRF is the fabric's management_vrf (MGMT by default), never managed."""
+    monkeypatch.setenv("SNMP_COMMUNITY", "example-ro")
+    device = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=_syslog_on)
+                  if d.hostname == "eos-leaf1")
+    lines = [line.strip() for line in patch_to(RUNNING, device).splitlines()]
+    for line in ("ntp server vrf MGMT 192.0.2.1", "snmp-server location example-eos-dc",
+                 "snmp-server community example-ro ro", "snmp-server vrf MGMT",
+                 "logging trap warnings", "logging vrf MGMT host 192.0.2.50 5514"):
+        assert line in lines, line
+    assert not [line for line in lines if line.startswith(("vrf instance MGMT", "no vrf", "interface Management"))]
+
+
+def test_an_arista_management_vrf_is_never_a_segment_vrf():
+    import pytest
+    import yaml
+
+    from seed.model import FabricError, parse
+
+    data = yaml.safe_load((ROOT / "seed" / "fabrics" / "example-eos.yaml").read_text())
+    assert parse(data).services.config_context()["fabric"]["management_vrf"] == "MGMT"
+    data["fabric"]["management_vrf"] = "oob"
+    assert parse(data).services.config_context()["fabric"]["management_vrf"] == "oob"
+    data["fabric"]["management_vrf"] = "oob-7"
+    with pytest.raises(FabricError, match="segment VRF's shape"):
+        parse(data)
+    huawei = yaml.safe_load((ROOT / "seed" / "fabrics" / "example.yaml").read_text())
+    huawei["fabric"]["management_vrf"] = "MGMT"
+    with pytest.raises(FabricError, match="for Arista fabrics"):
+        parse(huawei)
+
+
+def test_snmpv3_is_refused_on_arista():
+    import asyncio
+
+    import pytest
+
+    from orchestrator import snmp_access
+    from orchestrator.segments import SegmentError
+
+    nb = _seeded_eos()
+    with pytest.raises(SegmentError, match="SNMPv3 is not built for Arista"):
+        asyncio.run(snmp_access.set_reader(nb, "example-eos", "nms"))

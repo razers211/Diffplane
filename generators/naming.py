@@ -24,6 +24,20 @@ _FRONT_PANEL_RE = re.compile(r"\d{0,3}GE\d+/\d+/\d+|Ethernet\d+(?:/\d+){0,2}")
 _VIRTUAL_RE = re.compile(r"(?:LoopBack|Loopback|Vlanif|Vlan|Vbdif|Nve|Vxlan)\d+")
 
 
+ARISTA_MANAGEMENT_VRF = "MGMT"   # a fabric's default; set per fabric (fabric.management_vrf)
+# A routed segment's VRF is <name>-<bd_id> (generators.tenant_vrfs.SEGMENT_VRF owns that shape).
+SEGMENT_VRF_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*-\d+")
+
+
+def management_vrf_error(name: str) -> str | None:
+    """Why a name cannot be an Arista fabric's management VRF, or None."""
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,99}", name):
+        return "a VRF name starts with a letter and holds letters, digits, '_' and '-'"
+    if SEGMENT_VRF_RE.fullmatch(name):
+        return f"{name} has a segment VRF's shape (<name>-<digits>), which the platform owns"
+    return None
+
+
 def gateway_mac_error(vendor: str, mac: str) -> str | None:
     """Why a vendor's switches refuse this gateway MAC (hhhh-hhhh-hhhh), or None.
 
