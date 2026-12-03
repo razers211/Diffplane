@@ -61,3 +61,34 @@ def test_eos_own_ospf_defaults_are_left_alone():
     applied = RUNNING.replace("no ip routing\n", "ip routing\n").replace(
         "end\n", "router ospf 1\n   router-id 10.60.0.3\n   max-lsa 12000\n!\nend\n")
     assert "max-lsa" not in patch_to(applied, device)
+
+
+def test_an_arista_segment_is_its_vlan_on_every_port():
+    """EOS is VLAN-based: the bridge-domain ID is the segment's VLAN (1-4094), and a port carries it
+    with that tag or untagged, never another."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator.segments import SegmentError, Segments
+    from seed.model import load
+    from tests.seed.fake_netbox import FakeNetBox
+    from tests.helpers import seed
+
+    nb = FakeNetBox()
+    asyncio.run(seed(nb, load(ROOT / "seed" / "fabrics" / "example-eos.yaml")))
+    segments = Segments(nb)
+    with pytest.raises(SegmentError, match="its VLAN, 1-4094"):
+        asyncio.run(segments.create("example-eos", "big", 10900, 5000))
+    asyncio.run(segments.create("example-eos", "web", 10500, 500))
+    with pytest.raises(SegmentError, match="its own VLAN"):
+        asyncio.run(segments.attach("example-eos", "eos-leaf1", "Ethernet2", 10500, 42))
+    assert asyncio.run(segments.attach("example-eos", "eos-leaf1", "Ethernet2", 10500, 500))
+    assert asyncio.run(segments.set_vid("example-eos", "eos-leaf1", "Ethernet2", 10500, None))
+
+
+def test_eos_vlan_lists_are_written_as_the_switch_stores_them():
+    from generators.l2_subinterfaces import eos_vlans
+
+    assert eos_vlans([502, 500, 501, 600, 700, 701]) == "500-502,600,700-701"
+    assert eos_vlans([5]) == "5"

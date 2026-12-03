@@ -32,6 +32,11 @@ SLUG = re.compile(r"[^a-z0-9]+")
 SEGMENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
 
+def _vendor(context: dict | None) -> str:
+    """A fabric's switch vendor from its fabric context (absent: Huawei)."""
+    return (((context or {}).get("data") or {}).get("fabric") or {}).get("vendor") or "huawei"
+
+
 class SegmentError(Exception):
     pass
 
@@ -153,6 +158,9 @@ class Segments:
             raise SegmentError(f"{fabric} has the 4-byte ASN {asn}: its VNIs are 1-65535 (route target <ASN>:<VNI>)")
         if not 1 <= bd_id <= MAX_ID:
             raise SegmentError(f"bridge-domain ID must be 1-{MAX_ID}")
+        if _vendor(context) == "arista" and not 1 <= bd_id <= 4094:
+            # EOS is VLAN-based: a segment is the VLAN numbered by its bridge-domain ID on every switch.
+            raise SegmentError(f"{fabric} is an Arista fabric: a segment's bridge-domain ID is its VLAN, 1-4094")
         if (error := name_error(name, bd_id)) is not None:
             raise SegmentError(error)
         services = [v for v in await self.nb.find("ipam/vrfs")
@@ -503,10 +511,14 @@ class Segments:
         targets = [(device, iface)]
         if (mirror := await self._mirror(device, iface)) is not None:
             targets.append(mirror)
+        arista = _vendor(await documents.find(self.nb, f"fabric-{fabric}")) == "arista"
         planned = []
         for dev, port in targets:
             entries = change([dict(e) for e in _cf(port, "segments") or []], segment)
             self._check(dev["name"], port["name"], entries, bd)
+            if arista and any(e.get("vid") not in (None, bd[e["vni"]]) for e in entries):
+                raise SegmentError(f"{fabric} is an Arista fabric: a segment is tagged with its own VLAN "
+                                   f"(its bridge-domain ID, {bd[vni]}) or untagged")
             planned.append((dev, port, entries))
         vlan_trunks = await self._vlan_trunks(site["slug"])
         for dev, port, entries in planned:

@@ -103,14 +103,11 @@ class Mlag(PartialGenerator):
         if bypass_vlan(device) is None:
             return ""
         lines = ["mlag configuration", "    ~ %global"]
-        for trunk in [t for t in [peer_link(device), *mlag_trunks(device)] if t is not None]:
-            lines += [
-                f"interface {trunk.name}  %cant_delete=0",
-                "    description ~",
-                "    switchport mode trunk",
-                "    switchport trunk group ~",
-                "    mlag ~",
-            ]
+        link = peer_link(device)
+        for trunk in [t for t in [link, *mlag_trunks(device)] if t is not None]:
+            lines += [f"interface {trunk.name}  %cant_delete=0", "    description ~", "    mlag ~"]
+            if trunk is link:   # a server trunk's switchport lines are L2Subinterfaces'
+                lines += ["    switchport mode trunk", "    switchport trunk group ~"]
             for member in trunk.members:
                 lines += [f"interface {member}", "    channel-group ~"]
         return "\n".join(lines)

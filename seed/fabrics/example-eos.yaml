@@ -34,6 +34,9 @@ leaf_pairs:
     peer_link:
       trunk: 10
       members: [Ethernet7, Ethernet8]
+    mlag_trunks:
+      - trunk: 1                          # MLAG ID = Port-Channel number
+        members: [Ethernet1]
   - leaves: [eos-leaf3, eos-leaf4]
     model: vEOS-lab
     role: leaf
