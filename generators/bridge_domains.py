@@ -74,3 +74,38 @@ class BridgeDomains(PartialGenerator):
         with self.block("interface", NVE):
             for vni in sorted(segments.keys() | {d for vni, (d, _) in dci.items() if vni in segments} | kept_vnis):
                 yield "vni", vni, "head-end peer-list protocol bgp"
+
+    # EOS (forms seen in a vEOS-lab 4.33 config session, stored as typed): a segment is the VLAN
+    # numbered by its bridge-domain ID, mapped to its VNI on Vxlan1, with its EVPN instance in BGP
+    # (RD auto, the L2 route target both ways, local MACs advertised). Owns every VLAN but the
+    # MLAG peer VLAN (MlagBypass's).
+    def acl_arista(self, device: Any) -> str:
+        from generators.mlag_bypass import bypass_vlan
+
+        if not has_vtep(device):
+            return ""
+        keep = f"(?!{bypass}$)" if (bypass := bypass_vlan(device)) is not None else ""
+        return "\n".join([f"vlan */{keep}\\d+/", "    ~ %global",
+                          "interface Vxlan1", "    vxlan vlan ~",
+                          "router bgp */\\d+/ %cant_delete=1", "    vlan */\\d+/", "        ~ %global"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not has_vtep(device):
+            return
+        known = (device.config_context or {}).get("segments") or {}
+        segments = sorted({(s.bd_id, s.vni) for s in port_segments(device)})
+        if not segments:
+            return
+        asn = fabric_asn(device)
+        for bd_id, vni in segments:
+            with self.block("vlan", bd_id):
+                yield "name", known[str(vni)]["name"]
+        with self.block("interface", "Vxlan1"):
+            for bd_id, vni in segments:
+                yield "vxlan vlan", bd_id, "vni", vni
+        with self.block("router bgp", asn):
+            for bd_id, vni in segments:
+                with self.block("vlan", bd_id):
+                    yield "rd auto"
+                    yield "route-target both", f"{asn}:{vni}"
+                    yield "redistribute learned"

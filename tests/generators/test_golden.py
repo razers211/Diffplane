@@ -46,6 +46,20 @@ async def nb_segments_extra(nb):
     await Segments(nb).create("example", "app", 10700, 700)
 
 
+async def eos_segments(nb):
+    """Segments on the Arista example: web and db tagged on eos-leaf1/2's MLAG Port-Channel1 (each
+    with its own VLAN), app untagged on eos-leaf1's Ethernet2, web on eos-leaf3's Ethernet2 too."""
+    from orchestrator.segments import Segments
+
+    segments = Segments(nb)
+    for name, vni, bd in (("web", 10500, 500), ("db", 10501, 501), ("app", 10600, 600)):
+        await segments.create("example-eos", name, vni, bd)
+    await segments.attach("example-eos", "eos-leaf1", "Port-Channel1", 10500, 500)
+    await segments.attach("example-eos", "eos-leaf1", "Port-Channel1", 10501, 501)
+    await segments.attach("example-eos", "eos-leaf1", "Ethernet2", 10600, None)
+    await segments.attach("example-eos", "eos-leaf3", "Ethernet2", 10500, 500)
+
+
 async def central_routing(nb):
     """A centralized fabric: web on a leaf trunk behind the firewall on the gateway pair,
     db on another leaf pair peered with web, no firewall."""
@@ -330,6 +344,10 @@ CASES = [
     ("example-segments", device)
     for device in devices_from_fabric(ROOT / "tests" / "fixtures" / "example-small.yaml", prepare=example_segments)
     if device.hostname in ("leaf1", "leaf2")
+] + [
+    ("example-eos-segments", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_segments)
+    if device.hostname in ("eos-leaf1", "eos-leaf2", "eos-leaf3", "eos-spine1")
 ] + [
     ("example-central-routed", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-central.yaml", prepare=central_routing)

@@ -124,8 +124,16 @@ and every Huawei golden unchanged:
    extended`, spines' leaves as `route-reflector-client`), activated in `address-family evpn`;
    only peers in the loopback pool are owned. A VTEP's `interface Vxlan1` takes the shared VTEP
    loopback on UDP 4789. On the vEOS-lab fabric every EVPN session came up (six per spine) with
-   empty diffs. `Vxlan1` is down with no VNI mapped; that it comes up with the first segment is
-   unverified (segments, next).
+   empty diffs. `Vxlan1` stays down until a VLAN is mapped to a VNI.
+   *Segments built:* EOS is VLAN-based, so on an Arista fabric a segment's bridge-domain ID is
+   its VLAN on every switch (1-4094, refused otherwise), and a port carries it tagged with that
+   VLAN or untagged, never another tag. A VTEP gets `vlan <bd>` with the segment's name,
+   `vxlan vlan <bd> vni <vni>` on `Vxlan1`, and in BGP `vlan <bd>` with `rd auto`, `route-target
+   both <ASN>:<VNI>` and `redistribute learned`; a port or server Port-Channel carrying segments is
+   a trunk allowing their VLANs (written as EOS does, `500-502`), the untagged one as native VLAN.
+   Every VLAN but the MLAG peer VLAN and the switchport lines of every server port are owned.
+   On the vEOS-lab fabric the diffs were empty, `Vxlan1` came up and the two pairs sharing a
+   segment flood it to each other's VTEP; MAC learning between hosts is unverified (no hosts).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.
