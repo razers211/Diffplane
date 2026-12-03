@@ -107,6 +107,9 @@ class Services:
     gateway_mac: str | None = None
     architecture: str = "symmetric"
     vendor: str = VENDOR   # Annet's name: "huawei" or "arista"
+    # Arista: the management VRF (its name is not fixed on EOS), only referenced by NTP, SNMP and
+    # syslog, never managed. Huawei's is always _management_vpn_.
+    management_vrf: str | None = None
     # Centralized only: the M-LAG pair that holds the gateways (names sorted).
     gateway_pair: tuple[str, str] | None = None
 
@@ -123,6 +126,7 @@ class Services:
         fabric["architecture"] = self.architecture
         if self.vendor != VENDOR:   # absent means Huawei: existing fabrics' contexts stay as they are
             fabric["vendor"] = self.vendor
+            fabric["management_vrf"] = self.management_vrf or naming.ARISTA_MANAGEMENT_VRF
         if self.gateway_pair is not None:
             fabric["gateway_pair"] = list(self.gateway_pair)
         return {"fabric": fabric}
@@ -214,6 +218,17 @@ def _pair(p: dict, devices: str, role: str, vendor: str = VENDOR) -> LeafPair:
     )
 
 
+def _management_vrf(name, vendor: str) -> str | None:
+    if name is None:
+        return None
+    name = str(name)
+    if vendor != naming.ARISTA:
+        raise FabricError("fabric.management_vrf is for Arista fabrics (Huawei's is _management_vpn_)")
+    if (error := naming.management_vrf_error(name)) is not None:
+        raise FabricError(f"fabric.management_vrf: {error}")
+    return name
+
+
 def _build(data: dict) -> Fabric:
     fabric = data["fabric"]
     prefixes = fabric["prefixes"]
@@ -249,6 +264,7 @@ def _build(data: dict) -> Fabric:
             gateway_mac=fabric.get("gateway_mac"),
             architecture=str(fabric.get("architecture", "symmetric")),
             vendor=vendor,
+            management_vrf=_management_vrf(fabric.get("management_vrf"), vendor),
             gateway_pair=tuple(sorted(fabric["gateway_pair"])) if fabric.get("gateway_pair") else None,
         ),
     )

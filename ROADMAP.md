@@ -152,6 +152,19 @@ and every Huawei golden unchanged:
    fabric two routed, peered segments with a host each, on two different pairs, ping each other
    through both anycast gateways over the L3 VNI; unrouting one segment removed its VRF, SVI,
    L3 VNI and BGP VRF, and every diff was empty after each step.
+   *NTP, SNMP and syslog built:* EOS has no fixed name for the management VRF, so an Arista fabric
+   names it (`fabric.management_vrf`, `MGMT` by default; a segment VRF's shape `<name>-<digits>`
+   is refused). All three only name it as their path: `ntp server vrf <vrf> <server>` (in
+   `ntp_vpn_instance` when set), `snmp-server location`, `contact`, the read-only community from
+   SNMP_COMMUNITY (`snmp-server community <c> ro`, stored as typed and masked in every answer) and
+   `snmp-server vrf <vrf>`, and the platform's loghost `logging vrf <vrf> host <host> [<port>]` with
+   `logging trap warnings`. EOS has one level for every loghost, so while the platform's syslog is
+   on, a hand-made loghost also gets warnings and worse only. The management port is the VRF's only
+   interface, so no source line is written. SNMPv3 readers and trap targets are refused on Arista
+   for now. On the vEOS-lab fabric every diff was empty after each step; a v2c GET of `sysName`
+   answered in the management VRF (a wrong community got no answer); warnings reached a loghost
+   and a notice did not; turning syslog off removed both lines. NTP was checked as config only
+   (placeholder servers).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.

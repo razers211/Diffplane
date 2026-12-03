@@ -5,7 +5,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import fabric_settings, fabric_value
+from generators.fabric import fabric_settings, fabric_value, management_vrf
 from generators.netstream import MANAGEMENT_VPN
 
 GROUP = "FABRIC-RO"   # every reader's group: read-only, privacy (authentication and encryption)
@@ -83,6 +83,26 @@ class Snmp(PartialGenerator):
             if trap.get("reader") in readers:
                 yield ("snmp-agent target-host host-name", name, "trap address udp-domain", trap["address"],
                        "vpn-instance", MANAGEMENT_VPN, "params securityname", trap["reader"], "v3 privacy")
+
+
+    # Arista EOS: v2c only for now (the API refuses v3 readers and traps on Arista): location,
+    # contact, the read-only community (stored as typed: it is masked in every answer through
+    # redact.SECRET_ENV), and the agent answering in the management VRF.
+    def acl_arista(self, device: Any) -> str:
+        return "\n".join(["snmp-server location ~", "snmp-server contact ~", "snmp-server community ~",
+                          f"snmp-server vrf {management_vrf(device)}$"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        settings, intent = fabric_settings(device), snmp_intent(device)
+        if settings.snmp_location:
+            yield "snmp-server location", settings.snmp_location
+        if settings.snmp_contact:
+            yield "snmp-server contact", settings.snmp_contact
+        community = os.environ.get("SNMP_COMMUNITY")
+        if not intent.get("v2c", True) or not community:
+            return
+        yield "snmp-server community", community, "ro"
+        yield "snmp-server vrf", management_vrf(device)
 
 
 def community_alias(community: str) -> str:

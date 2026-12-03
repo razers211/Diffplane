@@ -4,6 +4,7 @@
 fabric:
   name: example-eos
   vendor: arista
+  management_vrf: MGMT        # where NTP, SNMP and syslog go; referenced only, never managed
   asn: 65020                  # fabric ASN: iBGP EVPN, spines are route reflectors
   prefixes:
     loopback: 10.60.0.0/24    # Loopback0 on every switch, /32 each

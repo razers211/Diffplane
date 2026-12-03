@@ -68,6 +68,11 @@ def _interface(device: Any, name: str) -> Any | None:
     return next((i for i in device.interfaces if i.name == name), None)
 
 
+def management_vrf(device: Any) -> str:
+    """An Arista fabric's management VRF (fabric.management_vrf): only ever referenced."""
+    return (_context(device).get("fabric") or {}).get("management_vrf") or naming.ARISTA_MANAGEMENT_VRF
+
+
 def loopback(device: Any, name: str) -> ipaddress.IPv4Interface | None:
     """The address on a loopback interface (LoopBack0: own; the VTEP and PIP ones: vtep_loopback,
     pip_loopback)."""

@@ -3,14 +3,15 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
 from generators.bgp_evpn import fabric_asn
 from generators.fabric import (own_loopback, MANAGED_VPN, centralized, in_segment, service_scheme, managed_vpn, has_overlay, local_services,
                                mlag_peer_name, routed_segments, tenant_vrfs)
 
 # A segment's VRF is <name>-<bd_id>, a shape no other VRF has (service names may not end in
-# -<digits>). Arista switches own VRFs of that shape only: the management VRF, whatever its
-# name, is never touched.
-SEGMENT_VRF = r"[A-Za-z][A-Za-z0-9_-]*-\d+"
+# -<digits>, an Arista fabric's management VRF may not have it). Arista switches own VRFs of
+# that shape only: the management VRF is never touched.
+SEGMENT_VRF = naming.SEGMENT_VRF_RE.pattern
 
 
 class TenantVrfs(PartialGenerator):
