@@ -16,14 +16,15 @@ runs it, its databases and its backups as you would the switches' own admin acce
 - **Pinned host keys.** Diffplane talks to a switch only once a person has compared its SSH host
   keys with the switch's console and an approver has pinned them in NetBox. Annet (port 22), the
   collector and every read (port 830) refuse a switch that is not pinned or presents another
-  key. gnetcli is built with `deploy/gnetcli/known-hosts.patch` because upstream does not verify
+  key. On Arista the collector reads over gNMI with TLS and trusts only the switch's pinned
+  certificate (port 6030). gnetcli is built with `deploy/gnetcli/known-hosts.patch` because upstream does not verify
   host keys.
 - **The management plane is never managed.** No generator touches MEth, the management VPN
   instance (`_management_vpn_`) or its default route, or the platform's own AAA accounts, so a
   bad deploy cannot lock the platform out. The only opt-in exceptions, off by default: people's
   login over RADIUS (deployed one switch at a time under a self-reverting `commit trial`, taken
   back if the platform cannot log in again) and local accounts the platform itself created.
-- **Reads are read-only.** The collector only sends NETCONF `<get>`. Where the CLI is needed for
+- **Reads are read-only.** The collector only sends NETCONF `<get>` (Arista: gNMI Get). Where the CLI is needed for
   reads (imports, route view), only commands from fixed `display` allow-lists are sent.
 - **Intent freeze.** While a deploy is approved or rolling out, intent writes are refused, so
   nothing unapproved can slip into a running rollout.

@@ -324,12 +324,70 @@ def test_the_collector_takes_the_login_set_in_the_gui(tmp_path):
     assert shared_login(str(tmp_path)) is None
 
 
-def test_an_arista_switch_is_not_polled_over_netconf():
-    """No NETCONF on Arista: the collector leaves it alone (no failure recorded) until gNMI."""
-    from orchestrator import hostkeys
-    from tests.orchestrator.test_hostkeys import arista_netbox, rsa_key
+def test_an_arista_switch_is_polled_over_gnmi_once_its_certificate_is_pinned():
+    """Arista: no NETCONF; the pinned gNMI certificate makes it a gNMI target, none leaves it unpolled."""
+    from tests.orchestrator.test_hostkeys import arista_netbox, rsa_key, self_signed
 
     nb = arista_netbox()
     found = asyncio.run(nb.find_one("dcim/devices", name="eos-leaf1"))
     asyncio.run(nb.update("dcim/devices", found["id"], {"custom_fields": {hostkeys.FIELD: {"22": [rsa_key()]}}}))
-    assert "eos-leaf1" not in asyncio.run(main.active_devices(nb))
+    assert asyncio.run(main.active_devices(nb))["eos-leaf1"] is None
+    cert, _ = self_signed()
+    asyncio.run(nb.update("dcim/devices", found["id"], {"custom_fields": {hostkeys.FIELD: {"22": [rsa_key()], "6030": [cert]}}}))
+    target = asyncio.run(main.active_devices(nb))["eos-leaf1"]
+    assert target.gnmi and target.pins == (cert,) and target.address == "172.24.5.11"
+
+
+def test_gnmi_replies_fill_the_same_state_as_netconf():
+    """vEOS's JSON_IETF replies: status, ifindex and counters of ports and port-channels, speeds, LLDP."""
+    from collector import gnmi
+
+    up = {"openconfig-interfaces:oper-status": "UP", "openconfig-interfaces:ifindex": 6,
+          "openconfig-interfaces:counters": {"in-octets": "23784015", "out-octets": "19686550", "in-errors": "0",
+                                             "out-errors": "0", "in-discards": "0", "out-discards": "2",
+                                             "in-pkts": "307379"}}
+    state = [("Ethernet6", up), ("Ethernet7", {"openconfig-interfaces:oper-status": "DOWN"}),
+             ("Port-Channel1", {"openconfig-interfaces:oper-status": "UP", "openconfig-interfaces:ifindex": 1000001}),
+             ("Loopback0", {"openconfig-interfaces:oper-status": "UP", "openconfig-interfaces:ifindex": 5000000})]
+    speeds = [("Ethernet6", "openconfig-if-ethernet:SPEED_10GB"), ("Ethernet7", "openconfig-if-ethernet:SPEED_UNKNOWN"),
+              ("Management1", "openconfig-if-ethernet:SPEED_1GB"), ("Ethernet8", "openconfig-if-ethernet:SPEED_100GB_2LANE")]
+    lldp = [("Ethernet6", {"openconfig-lldp:neighbor": [{"id": "2", "state": {
+        "chassis-id": "50:00:00:00:00:01", "port-description": "to eos-leaf1 Ethernet6", "port-id": "Ethernet1",
+        "system-name": "eos-spine1"}}]})]
+    got = gnmi.parse(state, speeds, lldp)
+    assert got.oper_up == {"Ethernet6": True, "Ethernet7": False, "Port-Channel1": True, "Loopback0": True}
+    assert got.ifindex == {"Ethernet6": 6, "Port-Channel1": 1000001}
+    assert got.counters == {"Ethernet6": {"in_octets": 23784015, "out_octets": 19686550, "in_errors": 0,
+                                          "out_errors": 0, "in_discards": 0, "out_discards": 2}}
+    assert got.bandwidth == {"Ethernet6": 10**10, "Management1": 10**9, "Ethernet8": 10**11}
+    assert got.neighbors == [Neighbor("Ethernet6", "eos-spine1", "Ethernet1", "50:00:00:00:00:01", "to eos-leaf1 Ethernet6")]
+
+
+def test_gnmi_trusts_a_certificate_only_on_a_pinned_key_and_reports_its_expiry():
+    """The switch's live certificate is checked before any connection; renewed on the same key it
+    is trusted, with its expiry exported (FabricGnmiCertificateExpiring), forgotten with the switch."""
+    import pytest
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from collector import gnmi
+    from tests.orchestrator.test_hostkeys import self_signed
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pinned, _ = self_signed(key=key, days=30)
+    renewed, cert = self_signed(key=key, days=3650)
+    other, _ = self_signed()
+    target = main.Target("172.24.5.11", (pinned,), gnmi=True)
+    seen = []
+    fetch = lambda live: (lambda host, port: hostkeys.Offer([live]))
+    with pytest.raises(hostkeys.HostKeyError, match="not the pinned one"):
+        gnmi.GnmiSession(target, "u", "p", fetch=fetch(other))._stub()
+    session = gnmi.GnmiSession(target, "u", "p", fetch=fetch(renewed), on_certificate=seen.append)
+    session._stub()   # the channel opens lazily: nothing is sent here
+    session.drop()
+    assert seen == [cert.not_valid_after_utc.timestamp()]
+
+    metrics = FabricCollector()
+    metrics.record_certificate("eos-leaf1", 2e9)
+    assert 'fabric_gnmi_certificate_expiry_timestamp_seconds{device="eos-leaf1"} 2e+09' in exposition(metrics)
+    metrics.forget_others(set())
+    assert "eos-leaf1" not in exposition(metrics)

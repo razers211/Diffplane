@@ -553,12 +553,14 @@ export const addLeafPair = (site: string, body: {
   leaves: string[]; model: string; role: string; peer_link_trunk: number; peer_link_members: string[]; uplinks: Uplink[];
 }) => post<{ devices: string[]; changes: string[] }>("/fabrics/{site}/leaf-pairs", { path: { site }, body });
 
-export interface KeyInfo { key: string; type: string; sha256: string; md5: string }
+// A gNMI certificate ("x509") also carries what EOS's console shows of it.
+export interface KeyInfo { key: string; type: string; sha256: string; md5: string; serial?: string; subject?: string; modulus?: string; not_after?: string }
+type KeyPort = "22" | "830" | "6030";
 export interface HostKeyOffer {
   device: string;
   address: string;
-  offered: Record<"22" | "830", KeyInfo[]>;
-  pinned: Record<"22" | "830", KeyInfo[]>;
+  offered: Partial<Record<KeyPort, KeyInfo[]>>;
+  pinned: Partial<Record<KeyPort, KeyInfo[]>>;
   unchanged: boolean;
   same_on_both_ports: boolean;
   unsupported: Record<string, string[]>;

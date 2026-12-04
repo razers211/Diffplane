@@ -6,7 +6,6 @@ rollout before the second.
 """
 
 import asyncio
-import json
 import time
 from pathlib import Path
 
@@ -388,32 +387,18 @@ def test_only_allowed_sites(database_url, monkeypatch):
         run(jobs.request("alice", site="example"))
 
 
-class FakeEos(FakeAnnet):
-    """An Arista switch: its links come from `show interfaces status | json` over SSH."""
-
-    def __init__(self, down_after=()):
-        super().__init__(patches={"eos-leaf1": "hostname eos-leaf1\n"})
-        self.down_after = set(down_after)
-
-    async def commands(self, device, ip, steps, kind="huawei"):
-        self.sent.append((device, kind, [s.command for s in steps]))
-        down = self.down_after if device in self.deployed else set()
-        status = {f"Ethernet{n}": {"linkStatus": "notconnect" if f"Ethernet{n}" in down else "connected"}
-                  for n in range(1, 9)}
-        return ["show interfaces status | json\n" + json.dumps({"interfaceStatuses": status})]
-
-
-def _eos_jobs(database_url, monkeypatch, annet):
+def _eos_jobs(database_url, monkeypatch, prometheus=None):
     nb = FakeNetBox()
     asyncio.run(seed(nb, parse(yaml.safe_load((ROOT / "tests" / "fixtures" / "example-arista.yaml").read_text())),
                      active={"eos-leaf1": "172.24.5.11/24"}))
     monkeypatch.setenv("DEPLOY_ALLOWED_SITES", "eos")
-    return make(database_url, annet=annet, nb=nb)
+    annet = FakeAnnet(patches={"eos-leaf1": "hostname eos-leaf1\n"})
+    return make(database_url, annet=annet, nb=nb, prometheus=prometheus)
 
 
-def test_an_arista_deploy_is_verified_over_ssh(database_url, monkeypatch):
-    """No collector on Arista yet: the links are read over SSH, and Annet's `write memory` saves."""
-    jobs, annet = _eos_jobs(database_url, monkeypatch, FakeEos())
+def test_an_arista_deploy_is_verified_by_the_collector(database_url, monkeypatch):
+    """As Huawei: the collector (gNMI on Arista) polled it after the deploy; Annet's `write memory` saves."""
+    jobs, annet = _eos_jobs(database_url, monkeypatch)
 
     async def scenario():
         return await approve_and_wait(jobs, await request_and_wait(jobs, site="eos"))
@@ -421,12 +406,12 @@ def test_an_arista_deploy_is_verified_over_ssh(database_url, monkeypatch):
     job = run(scenario())
     assert job["status"] == "verified", job
     assert annet.deployed == ["eos-leaf1"]
-    assert annet.sent == [("eos-leaf1", "arista", ["show interfaces status | json"])] * 2   # before and after
     assert any("write memory" in line["message"] for line in job["log"])
 
 
 def test_an_arista_deploy_that_loses_a_fabric_link_fails(database_url, monkeypatch):
-    jobs, annet = _eos_jobs(database_url, monkeypatch, FakeEos(down_after={"Ethernet1"}))
+    jobs, _ = _eos_jobs(database_url, monkeypatch, FakePrometheus(links={"eos-leaf1": {"Ethernet1": True}},
+                                                                  links_after={"eos-leaf1": {"Ethernet1": False}}))
 
     async def scenario():
         return await approve_and_wait(jobs, await request_and_wait(jobs, site="eos"))
@@ -437,7 +422,7 @@ def test_an_arista_deploy_that_loses_a_fabric_link_fails(database_url, monkeypat
 
 
 def test_upgrades_of_arista_switches_are_refused(database_url, monkeypatch):
-    jobs, _ = _eos_jobs(database_url, monkeypatch, FakeEos())
+    jobs, _ = _eos_jobs(database_url, monkeypatch)
     jobs.KIND = "upgrade"
     with pytest.raises(DeployError, match="upgrades of Arista switches are not built yet: eos-leaf1"):
         run(jobs._targets("eos", None))

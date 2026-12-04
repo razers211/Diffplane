@@ -568,6 +568,10 @@ dataclass-rest==0.5.0 \
     # via
     #   annet
     #   annetbox
+dictdiffer==0.10.0 \
+    --hash=sha256:0b912acf663949d73b820d3ed59362140a188ab742c94efe13c762dbd24cbbd3 \
+    --hash=sha256:6ca50f38f7c5ee27d52789eee095ae473d9e02e1aa7612cb3aaf25fcf081dbf6
+    # via pygnmi
 fastapi==0.165.0 \
     --hash=sha256:896f48462042bb4f162147eb8fac7e858753dc1f486765709baf105d70e4fc5b \
     --hash=sha256:dd94d4128319c1e1d50535ab023ab698f850a4d2822f0e181747b46f4ff3c0ab
@@ -1609,6 +1613,10 @@ pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
     --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
     # via annet
+pygnmi==0.8.15 \
+    --hash=sha256:9b43d6334ac7ea73c0b8da395306b7618f4630adab96aaa2f28a79b3b52fdf58 \
+    --hash=sha256:e72859070c7dc3618b578e48c76521db6d627b64a92b496ab886f3ff93a1a396
+    # via diffplane-orchestrator (pyproject.toml)
 pynacl==1.6.2 \
     --hash=sha256:018494d6d696ae03c7e656e5e74cdfd8ea1326962cc401bcf018f1ed8436811c \
     --hash=sha256:04316d1fc625d860b6c162fff704eb8426b1a8bcd3abacea11142cbd99a6b574 \

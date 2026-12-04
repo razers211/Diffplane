@@ -325,19 +325,66 @@ def arista_netbox():
     return nb
 
 
-def test_an_arista_switch_is_pinned_on_ssh_alone():
-    """EOS is reached over SSH only: port 830 is never fetched, so it is never required."""
+def self_signed(name="eos-leaf1", key=None, days=365) -> tuple[str, object]:
+    """A switch's gNMI certificate as pinned ("x509 <base64 DER>"), and the certificate."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = key or rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=days)).sign(key, hashes.SHA256()))
+    der = cert.public_bytes(serialization.Encoding.DER)
+    return f"x509 {base64.b64encode(der).decode()}", cert
+
+
+def test_an_arista_switch_is_pinned_on_ssh_and_its_gnmi_certificate():
+    """EOS: an SSH key on 22 and the gNMI certificate on 6030; port 830 is never fetched."""
     nb = arista_netbox()
-    key = rsa_key()
+    key, (cert_key, cert) = rsa_key(), self_signed()
     asked = []
 
     def fetch(host, port):
         asked.append(port)
-        return hostkeys.Offer([key], ["rsa-sha2-512"])
+        return hostkeys.Offer([cert_key if port == hostkeys.GNMI_PORT else key], ["rsa-sha2-512"])
 
     shown = run(hostkeys.offer(nb, "eos-leaf1", fetch=fetch))
-    assert list(shown["offered"]) == ["22"] and shown["same_on_both_ports"]
-    run(hostkeys.pin_approved(nb, "eos-leaf1", [key], fetch=fetch))
-    assert hostkeys.pins(device(nb, "eos-leaf1")) == {22: [key], 830: []}
-    assert set(asked) == {22}
+    assert sorted(shown["offered"]) == ["22", "6030"]
+    (info,) = shown["offered"]["6030"]   # what EOS's console shows, to compare
+    assert info["serial"] == format(cert.serial_number, "x") and info["subject"] == "CN=eos-leaf1"
+    assert info["modulus"] == format(cert.public_key().public_numbers().n, "x")
+    with pytest.raises(hostkeys.HostKeyError, match="did not give"):   # the certificate is approved too
+        run(hostkeys.pin_approved(nb, "eos-leaf1", [key], fetch=fetch))
+    run(hostkeys.pin_approved(nb, "eos-leaf1", [key, cert_key], fetch=fetch))
+    assert hostkeys.pins(device(nb, "eos-leaf1")) == {22: [key], 830: [], 6030: [cert_key]}
+    assert set(asked) == {22, 6030}
     assert run(hostkeys.offer(nb, "eos-leaf1", fetch=fetch))["unchanged"] is True
+    lines = hostkeys.known_hosts_lines([device(nb, "eos-leaf1")])   # gnetcli's file: SSH keys only
+    assert lines == [f"172.24.5.11 {key}"]
+    with pytest.raises(hostkeys.HostKeyError, match="not a valid certificate"):
+        hostkeys.parse_key("x509 bm90IGEgY2VydA==")
+
+
+def test_a_gnmi_certificate_renewed_on_the_same_key_stays_pinned():
+    """Set and forget: the pin is the certificate's key; a new key needs a new pin."""
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    old, _ = self_signed(key=key, days=30)
+    renewed, _ = self_signed(key=key, days=30000)
+    other, _ = self_signed()
+    assert old != renewed and hostkeys.identity(old) == hostkeys.identity(renewed)
+    assert hostkeys.identity(other) != hostkeys.identity(old)
+    nb, ssh = arista_netbox(), rsa_key()
+    run(hostkeys.pin_approved(nb, "eos-leaf1", [ssh, old],
+                              fetch=lambda h, p: hostkeys.Offer([old if p == hostkeys.GNMI_PORT else ssh])))
+    offered = lambda cert: run(hostkeys.offer(nb, "eos-leaf1", fetch=lambda h, p: hostkeys.Offer(
+        [cert if p == hostkeys.GNMI_PORT else ssh])))
+    assert offered(renewed)["unchanged"] is True
+    assert offered(other)["unchanged"] is False

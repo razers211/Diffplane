@@ -8,6 +8,23 @@ rule_files:
 evaluation_interval: 30s
 
 tests:
+  - name: a gNMI certificate within 30 days of its expiry alerts, a long one does not
+    interval: 30s
+    input_series:
+      # time() is 0 at the start of a test: 29 days and 82 years ahead.
+      - series: 'fabric_gnmi_certificate_expiry_timestamp_seconds{job="collector",device="eos-leaf1"}'
+        values: '2505600x10'
+      - series: 'fabric_gnmi_certificate_expiry_timestamp_seconds{job="collector",device="eos-leaf2"}'
+        values: '2592000000x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: FabricGnmiCertificateExpiring
+        exp_alerts:
+          - exp_labels: {severity: warning, job: collector, device: eos-leaf1}
+            exp_annotations:
+              summary: "The gNMI certificate of eos-leaf1 expires within 30 days"
+              description: "Renew it on the switch with the same key: security pki certificate generate self-signed <cert> key <key> validity 30000 (no new pin needed)."
+
   - name: leaf1 as it is - only the unfed power module alarms
     interval: 30s
     input_series:

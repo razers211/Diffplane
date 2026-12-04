@@ -48,7 +48,7 @@ STATE_FILTER = subtree(lldp=True, statistics=False)
 
 # Physical ports: the only interfaces whose counters the collector keeps:
 # front-panel ports (10GE1/0/1, 100GE1/0/1, ...) and the management port.
-PHYSICAL = re.compile(r"(\d*GE|MEth)\d+/\d+/\d+")
+PHYSICAL = re.compile(r"(\d*GE|MEth)\d+/\d+/\d+|(Ethernet|Management)\d+(/\d+)*")   # Huawei, Arista
 
 
 def is_physical(interface: str) -> bool:
@@ -57,7 +57,7 @@ def is_physical(interface: str) -> bool:
 
 def has_bandwidth(interface: str) -> bool:
     """Ports and Eth-Trunks: what capacity is measured against."""
-    return is_physical(interface) or re.fullmatch(r"Eth-Trunk\d+", interface) is not None
+    return is_physical(interface) or re.fullmatch(r"Eth-Trunk\d+|Port-Channel\d+", interface) is not None
 
 
 @dataclass(frozen=True)

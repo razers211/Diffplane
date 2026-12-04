@@ -327,10 +327,8 @@ def port_layouts(model: Model) -> list[dict]:
             continue
         if seen is None:
             if name in ports.ASSUMED and name not in ports.LEARNED:
-                reader = "its ports could not be read over SSH (are its host keys pinned?)" \
-                    if ports.vendor_of_model(name) == naming.ARISTA else "the collector has not read its interfaces yet"
-                found.append(finding(ERROR, "port-layout", f"{switch} ({name}): its port names are assumed and "
-                                     f"{reader}; deploy once it has", switch))
+                found.append(finding(ERROR, "port-layout", f"{switch} ({name}): its port names are assumed and the "
+                                     "collector has not read its interfaces yet; deploy once it has", switch))
             continue
         missing, extra = sorted(ours - seen, key=_port_order), sorted(seen - ours, key=_port_order)
         if missing or extra:
@@ -357,9 +355,8 @@ def run(model: Model) -> list[dict]:
 
 # -- from NetBox and Prometheus -------------------------------------------------------------------
 
-async def check_fabric(nb, prometheus, fabric: str, arista_ports=None) -> dict:
-    """The fabric's findings now, and whether any blocks approval. `arista_ports(device)` reads an Arista
-    switch's ports (no collector there yet: ROADMAP's Arista step 6); without it they are not read."""
+async def check_fabric(nb, prometheus, fabric: str) -> dict:
+    """The fabric's findings now, and whether any blocks approval."""
     from orchestrator.routing_intent import RoutingStore, status_of
     from orchestrator.segments import MLAG_TAG, _cf, _ref_id
     from orchestrator.trunks import _tags
@@ -401,13 +398,7 @@ async def check_fabric(nb, prometheus, fabric: str, arista_ports=None) -> dict:
             continue
         ours = {i["name"] for i in interfaces if i["device"]["name"] == d["name"] and naming.is_front_panel(i["name"])}
         seen = None
-        if ports.vendor_of_model(name) == naming.ARISTA:
-            if arista_ports is not None:
-                try:
-                    seen = {n for n in await arista_ports(d) if naming.is_front_panel(n)} or None
-                except Exception:   # not read: the check says so and blocks
-                    seen = None
-        elif prometheus is not None:
+        if prometheus is not None:
             try:
                 _, _, oper = await prometheus.device_state(d["name"])
                 seen = {n for n in oper if naming.is_front_panel(n)} or None

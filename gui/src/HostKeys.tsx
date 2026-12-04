@@ -8,7 +8,7 @@ import { useCan } from "./role";
 // The orchestrator fetches again and refuses if the switch now offers anything else.
 
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\d+: /, "");
-const PORTS: ["22" | "830", string][] = [["22", "SSH (Annet)"], ["830", "NETCONF (collector)"]];
+const PORTS: ["22" | "830" | "6030", string][] = [["22", "SSH (Annet)"], ["830", "NETCONF (collector)"], ["6030", "gNMI certificate (collector)"]];
 
 export function KeyRows({ keys, full = false }: { keys: KeyInfo[]; full?: boolean }) {
   if (keys.length === 0) return <p className="faint small">none</p>;
@@ -19,8 +19,13 @@ export function KeyRows({ keys, full = false }: { keys: KeyInfo[]; full?: boolea
         {keys.map((k) => (
           <tr key={k.key}>
             <td className="mono small">{k.type}</td>
-            <td className="mono small">{k.sha256}<br /><span className="faint">MD5 {k.md5}</span>
-              {full && <><br /><span className="faint keytext">{k.key.split(" ")[1]}</span></>}</td>
+            {k.serial ? (
+              <td className="mono small">{k.subject} · until {k.not_after?.slice(0, 10)}<br />
+                <span className="faint">Serial {k.serial}</span><br /><span className="faint keytext">Modulus {k.modulus}</span></td>
+            ) : (
+              <td className="mono small">{k.sha256}<br /><span className="faint">MD5 {k.md5}</span>
+                {full && <><br /><span className="faint keytext">{k.key.split(" ")[1]}</span></>}</td>
+            )}
           </tr>
         ))}
       </tbody>
@@ -80,8 +85,9 @@ export function HostKeys({ name, pinned, onChanged }: { name: string; pinned: bo
     }
   };
 
-  // An Arista switch is reached over SSH alone: the answer has no port 830.
+  // An Arista switch is reached over SSH and gNMI: the answer has no port 830.
   const sshOnly = offer !== null && !("830" in offer.offered);
+  const pinnedNow = offer ? Object.values(offer.pinned).flat() : [];
   return (
     <div className="hostkeys">
       <div className="inline">
@@ -101,14 +107,15 @@ export function HostKeys({ name, pinned, onChanged }: { name: string; pinned: bo
             {name} ({offer.address}) offers these keys. Fetching over the network proves nothing by itself:
             compare them with the switch's own display of its host key on its console before pinning
             {sshOnly
-              ? <> (<code>show management ssh hostkey ed25519 public</code>, also <code>rsa</code> and <code>ecdsa</code>: it shows the key itself, as below the fingerprint).</>
+              ? <> (<code>show management ssh hostkey ed25519 public</code>, also <code>rsa</code> and <code>ecdsa</code>: it shows the key itself, as below the fingerprint;
+                  for the gNMI certificate <code>show management security ssl certificate gnmi.crt</code>: its serial number and modulus).</>
               : <> (<code>display rsa local-key-pair public</code>, operations guide, "SSH host keys").</>}
           </p>
           <div className="key-ports">
             {PORTS.filter(([port]) => port in offer.offered).map(([port, label]) => (
               <div key={port}>
                 <b className="small">Port {port} · {label}</b>
-                <KeyRows keys={offer.offered[port]} full={sshOnly} />
+                <KeyRows keys={offer.offered[port] ?? []} full={sshOnly} />
               </div>
             ))}
           </div>
@@ -120,10 +127,10 @@ export function HostKeys({ name, pinned, onChanged }: { name: string; pinned: bo
             <p className="notice small">These are exactly the keys already pinned: nothing to do.</p>
           ) : (
             <>
-              {(offer.pinned["22"].length > 0 || offer.pinned["830"].length > 0) && (
+              {pinnedNow.length > 0 && (
                 <div>
                   <p className="warning small">Different from the keys pinned now (a replaced, reset or re-keyed switch, or not this switch):</p>
-                  <KeyRows keys={[...offer.pinned["22"], ...offer.pinned["830"].filter((k) => !offer.pinned["22"].some((x) => x.key === k.key))]} />
+                  <KeyRows keys={pinnedNow.filter((k, i) => pinnedNow.findIndex((x) => x.key === k.key) === i)} />
                 </div>
               )}
               {canApprove ? (

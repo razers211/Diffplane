@@ -34,6 +34,10 @@ class FabricCollector(Collector):
 
     def __init__(self) -> None:
         self.snapshots: dict[str, Snapshot] = {}
+        self.certificates: dict[str, float] = {}   # device -> its gNMI certificate's expiry (Arista)
+
+    def record_certificate(self, device: str, not_after: float) -> None:
+        self.certificates[device] = not_after
 
     def record_success(self, device: str, state: DeviceState, kind: str = FULL, duration: float | None = None) -> None:
         """Merge one poll into the device's state. A state poll brings every interface's oper
@@ -108,6 +112,8 @@ class FabricCollector(Collector):
     def forget_others(self, devices: set[str]) -> None:
         for name in set(self.snapshots) - devices:
             del self.snapshots[name]
+        for name in set(self.certificates) - devices:
+            del self.certificates[name]
 
     def collect(self):
         up = GaugeMetricFamily("fabric_collector_device_up", "1 if the last poll succeeded", labels=["device"])
@@ -172,6 +178,11 @@ class FabricCollector(Collector):
             for interface, values in sorted(snap.state.counters.items()):
                 for name, value in values.items():
                     counters[name].add_metric([device, interface], value)
+        expiry = GaugeMetricFamily("fabric_gnmi_certificate_expiry_timestamp_seconds",
+                                   "When the switch's gNMI certificate expires (Arista)", labels=["device"])
+        for device, not_after in sorted(self.certificates.items()):
+            expiry.add_metric([device], not_after)
+        yield expiry
         yield from (up, last, duration, failures, polls, reconnects, oper, bandwidth, ifindex, lldp, *counters.values(), *plane.values(), *hw.values())
 
 

@@ -168,16 +168,25 @@ and every Huawei golden unchanged:
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
    *Built:* Annet's EOS deploy (`configure session`, `commit`,
-   `write memory`) on approval as for Huawei. Until the collector (step 6) a switch is verified by
-   an empty diff and its links read over SSH (`show interfaces status | json`, through gnetcli and
-   the pinned key) before and after, so a fabric link that was up and went down fails it; the
-   `write memory` is its save. Host keys are pinned on port 22 alone (EOS has no NETCONF here) and
-   the collector leaves Arista switches alone, so they have no health score, alerts or traffic yet.
-   Upgrades stay Huawei only. The pre-deploy port-layout check reads an Arista switch's ports the
-   same way. On the vEOS-lab fabric a deploy from the platform rolled out in pair-safe waves and
-   verified every switch; each had saved its config (running equal to startup) and no
+   `write memory`) on approval as for Huawei, verified the same way since step 6; the
+   `write memory` is its save. Upgrades stay Huawei only. On the vEOS-lab fabric a deploy from the
+   platform rolled out in pair-safe waves and verified every switch (its links then read over SSH,
+   before the collector); each had saved its config (running equal to startup) and no
    configuration session was left open.
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.
+   *Built:* gNMI is turned on by hand on each switch, like SSH: a self-signed certificate and an
+   SSL profile, `management api gnmi` / `transport grpc default` with that profile in the
+   management VRF (operations guide). The platform never writes these lines. The certificate is
+   pinned with the host keys (port 6030 next to 22) by its key. The approver compares its serial
+   and modulus with `show management security ssl certificate <name>`. The collector then trusts a
+   certificate only if it carries that key, so a switch presenting another key is refused before
+   the login is sent, while one re-issued on the same key (30000 days at setup;
+   `FabricGnmiCertificateExpiring` 30 days before expiry) needs no new pin. It reads
+   with gNMI Get alone: `interfaces/interface/state` (status, counters, ifindex) every 5 s, port
+   speeds and LLDP neighbours every 25 s, into the same metrics as NETCONF. So topology, traffic,
+   health, the pre-deploy port-layout check and deploy verification work as for Huawei. Not read
+   yet: control-plane state (BGP, MLAG) and hardware. On vEOS-lab the three reads took 0.24 s,
+   0.2 s and 0.1 s.
 7. **EVE-NG lab** (2 spines, 2 MLAG pairs, 2 hosts on vEOS-lab): each form checked on the console,
    then deploys and removals with an empty diff, and traffic between the pairs.
 

@@ -36,6 +36,16 @@ groups:
           summary: "The collector cannot poll {{ $labels.device }}"
           description: "NETCONF polls have failed for 5 minutes. Check `docker compose logs collector`."
 
+      - alert: FabricGnmiCertificateExpiring
+        # Arista: the collector stops reading a switch once its gNMI certificate expires. Renewing it
+        # on the same key needs no new pin (operations guide, SSH host keys).
+        expr: fabric_gnmi_certificate_expiry_timestamp_seconds - time() < 30 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gNMI certificate of {{ $labels.device }} expires within 30 days"
+          description: "Renew it on the switch with the same key: security pki certificate generate self-signed <cert> key <key> validity 30000 (no new pin needed)."
+
   # Hardware: the switch's and the module's own thresholds, read every 50 s.
   # Optic levels only on ports in use (fabric_port_in_use, exported by the orchestrator): modules in
   # unused ports never alarm. Tests: alerts.test.yml (promtool test rules).

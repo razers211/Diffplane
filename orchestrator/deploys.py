@@ -158,29 +158,8 @@ def is_arista(device: dict | None) -> bool:
     return seed_ports.vendor_of_model(((device or {}).get("device_type") or {}).get("model")) == naming.ARISTA
 
 
-def link_states(output: str) -> dict[str, bool]:
-    """Port -> up, from EOS's `show interfaces status | json`."""
-    import json
-
-    data = json.loads(output[output.index("{"):output.rindex("}") + 1])
-    return {name: s.get("linkStatus") == "connected" for name, s in data["interfaceStatuses"].items()}
-
-
-async def arista_links(annet, device: dict) -> dict[str, bool]:
-    """Port -> up of an Arista switch, read over SSH through gnetcli and its pinned key."""
-    from orchestrator import switch_cli
-
-    ip = ((device.get("primary_ip4") or {}).get("address") or "").split("/")[0]
-    [output] = await annet.commands(device["name"], ip, [switch_cli.Step("show interfaces status | json")], kind="arista")
-    return link_states(output)
-
-
 class Verifier:
-    """Is the device fine after its deploy? Diff empty, collector polled it, links not lost.
-
-    An Arista switch has no collector yet (ROADMAP's Arista step 6): its links are read over SSH
-    (`show interfaces status | json`, through gnetcli and its pinned key), which also shows it
-    answers after the deploy."""
+    """Is the device fine after its deploy? Diff empty, collector polled it, links not lost."""
 
     def __init__(self, annet: AnnetRunner, prometheus, netbox: NetBoxClient, settings: VerifySettings | None = None):
         self.annet = annet
@@ -197,15 +176,6 @@ class Verifier:
 
     async def links_up(self, device: str) -> dict[str, bool]:
         """Cabled ports of the device and whether each is up now (unknown ports omitted)."""
-        found = await self.netbox.find_one("dcim/devices", name=device)
-        if is_arista(found):
-            from orchestrator import switch_cli
-
-            try:
-                oper = await arista_links(self.annet, found)
-            except (switch_cli.SwitchCliError, ValueError, KeyError) as exc:
-                raise VerificationFailed(f"cannot read the links of {device}: {exc}") from exc
-            return {port: oper[port] for port in await self.fabric_ports(device) if port in oper}
         if self.prometheus is None:
             raise VerificationFailed("cannot verify: Prometheus is not configured")
         _, _, oper = await self.prometheus.device_state(device)
@@ -215,10 +185,7 @@ class Verifier:
         diff = await self.annet.diff(device)
         if diff:
             raise VerificationFailed(f"diff is not empty after the deploy (remaining diff below)\n{redact(diff)}")
-        if is_arista(await self.netbox.find_one("dcim/devices", name=device)):
-            after = await self.links_up(device)
-        else:
-            after = await self._polled_links(device, deployed_at)
+        after = await self._polled_links(device, deployed_at)
         lost = sorted(port for port, was_up in links_before.items() if was_up and not after.get(port, False))
         if lost:
             raise VerificationFailed(f"fabric links down after the deploy: {', '.join(lost)}")

@@ -233,6 +233,7 @@ to Alertmanager:
 | `FabricDeviceOutOfSync`     | a device has been out of sync for 5 minutes (drift is checked every 15, so a manual change alerts within about 20) |
 | `FabricDriftCheckStopped`   | no drift run started for 3 intervals, or none since the orchestrator started (for 10 minutes) |
 | `FabricCollectorDeviceDown` | every NETCONF poll of a device has failed for 5 minutes                    |
+| `FabricGnmiCertificateExpiring` | an Arista switch's gNMI certificate expires within 30 days (renew it on the same key) |
 | `FabricIntentStoreDiffers`  | NetBox's published copy of an intent document differs from the platform database for 10 minutes (`python -m orchestrator.intent_store check` lists them, `republish` repairs) |
 
 **Where alerts go:** Admin › Settings › **Alerts** (admins): *none* (the default: alerts
@@ -292,6 +293,37 @@ proves nothing by itself. On CE6881H V300 the switch has one RSA key (offered as
 `display rsa local-key-pair public`. Or copy the public key from the console and pass it with
 `--key "<type> <base64>"`: then every key the switch offers must be one you gave.
 Pins and removals are in the audit trail and in NetBox's change log.
+
+**Arista switches** have no NETCONF: the collector reads them over gNMI with TLS, so their pins
+are the SSH keys on port 22 and the gNMI certificate on port 6030. Turn gNMI on by hand on each
+switch, once, as you do SSH (Diffplane never writes these lines; `<name>` is the switch's
+hostname, `MGMT` its management VRF):
+
+```
+security pki key generate rsa 3072 gnmi.key
+security pki certificate generate self-signed gnmi.crt key gnmi.key validity 30000 parameters common-name <name>
+configure session gnmi
+management security
+   ssl profile gnmi
+      certificate gnmi.crt key gnmi.key
+management api gnmi
+   transport grpc default
+      vrf MGMT
+      ssl profile gnmi
+commit
+write memory
+```
+
+`show management api gnmi` then says "running on port 6030, in MGMT VRF". **Fetch keys** shows
+the certificate's subject, serial number and modulus: compare them with
+`show management security ssl certificate gnmi.crt` (EOS shows no fingerprint) and with
+`show management ssh hostkey ed25519 public` (also `rsa`, `ecdsa`) for the SSH keys. The
+pin is the certificate's **key**: the collector trusts a certificate only if it carries a pinned
+key, and logs in with its own account. 30000 days (the longest EOS allows) means it never needs
+renewing in practice; if one does expire, `FabricGnmiCertificateExpiring` warns 30 days before,
+and re-issuing it **on the same key** needs no new pin (the same command without `generate`, as
+above). A new key (`security pki key generate`, a replaced switch) is refused until it is pinned
+again, as an SSH key would be.
 
 **A switch replaced, reset or re-keyed** (RMA, factory reset, keys regenerated on the
 switch, or another switch given a decommissioned switch's address): its keys change, so the
