@@ -253,11 +253,10 @@ class Collector:
                                                on_certificate=lambda t, name=name: self.metrics.record_certificate(name, t))
                 else:
                     session = self.session_factory(target, self.login, self.password)
-                # shortcut: no control-plane or hardware state from Arista yet (interfaces, counters, LLDP only)
                 task = asyncio.create_task(poll_device(name, session, self.metrics, self.counter_interval,
                                                        self.state_every, self.state_interval,
-                                                       control_every=None if target.gnmi else self.control_every,
-                                                       hardware_every=None if target.gnmi else self.hardware_every))
+                                                       control_every=self.control_every,
+                                                       hardware_every=self.hardware_every))
                 self.tasks[name] = (target, task, session)
 
     async def stop(self) -> None:

@@ -24,8 +24,9 @@ runs it, its databases and its backups as you would the switches' own admin acce
   bad deploy cannot lock the platform out. The only opt-in exceptions, off by default: people's
   login over RADIUS (deployed one switch at a time under a self-reverting `commit trial`, taken
   back if the platform cannot log in again) and local accounts the platform itself created.
-- **Reads are read-only.** The collector only sends NETCONF `<get>` (Arista: gNMI Get). Where the CLI is needed for
-  reads (imports, route view), only commands from fixed `display` allow-lists are sent.
+- **Reads are read-only.** The collector only sends NETCONF `<get>` (Arista: gNMI Get, never Set). Where the CLI is
+  needed for reads (imports, route view; Arista's control plane through gNMI's `cli` origin), only commands from
+  fixed `display` / `show` lists are sent.
 - **Intent freeze.** While a deploy is approved or rolling out, intent writes are refused, so
   nothing unapproved can slip into a running rollout.
 - **Waves.** A rollout never touches both switches of an M-LAG pair at once, and stops starting
