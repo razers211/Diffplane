@@ -194,9 +194,14 @@ and every Huawei golden unchanged:
    `FabricGnmiCertificateExpiring` 30 days before expiry) needs no new pin. It reads
    with gNMI Get alone: `interfaces/interface/state` (status, counters, ifindex) every 5 s, port
    speeds and LLDP neighbours every 25 s, into the same metrics as NETCONF. So topology, traffic,
-   health, the pre-deploy port-layout check and deploy verification work as for Huawei. Not read
-   yet: control-plane state (BGP, MLAG) and hardware. On vEOS-lab the three reads took 0.24 s,
-   0.2 s and 0.1 s.
+   health, the pre-deploy port-layout check and deploy verification work as for Huawei. On
+   vEOS-lab the three reads took 0.24 s, 0.2 s and 0.1 s.
+   The control plane is read every 25 s: BGP peers per family from OpenConfig; OSPF neighbours,
+   MLAG, VTEPs, route counts per VRF and MAC counts from show commands through gNMI's `cli` origin
+   (their JSON; Get only, from a fixed list in `collector/gnmi.py`), 0.8-1.4 s per switch. Hardware:
+   model and release (`show version`), CPU and memory (OpenConfig `system`). Not read from Arista:
+   fans, power, temperatures and optics (vEOS has none, so their forms could not be seen); the
+   Hardware tab lists them as not read.
 7. **EVE-NG lab** (2 spines, 2 MLAG pairs, 2 hosts on vEOS-lab): each form checked on the console,
    then deploys and removals with an empty diff, and traffic between the pairs.
    *Done* on vEOS-lab 4.33 (2 spines, 3 MLAG pairs, a host dual-homed by LACP on each of two

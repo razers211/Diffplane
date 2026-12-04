@@ -363,6 +363,65 @@ def test_gnmi_replies_fill_the_same_state_as_netconf():
     assert got.neighbors == [Neighbor("Ethernet6", "eos-spine1", "Ethernet1", "50:00:00:00:00:01", "to eos-leaf1 Ethernet6")]
 
 
+
+def test_gnmi_control_plane_and_hardware_fill_the_same_state_as_netconf():
+    """vEOS-lab 4.33's replies (trimmed): BGP from OpenConfig, the rest from show commands' JSON, named as
+    the Huawei side names them (the global table `_public_`, families, states in lower case)."""
+    from collector import control, gnmi
+
+    peer = {"name": "default", "neighbor-address": "10.60.0.1"}
+    bgp = [(peer, {"openconfig-network-instance:session-state": "ESTABLISHED", "openconfig-network-instance:peer-as": 65020,
+                   "openconfig-network-instance:last-established": str(1000 * 10**9)}),
+           ({**peer, "neighbor-address": "10.60.0.9"}, {"openconfig-network-instance:session-state": "ACTIVE",
+                                                       "openconfig-network-instance:peer-as": 65020})]
+    families = [(peer, {"openconfig-network-instance:active": False,
+                        "openconfig-network-instance:afi-safi-name": "openconfig-bgp-types:IPV4_UNICAST",
+                        "openconfig-network-instance:prefixes": {"installed": 0, "received": 0, "sent": 0}}),
+                (peer, {"openconfig-network-instance:active": True, "openconfig-network-instance:enabled": True,
+                        "openconfig-network-instance:afi-safi-name": "openconfig-bgp-types:L2VPN_EVPN",
+                        "openconfig-network-instance:prefixes": {"installed": 8, "received": 8, "sent": 5}}),
+                ({**peer, "neighbor-address": "10.60.0.9"}, {"openconfig-network-instance:enabled": True,
+                 "openconfig-network-instance:afi-safi-name": "openconfig-bgp-types:L2VPN_EVPN"})]
+    cli = {
+        "ospf": {"vrfs": {"default": {"instList": {"1": {"ospfNeighborEntries": [
+            {"adjacencyState": "full", "details": {"areaId": "0.0.0.0"}, "interfaceAddress": "10.61.0.25",
+             "interfaceName": "Ethernet5", "routerId": "10.60.0.2"}]}}}}},
+        "mlag": {"detail": {"mlagState": "primary"}, "negStatus": "connected", "peerLink": "Port-Channel10",
+                 "peerLinkStatus": "up", "state": "active"},
+        "mlag-ports": {"interfaces": {"1": {"localInterface": "Port-Channel1", "localInterfaceStatus": "up"}}},
+        "vxlan": {"interfaces": {"Vxlan1": {"srcIpAddr": "10.60.1.1"}}},
+        "vteps": {"interfaces": {"Vxlan1": {"vteps": ["10.60.1.2"]}}},
+        "macs": {"vlanCounts": {"500": {"dynamic": 1, "multicast": 0, "unicast": 3}, "1": {"dynamic": 0, "multicast": 0, "unicast": 1}}},
+        "vrfs": None,   # refused
+    }
+    routes = {"default": {"connected": 3, "static": 0, "aggregate": 0, "ospfCounts": {"ospfTotal": 21},
+                          "bgpCounts": {"bgpTotal": 0}}, "web-500": {"connected": 1, "bgpCounts": {"bgpTotal": 1}}}
+    got = gnmi.parse_control(bgp, families, cli, routes, now=1060)
+    assert got.bgp == [control.BgpPeer("_public_", "10.60.0.1", "evpn", control.BGP_UP, "65020", 60, 8, 8, 5),
+                       control.BgpPeer("_public_", "10.60.0.9", "evpn", "active", "65020", None, None, None, None)]
+    assert got.ospf == [control.OspfNeighbor("_public_", "0.0.0.0", "Ethernet5", "10.60.0.2", "10.61.0.25", control.OSPF_UP)]
+    assert got.routes[("_public_", "ospf")] == (21, 21) and got.routes[("web-500", "bgp")] == (1, 1)
+    assert ("web-500", "ospf") not in got.routes
+    assert got.dfs == {"role": "primary", "state": "active", "heartbeat": control.HEARTBEAT_OK, "causation": "connected"}
+    assert got.peer_links == {"Port-Channel10": True} and got.mlag_ports == {"Port-Channel1": True}
+    assert got.tunnels == [control.Tunnel("10.60.1.1", "10.60.1.2", "up")]
+    assert got.macs == {"total": 4, "dynamic": 1, "static": 3}
+    assert got.missing == {"vrfs"}
+
+    lost = gnmi.parse_control([], [], {"mlag": {"negStatus": "disconnected", "state": "inactive"}}, {})
+    assert lost.dfs["heartbeat"] != control.HEARTBEAT_OK
+    assert gnmi.parse_control([], [], {"mlag": {"state": "disabled"}}, {}).dfs == {}   # no MLAG configured
+    spine = gnmi.parse_control([], [], {"vxlan": None, "vteps": {"interfaces": {}}, "mlag": {"state": "disabled"}}, {})
+    assert spine.tunnels == [] and spine.missing == set()   # a spine has no Vxlan1: nothing refused
+
+    hw = gnmi.parse_hardware("environment", {"modelName": "vEOS-lab", "version": "4.33.1.1F"},
+                             {"openconfig-system:physical": "6149222400", "openconfig-system:used": "1853779968"},
+                             [({"index": "0"}, {"openconfig-system:idle": {"instant": 91}}),
+                              ({"index": "ALL"}, {"openconfig-system:idle": {"instant": 93}})])
+    assert hw.system == ("vEOS-lab", "4.33.1.1F", "") and hw.cpu == {"1": (7.0, None)}
+    assert hw.memory == {"1": (30.1, None)} and hw.missing == {"fans-power", "temperature"}
+    assert gnmi.parse_hardware("optics", None, None, []).missing == {"optics"}
+
 def test_gnmi_trusts_a_certificate_only_on_a_pinned_key_and_reports_its_expiry():
     """The switch's live certificate is checked before any connection; renewed on the same key it
     is trusted, with its expiry exported (FabricGnmiCertificateExpiring), forgotten with the switch."""
