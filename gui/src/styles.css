@@ -733,6 +733,7 @@ input.narrow-wide { width: 9em; }
 .hostkeys h3 { margin: 0; font-size: 13px; }
 .hostkeys .key-ports { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .hostkeys table.keys { width: 100%; }
+.hostkeys .keytext { overflow-wrap: anywhere; }
 .hostkeys p { margin: 0; }
 .ztp { display: flex; flex-direction: column; gap: 8px; }
 .ztp h3 { margin: 0; font-size: 13px; }
