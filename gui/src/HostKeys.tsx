@@ -10,7 +10,7 @@ import { useCan } from "./role";
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\d+: /, "");
 const PORTS: ["22" | "830", string][] = [["22", "SSH (Annet)"], ["830", "NETCONF (collector)"]];
 
-export function KeyRows({ keys }: { keys: KeyInfo[] }) {
+export function KeyRows({ keys, full = false }: { keys: KeyInfo[]; full?: boolean }) {
   if (keys.length === 0) return <p className="faint small">none</p>;
   return (
     <div className="tablewrap">
@@ -19,7 +19,8 @@ export function KeyRows({ keys }: { keys: KeyInfo[] }) {
         {keys.map((k) => (
           <tr key={k.key}>
             <td className="mono small">{k.type}</td>
-            <td className="mono small">{k.sha256}<br /><span className="faint">MD5 {k.md5}</span></td>
+            <td className="mono small">{k.sha256}<br /><span className="faint">MD5 {k.md5}</span>
+              {full && <><br /><span className="faint keytext">{k.key.split(" ")[1]}</span></>}</td>
           </tr>
         ))}
       </tbody>
@@ -56,7 +57,7 @@ export function HostKeys({ name, pinned, onChanged }: { name: string; pinned: bo
     setError(null);
     setBusy(true);
     try {
-      const keys = [...new Set([...offer.offered["22"], ...offer.offered["830"]].map((k) => k.key))];
+      const keys = [...new Set(Object.values(offer.offered).flat().map((k) => k.key))];
       const r = await pinHostKeys(name, keys);
       setOffer(null);
       setDone(`Pinned ${r.fingerprints.join(", ")}.`);
@@ -79,6 +80,8 @@ export function HostKeys({ name, pinned, onChanged }: { name: string; pinned: bo
     }
   };
 
+  // An Arista switch is reached over SSH alone: the answer has no port 830.
+  const sshOnly = offer !== null && !("830" in offer.offered);
   return (
     <div className="hostkeys">
       <div className="inline">
@@ -96,14 +99,16 @@ export function HostKeys({ name, pinned, onChanged }: { name: string; pinned: bo
         <div className="offer">
           <p className="muted small">
             {name} ({offer.address}) offers these keys. Fetching over the network proves nothing by itself:
-            compare the fingerprints with the switch's own display of its host key on its console
-            (<code>display rsa local-key-pair public</code>, operations guide, "SSH host keys") before pinning.
+            compare them with the switch's own display of its host key on its console before pinning
+            {sshOnly
+              ? <> (<code>show management ssh hostkey ed25519 public</code>, also <code>rsa</code> and <code>ecdsa</code>: it shows the key itself, as below the fingerprint).</>
+              : <> (<code>display rsa local-key-pair public</code>, operations guide, "SSH host keys").</>}
           </p>
           <div className="key-ports">
-            {PORTS.map(([port, label]) => (
+            {PORTS.filter(([port]) => port in offer.offered).map(([port, label]) => (
               <div key={port}>
                 <b className="small">Port {port} · {label}</b>
-                <KeyRows keys={offer.offered[port]} />
+                <KeyRows keys={offer.offered[port]} full={sshOnly} />
               </div>
             ))}
           </div>

@@ -166,6 +166,15 @@ def link_states(output: str) -> dict[str, bool]:
     return {name: s.get("linkStatus") == "connected" for name, s in data["interfaceStatuses"].items()}
 
 
+async def arista_links(annet, device: dict) -> dict[str, bool]:
+    """Port -> up of an Arista switch, read over SSH through gnetcli and its pinned key."""
+    from orchestrator import switch_cli
+
+    ip = ((device.get("primary_ip4") or {}).get("address") or "").split("/")[0]
+    [output] = await annet.commands(device["name"], ip, [switch_cli.Step("show interfaces status | json")], kind="arista")
+    return link_states(output)
+
+
 class Verifier:
     """Is the device fine after its deploy? Diff empty, collector polled it, links not lost.
 
@@ -192,11 +201,8 @@ class Verifier:
         if is_arista(found):
             from orchestrator import switch_cli
 
-            ip = ((found.get("primary_ip4") or {}).get("address") or "").split("/")[0]
             try:
-                [output] = await self.annet.commands(device, ip, [switch_cli.Step("show interfaces status | json")],
-                                                     kind="arista")
-                oper = link_states(output)
+                oper = await arista_links(self.annet, found)
             except (switch_cli.SwitchCliError, ValueError, KeyError) as exc:
                 raise VerificationFailed(f"cannot read the links of {device}: {exc}") from exc
             return {port: oper[port] for port in await self.fabric_ports(device) if port in oper}

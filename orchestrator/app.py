@@ -99,7 +99,8 @@ async def lifespan(app: FastAPI):
         app.state.deploys.drafts, app.state.deploys.draft_patches = app.state.drafts, drafts.subprocess_patches
         from orchestrator import checks as fabric_checks
         app.state.deploys.checker = lambda site, nb=None: fabric_checks.check_fabric(
-            nb or app.state.netbox, app.state.prometheus, site)
+            nb or app.state.netbox, app.state.prometheus, site,
+            arista_ports=lambda device: deploys.arista_links(app.state.annet, device))
         if problem := app.state.backups.problem():
             print(f"backups: {problem}", file=sys.stderr, flush=True)
         app.state.backup_scheduler = backups.BackupScheduler(app.state.backups)

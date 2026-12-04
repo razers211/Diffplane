@@ -167,13 +167,16 @@ and every Huawei golden unchanged:
    (placeholder servers).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
-   *Built, not yet deployed from the platform:* Annet's EOS deploy (`configure session`, `commit`,
+   *Built:* Annet's EOS deploy (`configure session`, `commit`,
    `write memory`) on approval as for Huawei. Until the collector (step 6) a switch is verified by
    an empty diff and its links read over SSH (`show interfaces status | json`, through gnetcli and
    the pinned key) before and after, so a fabric link that was up and went down fails it; the
    `write memory` is its save. Host keys are pinned on port 22 alone (EOS has no NETCONF here) and
    the collector leaves Arista switches alone, so they have no health score, alerts or traffic yet.
-   Upgrades stay Huawei only.
+   Upgrades stay Huawei only. The pre-deploy port-layout check reads an Arista switch's ports the
+   same way. On the vEOS-lab fabric a deploy from the platform rolled out in pair-safe waves and
+   verified every switch; each had saved its config (running equal to startup) and no
+   configuration session was left open.
 6. **Collector over gNMI/OpenConfig** for interface state, counters and LLDP.
 7. **EVE-NG lab** (2 spines, 2 MLAG pairs, 2 hosts on vEOS-lab): each form checked on the console,
    then deploys and removals with an empty diff, and traffic between the pairs.
