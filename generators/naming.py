@@ -4,8 +4,8 @@ NetBox keeps each switch's own names, so code that creates a name asks for the v
 and code that reads one recognises every vendor's (the forms never collide). Vendors are
 Annet's names (`device.hw.vendor`): "huawei" or "arista".
 
-Huawei VRP: verified on the lab switch. Arista EOS: from Arista's documentation, unverified
-until the EVE-NG lab (ROADMAP.md, Second vendor).
+Huawei VRP: verified on the lab switch. Arista EOS: deployed on a vEOS-lab 4.33 fabric with an
+empty diff (ROADMAP.md, Second vendor).
 """
 
 import re

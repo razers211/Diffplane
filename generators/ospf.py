@@ -66,7 +66,7 @@ class Ospf(PartialGenerator):
                 if fabric_value(device, "link_ospf_bfd", True):
                     yield "ospf bfd enable"
 
-    # EOS (unverified until the lab deploy; forms seen in a vEOS-lab 4.33 config session): routing
+    # EOS (deployed on vEOS-lab 4.33 with an empty diff): routing
     # is off by default (`no ip routing`); interfaces join the area with `ip ospf area`, BFD per
     # link with `ip ospf neighbor bfd`. EOS adds `max-lsa 12000` to the process by itself, so only
     # the router ID is owned there.
