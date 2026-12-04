@@ -21,7 +21,7 @@ from orchestrator import documents
 from orchestrator import redact
 from orchestrator.db import Setting
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError
+from orchestrator.segments import SegmentError, refuse_on_arista
 
 PREFIX = "ospf-keys:"
 NS = "urn:huawei:yang:huawei-keychain"
@@ -92,6 +92,8 @@ async def set_enabled(nb: NetBoxClient, sessions, verifier, site: str, enabled: 
     context, auth = await _context(nb, site)
     if enabled == bool(auth.get("enabled")):
         return await get(nb, site)
+    if enabled:
+        await refuse_on_arista(nb, site, "link authentication")
     devices = await _active(nb, site)
     if devices and verifier.prometheus is None:
         raise SegmentError("cannot tell whether a fabric link is up: no telemetry")

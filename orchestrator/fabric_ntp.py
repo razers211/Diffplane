@@ -12,7 +12,7 @@ import re
 from generators import naming
 from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError
+from orchestrator.segments import SegmentError, refuse_on_arista
 
 VPN_NAME = re.compile(r"[A-Za-z0-9_.-]{1,31}")
 
@@ -125,6 +125,8 @@ async def get_netstream(nb: NetBoxClient, site: str) -> dict:
 async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | None, port: int | None) -> dict:
     """Turn NetStream on (the collector's IPv4 address and UDP port, reached over MEth in
     `_management_vpn_`) or off; turning it off keeps the address for next time."""
+    if enabled:
+        await refuse_on_arista(nb, site, "NetStream")
     current = await get_netstream(nb, site)
     host = (host or "").strip() or current["host"]
     port = port or current["port"] or 2055

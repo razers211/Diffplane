@@ -145,6 +145,47 @@ def test_what_arista_does_not_build_yet_is_refused():
         asyncio.run(dhcp_relay.set_relay(nb, "example-eos", 10500, [{"address": "192.0.2.10"}]))
 
 
+
+def test_features_with_no_arista_generator_cannot_be_turned_on():
+    """Intent no Arista switch would get is refused; turning a feature off, or emptying intent, is not."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import dci, fabric_ntp, microseg, ospf_auth, port_settings, protection, qos, switch_login
+    from orchestrator.routing import Routing
+    from orchestrator.routing_intent import DeviceRouting, RoutingStore
+    from orchestrator.segments import SegmentError
+    from orchestrator.trunks import Trunks
+
+    nb = _seeded_eos()
+    site = "example-eos"
+    routes = DeviceRouting.model_validate({"prefix_lists": {"P": [{"index": 10, "action": "permit", "prefix": "10.0.0.0/8"}]}})
+    side = {"fabric": site, "pair": ["eos-leaf1", "eos-leaf2"], "uplinks": {}}
+    refused = {
+        "a firewall or ISP service": Routing(nb).create_service(site, "FW", "eos-leaf1", "Ethernet3", 3000,
+                                                                "10.255.0.1/30", "10.255.0.2"),
+        "routing intent": RoutingStore(nb).set_device(site, "eos-leaf1", routes),
+        "microsegmentation": microseg.set_mode(nb, site, "learn"),
+        "QoS": qos.set_enabled(nb, site, True),
+        "port settings": port_settings.set_enabled(nb, None, site, True),
+        "port protection": protection.set_mode(nb, site, "on"),
+        "link authentication": ospf_auth.set_enabled(nb, None, None, site, True, "test"),
+        "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
+        "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
+        "NetStream": fabric_ntp.set_netstream(nb, site, True, "192.0.2.5", 2055),
+        "a DC link": dci.set_link(nb, "dc2", [side, {**side, "fabric": "elsewhere"}]),
+    }
+    for what, call in refused.items():
+        with pytest.raises(SegmentError, match=f"{what} is not built for Arista"):
+            asyncio.run(call)
+    with pytest.raises(SegmentError, match="a single trunk is not built for Arista"):
+        asyncio.run(Trunks(nb).create("eos-leaf1", 20, ["Ethernet3"], False))
+
+    assert asyncio.run(microseg.set_mode(nb, site, "off")) == {"mode": "off"}
+    assert asyncio.run(qos.set_enabled(nb, site, False)) == {"enabled": False}
+    asyncio.run(RoutingStore(nb).set_device(site, "eos-leaf1", DeviceRouting()))
+
 def test_an_arista_gateway_mac_is_never_a_vrrp_mac():
     """EOS refuses a virtual router MAC in 00:00:5e:00:01/02:xx (vEOS-lab 4.33)."""
     import asyncio

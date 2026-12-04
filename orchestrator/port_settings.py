@@ -28,7 +28,7 @@ import re
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
 from seed.ports import is_copper
-from orchestrator.segments import MLAG_TAG, PEER_LINK_TAG, UNNUMBERED_TAG, SegmentError, Segments, _cf, _ref_id
+from orchestrator.segments import MLAG_TAG, PEER_LINK_TAG, UNNUMBERED_TAG, SegmentError, Segments, _cf, _ref_id, refuse_on_arista
 from generators import naming
 
 
@@ -296,6 +296,8 @@ def _fields(values: dict) -> dict:
 async def set_enabled(nb, annet, fabric: str, enabled: bool) -> dict:
     """On: adopt what the switches have (read again now), then manage. Off: stop managing; the lines
     stay on the switches and NetBox keeps the values."""
+    if enabled:
+        await refuse_on_arista(nb, fabric, "port settings")
     doc = await document(nb, fabric)
     adopted = []
     if enabled and not (doc["enabled"] and doc.get("members")):

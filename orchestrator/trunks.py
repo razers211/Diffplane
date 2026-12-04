@@ -133,7 +133,11 @@ class Trunks:
         if len(set(members)) != len(members):
             raise SegmentError("a member port is listed twice")
         device = await self._device(name)
-        trunk = naming.trunk(seed_ports.vendor_of_model((device.get("device_type") or {}).get("model")), number)
+        vendor = seed_ports.vendor_of_model((device.get("device_type") or {}).get("model"))
+        if vendor == naming.ARISTA and not mlag:
+            raise SegmentError(f"{name} is an Arista switch: a single trunk is not built for Arista switches yet "
+                               "(an M-LAG trunk is)")
+        trunk = naming.trunk(vendor, number)
         devices = [device]
         if mlag:
             peer = await self._peer(device)

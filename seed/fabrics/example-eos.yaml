@@ -1,6 +1,6 @@
 # Example Arista fabric: 2 spines, 3 MLAG pairs (two leaf pairs, one border pair) on vEOS-lab.
 # Every leaf has its first uplink on Ethernet6 and its second on Ethernet5; each pair is cabled
-# on Ethernet7-8. EOS forms are unverified until the lab deploy (ROADMAP.md, Second vendor).
+# on Ethernet7-8. The EOS forms are the ones deployed on vEOS-lab (ROADMAP.md, Second vendor).
 fabric:
   name: example-eos
   vendor: arista

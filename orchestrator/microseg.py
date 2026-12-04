@@ -22,7 +22,7 @@ import re
 from generators.microsegmentation import PROTOCOLS, contract_rules
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
-from orchestrator.segments import SEGMENT_NAME, SegmentError, context_name
+from orchestrator.segments import SEGMENT_NAME, SegmentError, context_name, refuse_on_arista
 
 KEY = "microsegmentation"
 MODES = ("off", "learn", "enforce")
@@ -225,6 +225,8 @@ async def sync(nb, fabric: str, segments: dict) -> None:
 async def set_mode(nb, fabric: str, mode: str) -> dict:
     if mode not in MODES:
         raise SegmentError(f"mode {mode!r}: off, learn or enforce")
+    if mode != "off":
+        await refuse_on_arista(nb, fabric, "microsegmentation")
     doc = await document(nb, fabric)
     await _save(nb, fabric, {**doc, "mode": mode})
     context = await documents.find(nb, context_name(fabric))

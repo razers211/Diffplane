@@ -806,9 +806,11 @@ class RoutingStore:
                          library: LibraryChange | None = None) -> RoutingDocument:
         """Replace a target's routing intent (a device, or an M-LAG pair '<leaf>+<leaf>'), and
         change the fabric's library with it (one write: a new list and the peer using it)."""
-        from orchestrator.segments import SegmentError
+        from orchestrator.segments import SegmentError, refuse_on_arista
 
         devices = await self.check_target(fabric, target)
+        if routing != DeviceRouting() or library not in (None, LibraryChange()):   # emptying one stays allowed
+            await refuse_on_arista(self.nb, fabric, "routing intent")
         for device in devices:
             await self._check_service_peers(fabric, device, routing)
         await self._check_vpns(fabric, target, routing)
