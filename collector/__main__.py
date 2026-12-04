@@ -2,8 +2,9 @@
 
     python -m collector
 
-Read-only by design: it only issues NETCONF <get>. It only talks to a switch
-whose NETCONF host key is pinned in NetBox (orchestrator/hostkeys.py); others count as down.
+Read-only by design: it only issues NETCONF <get> (Arista: gNMI Get, collector/gnmi.py). It only
+talks to a switch whose NETCONF host key (Arista: gNMI certificate) is pinned in NetBox
+(orchestrator/hostkeys.py); others count as down.
 
 one NETCONF session per switch, kept open (the switch resets rapid
 reconnects). Interface counters of physical ports every COLLECTOR_COUNTER_INTERVAL (5 s),
@@ -43,7 +44,7 @@ from ncclient import manager
 from ncclient.operations import RPCError
 from prometheus_client import REGISTRY, start_http_server
 
-from collector import control, hardware
+from collector import control, gnmi, hardware
 from collector.metrics import FAST, FULL, FabricCollector
 from collector.state import COUNTERS_FILTER, STATE_FILTER, DeviceState, parse
 from orchestrator import hostkeys
@@ -56,8 +57,9 @@ log = logging.getLogger("collector")
 @dataclass(frozen=True)
 class Target:
     address: str
-    pins: tuple[str, ...]   # pinned NETCONF keys; a change closes the session (key checked again)
+    pins: tuple[str, ...]   # pinned NETCONF keys (gNMI: certificates); a change closes the session (checked again)
     check: object = field(default=None, compare=False)   # ncclient unknown-host callback from the pins
+    gnmi: bool = False      # an Arista switch, read over gNMI (collector/gnmi.py)
 
 
 def shared_login(shared: str | None = None) -> tuple[str, str] | None:
@@ -152,7 +154,9 @@ async def active_devices(netbox: NetBoxClient) -> dict[str, Target | None]:
     for d in devices:
         if not d.get("primary_ip4"):
             continue
-        if hostkeys.ports_of(d) == (hostkeys.SSH_PORT,):   # shortcut: no NETCONF on Arista; gNMI comes with ROADMAP's Arista step 6
+        if hostkeys.GNMI_PORT in hostkeys.ports_of(d):   # Arista: the pinned gNMI certificate
+            pins = tuple(sorted(hostkeys.pins(d)[hostkeys.GNMI_PORT]))
+            found[d["name"]] = Target(hostkeys.address(d), pins, gnmi=True) if pins else None
             continue
         check = hostkeys.netconf_check(d)
         pins = tuple(sorted(hostkeys.pins(d)[hostkeys.NETCONF_PORT]))
@@ -240,15 +244,20 @@ class Collector:
                 del self.tasks[name]
         for name, target in devices.items():
             if target is None:
-                log.warning("%s: no pinned NETCONF host key; not polled (python -m orchestrator.hostkeys pin %s)",
-                            name, name)
-                self.metrics.record_failure(name, "no pinned NETCONF host key")
+                log.warning("%s: no pinned NETCONF host key or gNMI certificate; not polled (pin it on its page)",
+                            name)
+                self.metrics.record_failure(name, "no pinned NETCONF host key or gNMI certificate")
             elif name not in self.tasks:
-                session = self.session_factory(target, self.login, self.password)
+                if target.gnmi:
+                    session = gnmi.GnmiSession(target, self.login, self.password, logins=shared_login,
+                                               on_certificate=lambda t, name=name: self.metrics.record_certificate(name, t))
+                else:
+                    session = self.session_factory(target, self.login, self.password)
+                # shortcut: no control-plane or hardware state from Arista yet (interfaces, counters, LLDP only)
                 task = asyncio.create_task(poll_device(name, session, self.metrics, self.counter_interval,
                                                        self.state_every, self.state_interval,
-                                                       control_every=self.control_every,
-                                                       hardware_every=self.hardware_every))
+                                                       control_every=None if target.gnmi else self.control_every,
+                                                       hardware_every=None if target.gnmi else self.hardware_every))
                 self.tasks[name] = (target, task, session)
 
     async def stop(self) -> None:

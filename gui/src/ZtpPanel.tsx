@@ -36,7 +36,7 @@ export function ZtpPanel({ name, site, mac, onActivated }: { name: string; site?
     }
   };
   const reported = reg?.offered_keys;
-  const keys = reg?.offered ? [...new Set([...reg.offered["22"], ...reg.offered["830"]])] : [];
+  const keys = reg?.offered ? [...new Set([...(reg.offered["22"] ?? []), ...(reg.offered["830"] ?? [])])] : [];
 
   return (
     <div className="ztp">

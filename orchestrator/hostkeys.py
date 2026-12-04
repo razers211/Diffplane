@@ -34,16 +34,18 @@ from pathlib import Path
 FIELD = "ssh_host_keys"
 SSH_PORT = 22         # gnetcli (annet fetch and deploy)
 NETCONF_PORT = 830    # collector
+GNMI_PORT = 6030      # collector on Arista: gNMI over TLS; its pin is the switch's certificate
 PORTS = (SSH_PORT, NETCONF_PORT)
+CERT = "x509"         # a pinned certificate: "x509 <base64 DER>", next to the SSH keys
 
 
 def ports_of(device: dict) -> tuple[int, ...]:
-    """The ports pinned for a switch: an Arista switch is reached over SSH only (no NETCONF)."""
+    """The ports pinned for a switch: an Arista switch is reached over SSH and gNMI (no NETCONF)."""
     from generators import naming
     from seed import ports
 
     model = (device.get("device_type") or {}).get("model")
-    return PORTS if ports.vendor_of_model(model) == naming.HUAWEI else (SSH_PORT,)
+    return PORTS if ports.vendor_of_model(model) == naming.HUAWEI else (SSH_PORT, GNMI_PORT)
 # Host key algorithm -> the key it is signed with. The three RSA algorithms share one key.
 FETCHABLE = {
     "ssh-ed25519": "ssh-ed25519",
@@ -71,6 +73,12 @@ def parse_key(text: str) -> str:
     if len(parts) < 2:
         raise HostKeyError(f"not a public key (expected '<type> <base64>'): {text!r}")
     kind, data = parts[0], parts[1]
+    if kind == CERT:
+        try:
+            certificate(f"{kind} {data}")
+        except ValueError as exc:
+            raise HostKeyError(f"not a valid certificate: {exc}") from exc
+        return f"{kind} {data}"
     try:
         blob = base64.b64decode(data, validate=True)
         (length,) = struct.unpack(">I", blob[:4])
@@ -88,9 +96,34 @@ def fingerprint(key: str) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
+def certificate(key: str):
+    """The certificate of a "x509 <base64 DER>" pin."""
+    from cryptography import x509
+
+    return x509.load_der_x509_certificate(base64.b64decode(key.split()[1], validate=True))
+
+
+def identity(key: str) -> str:
+    """What a pin stands for: a certificate by its public key (renewed on the same key, it stays
+    pinned), an SSH key by itself."""
+    if key.split()[0] != CERT:
+        return key
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    return CERT + " " + base64.b64encode(
+        certificate(key).public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).decode()
+
+
+def certificate_pem(key: str) -> bytes:
+    from cryptography.hazmat.primitives.serialization import Encoding
+
+    return certificate(key).public_bytes(Encoding.PEM)
+
+
 def pins(device: dict) -> dict[int, list[str]]:
     stored = (device.get("custom_fields") or {}).get(FIELD) or {}
-    return {port: list(stored.get(str(port)) or []) for port in PORTS}
+    ports = PORTS + ((GNMI_PORT,) if GNMI_PORT in ports_of(device) else ())
+    return {port: list(stored.get(str(port)) or []) for port in ports}
 
 
 def address(device: dict) -> str | None:
@@ -106,6 +139,8 @@ def known_hosts_lines(devices: list[dict]) -> list[str]:
         if ip is None:
             continue
         for port, keys in pins(device).items():
+            if port == GNMI_PORT:   # a certificate, not an SSH key
+                continue
             host = ip if port == SSH_PORT else f"[{ip}]:{port}"
             lines += [f"{host} {key}" for key in keys]
     return lines
@@ -237,13 +272,24 @@ def _retry(what: str, call):
             time.sleep(RETRY_PAUSE)
 
 
+def fetch_certificate(host: str, port: int, timeout: float = 10.0) -> Offer:
+    """The certificate a TLS server presents, unverified: a person compares it before it is pinned."""
+    import ssl
+
+    pem = _retry(f"cannot read the certificate of {host} port {port}",
+                 lambda: ssl.get_server_certificate((host, port), timeout=timeout))
+    return Offer([f"{CERT} {base64.b64encode(ssl.PEM_cert_to_DER_cert(pem)).decode()}"], ["tls"])
+
+
 def fetch_keys(host: str, port: int, timeout: float = 10.0) -> Offer:
-    """Every host key the server offers, without logging in.
+    """Every host key the server offers, without logging in (a TLS port: its certificate).
 
     One connection reads the algorithms the server lists, then one per key it has. The keys
     are not trusted by fetching them: a person compares their fingerprints with the
     switch's console before they are pinned.
     """
+    if port == GNMI_PORT:
+        return fetch_certificate(host, port, timeout)
     logging.getLogger("paramiko").setLevel(logging.CRITICAL)   # it logs every refused handshake
     where = f"{host} port {port}"
     algorithms = _retry(f"cannot read the host key algorithms of {where}",
@@ -292,7 +338,12 @@ def describe(pinned: dict[int, list[str]]) -> str:
 # and the switch is fetched again so they are pinned only if it still offers exactly those.
 
 def key_info(key: str) -> dict:
-    return {"key": key, "type": key.split()[0], "sha256": fingerprint(key), "md5": md5_fingerprint(key)}
+    info = {"key": key, "type": key.split()[0], "sha256": fingerprint(key), "md5": md5_fingerprint(key)}
+    if info["type"] == CERT:   # EOS's console shows a certificate's serial and modulus, no fingerprint
+        cert = certificate(key)
+        info |= {"serial": format(cert.serial_number, "x"), "modulus": format(cert.public_key().public_numbers().n, "x"),
+                 "subject": cert.subject.rfc4514_string(), "not_after": cert.not_valid_after_utc.isoformat()}
+    return info
 
 
 async def _fetch_all(device: dict, fetch) -> dict[int, Offer]:
@@ -315,7 +366,8 @@ async def offer(netbox, name: str, fetch=None) -> dict:
         "address": address(device),
         "offered": {str(port): [key_info(k) for k in keys] for port, keys in fetched.items()},
         "pinned": {str(port): [key_info(k) for k in keys] for port, keys in current.items()},
-        "unchanged": {port: current[port] for port in fetched} == fetched,
+        "unchanged": all({identity(k) for k in current[port]} == {identity(k) for k in keys}
+                         for port, keys in fetched.items()),
         "same_on_both_ports": set(fetched[SSH_PORT]) == set(fetched.get(NETCONF_PORT, fetched[SSH_PORT])),
         "unsupported": {str(port): o.unsupported for port, o in offers.items() if o.unsupported},
     }

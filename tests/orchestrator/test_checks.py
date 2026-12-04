@@ -76,29 +76,6 @@ def test_on_the_lab_model():
     assert [f["check"] for f in result["findings"]] == ["unattached"]
 
 
-
-def test_an_arista_switch_has_its_ports_read_over_ssh():
-    """No collector on Arista yet: the port-layout check reads the switch's ports over SSH instead."""
-    from tests.orchestrator.test_hostkeys import arista_netbox
-
-    nb = arista_netbox()   # eos-leaf1 active, model vEOS-lab (ports assumed Ethernet1-8)
-    layout = [f"Ethernet{n}" for n in range(1, 9)]
-
-    def reader(ports):
-        async def read(device):
-            assert device["name"] == "eos-leaf1"
-            return dict.fromkeys(ports + ["Management1"], True)
-        return read
-
-    def layout_findings(**kw):
-        return [f["text"] for f in asyncio.run(check_fabric(nb, None, "eos", **kw))["findings"] if f["check"] == "port-layout"]
-
-    assert layout_findings(arista_ports=reader(layout)) == []
-    (message,) = layout_findings()   # not read: blocks, and says why
-    assert "could not be read over SSH" in message
-    (message,) = layout_findings(arista_ports=reader(layout + ["Ethernet9"]))
-    assert "not in the model: Ethernet9" in message
-
 def routed(name, gateway, firewall=None, peers=()):
     return {"name": name, "bd_id": 1, "routing": {"gateway": gateway, "firewall": firewall, "peers": list(peers)}}
 

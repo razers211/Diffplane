@@ -96,14 +96,13 @@ async def preview_rollback(site: str, snapshot_id: int, device: str | None = Non
 
 
 @router.get("/fabrics/{site}/checks", dependencies=[LOGIN])
-async def fabric_checks(site: str, request: Request, netbox: NetBoxClient = Depends(get_netbox),
+async def fabric_checks(site: str, netbox: NetBoxClient = Depends(get_netbox),
                         prometheus: PrometheusClient | None = Depends(get_prometheus)) -> dict:
     """Pre-deploy checks of the fabric's intent now: errors block approval, warnings inform."""
-    from orchestrator import checks, deploys
+    from orchestrator import checks
 
     try:
-        return await checks.check_fabric(netbox, prometheus, site,
-                                         arista_ports=lambda d: deploys.arista_links(request.app.state.annet, d))
+        return await checks.check_fabric(netbox, prometheus, site)
     except segs.SegmentError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except NetBoxError as exc:

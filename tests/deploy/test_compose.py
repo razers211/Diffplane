@@ -160,7 +160,8 @@ def test_alert_rules_owner_asked_for():
     """out of sync 5 min, drift check stopped, collector cannot poll 5 min.
     fan or power failed, temperature or optic level past its own threshold.
     BGP/EVPN and OSPF peers, M-LAG down 2 minutes, errors rising on a port in use.
-    edge-port protection acting on a port. intent documents differing between NetBox and the database."""
+    edge-port protection acting on a port. intent documents differing between NetBox and the database.
+    an Arista gNMI certificate within 30 days of expiry."""
     rules = {r["alert"]: r for r in load_alert_rules()}
 
     assert set(rules) == {"FabricDeviceOutOfSync", "FabricDriftCheckStopped", "FabricCollectorDeviceDown",
@@ -169,7 +170,7 @@ def test_alert_rules_owner_asked_for():
                           "FabricBgpPeerDown", "FabricOspfNeighbourDown", "FabricMlagHeartbeatLost",
                           "FabricMlagPeerLinkDown", "FabricInterfaceErrors",
                           "FabricTrafficAnomaly", "FabricLinkFlapping", "FabricPortProtectionTripped",
-                          "FabricIntentStoreDiffers"}
+                          "FabricIntentStoreDiffers", "FabricGnmiCertificateExpiring"}
     for control in ("FabricBgpPeerDown", "FabricOspfNeighbourDown"):   # planned partners never alarm
         assert "fabric_planned_address" in rules[control]["expr"]
     for mlag in ("FabricMlagHeartbeatLost", "FabricMlagPeerLinkDown"):
