@@ -1,0 +1,10 @@
+%inherit_from=annet.rulebook.texts.arista
+# Our changes to Annet's Arista patching rules. Each rule here has a test in tests/rulebook/.
+
+# EOS stores `no logging trap` as "syslog to hosts off" (every loghost, hand-made ones too);
+# `default logging trap` puts back EOS's default, as nothing written (seen on vEOS-lab 4.33).
+logging trap *                      %logic=annet.rulebook.common.default_instead_undo
+
+interface *
+    # `no ip ospf neighbor bfd` is stored as BFD forced off on the link; `default` removes the line.
+    ip ospf neighbor bfd            %logic=annet.rulebook.common.default_instead_undo

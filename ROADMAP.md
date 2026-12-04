@@ -166,6 +166,16 @@ and every Huawei golden unchanged:
    and a notice did not; turning syslog off removed both lines. NTP was checked as config only
    (placeholder servers).
 4. **Our rules on Annet's Arista rulebook**, each with a patch test (undo forms, order).
+   *Built:* every undo and change form Annet's Arista rulebook writes for our generators was typed
+   in an EOS config session on vEOS-lab 4.33 and read back with `show session-config diffs` (then
+   aborted). All but two removed exactly their line: `no ip ospf neighbor bfd` is stored as BFD
+   forced off on the link, and `no logging trap <level>` as syslog to hosts off (every loghost,
+   hand-made ones too). `rulebook/texts/arista.rul` sends `default ...` for both, which removes the
+   line. EOS checks a session as a whole at commit, so order matters less than on VRP: Annet's
+   order (VLANs and VRFs, then interfaces, routing, BGP, MLAG) is kept. Patch tests in
+   `tests/rulebook/test_arista.py` cover a leaf built from nothing, a fabric link removed, a segment
+   unrouted, segments removed, everyday changes (trunk VLANs, gateway address, VNI, description,
+   MLAG peer), NTP, SNMP and syslog off, and an MLAG pair dissolved.
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
    *Built:* Annet's EOS deploy (`configure session`, `commit`,
    `write memory`) on approval as for Huawei, verified the same way since step 6; the
@@ -189,8 +199,17 @@ and every Huawei golden unchanged:
    0.2 s and 0.1 s.
 7. **EVE-NG lab** (2 spines, 2 MLAG pairs, 2 hosts on vEOS-lab): each form checked on the console,
    then deploys and removals with an empty diff, and traffic between the pairs.
+   *Done* on vEOS-lab 4.33 (2 spines, 3 MLAG pairs, a host dual-homed by LACP on each of two
+   pairs, one segment each, both routed and peered): every change went through the API, a deploy
+   job, its approval and the collector-based verification, and each switch it touched was
+   verified with an empty diff. Peering removed then restored (the hosts' pings fail, then pass
+   20/20), syslog off then on (`default logging trap`, back to EOS's own level), a segment
+   detached from a pair's last port (its VLAN, gateway, VRF and VNIs gone from that pair) then
+   attached again, a routed segment unrouted (its VRF, gateway, L3 VNI and the peer's import
+   removed) then routed again with its subnet. Not tried on a switch: a fabric link or a whole
+   switch removed (console-checked only), and spanning tree on a dissolved MLAG pair.
 
-Until step 7, every EOS form is written from Arista's documentation and marked unverified.
+Steps 1-7 are done: the EOS forms the generators write are the ones seen on vEOS-lab.
 
 ## Ideas
 

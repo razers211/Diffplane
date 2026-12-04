@@ -39,7 +39,7 @@ class FabricLinks(PartialGenerator):
                 else:
                     yield "ip address", ip_with_mask(link.address)
 
-    # EOS (unverified until the lab deploy; forms seen in a vEOS-lab 4.33 config session, which
+    # EOS (deployed on vEOS-lab 4.33 with an empty diff, which
     # stores them as `description`, `mtu`, `no switchport`, `ip address <ip>/<len>`). Unnumbered
     # links come from an import only (Huawei), so an EOS link always has its address.
     def acl_arista(self, device: Any) -> str:

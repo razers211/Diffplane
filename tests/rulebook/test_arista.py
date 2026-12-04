@@ -1,0 +1,104 @@
+"""Arista EOS patches with our rulebook (rulebook/texts/arista.rul on Annet's), add and remove.
+
+Every undo form asserted here was typed in an EOS config session on vEOS-lab 4.33 and read back
+with `show session-config diffs` (then aborted): each one removes exactly its line. Two of Annet's
+did not: `no ip ospf neighbor bfd` and `no logging trap <level>` are stored as settings of their
+own (BFD forced off, syslog to hosts off), so our rules send `default ...` instead.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from tests.rulebook.patch import patch, use_our_rulebook
+
+GOLDEN = Path(__file__).resolve().parents[1] / "golden"
+HW = "Arista vEOS-lab"
+
+
+def golden(path: str) -> str:
+    return (GOLDEN / path).read_text()
+
+
+def lines(old: str, new: str) -> list[str]:
+    return [line.strip() for line in patch(old, new, HW).splitlines()]
+
+
+@pytest.fixture(autouse=True)
+def our_rulebook(monkeypatch):
+    use_our_rulebook(monkeypatch)
+
+
+def test_a_leaf_built_from_nothing_comes_in_eos_order():
+    """VLANs before the interfaces using them, interfaces before routing, BGP and MLAG."""
+    got = lines("", golden("example-eos-routed/eos-leaf1.cfg"))   # every concern of a leaf
+    first = {key: next(i for i, line in enumerate(got) if line.startswith(key))
+             for key in ("vlan 4093", "vrf instance web-500", "interface Port-Channel1", "interface Vlan500",
+                         "interface Vxlan1", "ip routing", "router bgp", "mlag configuration")}
+    assert first["vlan 4093"] < first["vrf instance web-500"] < first["interface Port-Channel1"]
+    assert first["interface Vlan500"] < first["ip routing"] < first["router bgp"] < first["mlag configuration"]
+    # Nothing undone: every `no` line is one the generators write (`no switchport`, `no autostate`, ...).
+    generated = {line.strip() for line in golden("example-eos-routed/eos-leaf1.cfg").splitlines()}
+    assert {line for line in got if line.startswith(("no ", "default "))} <= generated
+
+
+def test_a_fabric_link_removed_leaves_nothing_behind():
+    """The undo of BFD is `default` (`no` would store BFD off); the port goes back to layer 2."""
+    spine = golden("example-eos/eos-spine1.cfg")
+    link = spine[spine.index("interface Ethernet1\n"):spine.index("interface Ethernet2\n")]
+    got = lines(spine, spine.replace(link, ""))
+    assert got == ["interface Ethernet1", "no description to", "default ip ospf neighbor bfd", "switchport",
+                   "no mtu 9216", "no ip address 10.61.0.1/30", "no ip ospf network point-to-point",
+                   "no ip ospf area 0.0.0.0", "exit"]
+
+
+def test_a_routed_segment_unrouted_removes_its_vrf_everywhere():
+    got = lines(golden("example-eos-routed/eos-leaf1.cfg"), golden("example-eos-segments/eos-leaf1.cfg"))
+    for line in ("no ip virtual-router mac-address 02:00:00:00:01:60", "no ip routing vrf web-500",
+                 "no interface Vlan500", "no vrf instance web-500", "no vxlan vrf web-500 vni 1010500",
+                 "no vxlan virtual-router encapsulation mac-address mlag-system-id", "no vrf web-500"):
+        assert line in got, line
+
+
+def test_segments_removed_and_their_ports_back_to_default():
+    got = lines(golden("example-eos-segments/eos-leaf1.cfg"), golden("example-eos/eos-leaf1.cfg"))
+    for line in ("no vlan 500-501,600", "no switchport trunk allowed vlan 500-501", "no switchport mode trunk",
+                 "no switchport trunk native vlan 600", "no vxlan vlan 600 vni 10600", "no vlan 600"):
+        assert line in got, line
+
+
+@pytest.mark.parametrize("before, after, expected", [
+    # A trunk's VLANs are replaced by the new list (EOS replaces it; the `no` first is harmless).
+    ("switchport trunk allowed vlan 500-501", "switchport trunk allowed vlan 500-501,600",
+     ["interface Port-Channel1", "no switchport trunk allowed vlan 500-501", "switchport trunk allowed vlan 500-501,600", "exit"]),
+    ("ip address virtual 10.160.0.1/24", "ip address virtual 10.170.0.1/24",
+     ["interface Vlan500", "no ip address virtual 10.160.0.1/24", "ip address virtual 10.170.0.1/24", "exit"]),
+    ("vxlan vlan 600 vni 10600", "vxlan vlan 600 vni 10700",
+     ["interface Vxlan1", "no vxlan vlan 600 vni 10600", "vxlan vlan 600 vni 10700", "exit"]),
+    ("description to eos-spine2 Ethernet1", "description to eos-spine2 Ethernet3",
+     ["interface Ethernet5", "description to eos-spine2 Ethernet3", "exit"]),
+    ("peer-address 10.62.0.2", "peer-address 10.62.0.6",
+     ["mlag configuration", "no peer-address 10.62.0.2", "peer-address 10.62.0.6", "exit"]),
+])
+def test_everyday_changes(before, after, expected):
+    leaf = golden("example-eos-routed/eos-leaf1.cfg")
+    assert lines(leaf, leaf.replace(before, after, 1)) == expected
+
+
+def test_syslog_off_puts_back_eos_default_trap_level():
+    """`no logging trap warnings` would turn syslog off for every loghost, hand-made ones too."""
+    syslog = "logging trap warnings\nlogging vrf MGMT host 192.0.2.50\n"
+    assert lines(syslog, "") == ["default logging trap warnings", "no logging vrf MGMT host 192.0.2.50"]
+    assert lines(syslog, syslog.replace("warnings", "errors")) == ["default logging trap warnings", "logging trap errors"]
+
+
+def test_snmp_and_ntp_removed():
+    old = "snmp-server community example ro\nsnmp-server vrf MGMT\nntp server vrf MGMT 192.0.2.1\n"
+    assert sorted(lines(old, "")) == ["no ntp server vrf MGMT 192.0.2.1", "no snmp-server community example ro",
+                                      "no snmp-server vrf MGMT"]
+
+
+def test_an_mlag_pair_dissolved_puts_its_peer_vlan_back_in_spanning_tree():
+    leaf = golden("example-eos/eos-leaf1.cfg")
+    got = lines(leaf, leaf.replace("no spanning-tree vlan-id 4093\n", ""))
+    assert got == ["spanning-tree vlan-id 4093"]

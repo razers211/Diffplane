@@ -30,7 +30,7 @@ class Loopbacks(PartialGenerator):
             with self.block("interface", name):
                 yield "ip address", ip_with_mask(address)
 
-    # EOS (unverified until the lab deploy; forms seen in a vEOS-lab 4.33 config session):
+    # EOS (deployed on vEOS-lab 4.33 with an empty diff):
     # `ip address <ip>/32`.
     def acl_arista(self, device: Any) -> str:
         return self.acl_huawei(device)
