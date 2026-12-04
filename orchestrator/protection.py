@@ -20,7 +20,7 @@ from generators.protection import MODES, TEMPLATES
 from orchestrator import documents
 from orchestrator import port_settings
 from orchestrator.fabric_ntp import _context, _update_fabric
-from orchestrator.segments import SegmentError, Segments, _ref_id
+from orchestrator.segments import SegmentError, Segments, _ref_id, refuse_on_arista
 
 KEY = "protection"
 
@@ -41,6 +41,8 @@ async def _save(nb, fabric: str, doc: dict) -> None:
 async def set_mode(nb, fabric: str, mode: str) -> dict:
     if mode not in MODES:
         raise SegmentError(f"mode {mode!r}: {', '.join(MODES)}")
+    if mode != "off":
+        await refuse_on_arista(nb, fabric, "port protection")
     doc = await document(nb, fabric)
     owned = bool(doc.get("owned")) or mode != "off"
     await _save(nb, fabric, {**doc, "mode": mode, **({"owned": True} if owned else {})})

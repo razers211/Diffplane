@@ -87,6 +87,7 @@ class Routing:
         or on an M-LAG pair's dedicated server trunk (both leaves, M-LAG dual-active gateway: `address` is then the subnet, or the
         shared M-LAG address with each leaf's address in `addresses`)."""
         site = await self.segments._site(fabric)
+        await refuse_on_arista(self.nb, fabric, "a firewall or ISP service")
         if kind not in KINDS:
             raise SegmentError(f"a service is one of {', '.join(KINDS)}")
         if kind == "isp" and asn is not None:

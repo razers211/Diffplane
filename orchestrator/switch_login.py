@@ -20,7 +20,7 @@ from orchestrator import documents
 from orchestrator import redact
 from orchestrator.db import Setting
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError
+from orchestrator.segments import SegmentError, refuse_on_arista
 
 PREFIX = "radius-key:"
 ACCOUNTS = "local-passwords:"
@@ -116,6 +116,7 @@ async def add_account(nb: NetBoxClient, sessions, annet, site: str, name: str, l
         raise SegmentError("the level is 1 (can look) or 3 (can change config)")
     if not 8 <= len(password) <= 128 or re.search(r"[\s?'\x00-\x1f]", password):
         raise SegmentError("the password takes 8 to 128 characters, no spaces, ? or '")
+    await refuse_on_arista(nb, site, "switch accounts")
     context, held = await _accounts(nb, site)
     if name in (held.get("accounts") or {}):
         raise SegmentError(f"{name} already exists")
@@ -166,6 +167,7 @@ async def set_login(nb: NetBoxClient, sessions, site: str, enabled: bool, domain
                     key: str | None, user: str) -> dict:
     context, login = await _context(nb, site)
     if enabled:
+        await refuse_on_arista(nb, site, "switch login")
         _checked(domain, servers, key)
         if login.get("enabled") and domain != login["domain"]:
             raise SegmentError("the domain changes only with switch login off and deployed")

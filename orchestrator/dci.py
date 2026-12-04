@@ -30,7 +30,7 @@ import re
 
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context
-from orchestrator.segments import L3_VNI_OFFSET, SegmentError, Segments, _cf, _ref_id, context_name
+from orchestrator.segments import L3_VNI_OFFSET, SegmentError, Segments, _cf, _ref_id, context_name, refuse_on_arista
 
 CONTEXT = "dci"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,30}")
@@ -113,6 +113,7 @@ async def _loopback(nb, device_id: int, interface: str) -> str | None:
 async def _side(nb, side: dict) -> dict:
     fabric = side.get("fabric")
     settings = await _fabric(nb, fabric)
+    await refuse_on_arista(nb, fabric, "a DC link")
     pair = list(side.get("pair") or ())
     if len(pair) != 2 or not all(pair):
         raise SegmentError(f"{fabric}: choose both switches of the border pair (an M-LAG pair)")
