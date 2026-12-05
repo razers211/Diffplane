@@ -100,6 +100,22 @@ async def eos_services(nb):
     await routing.set_routing("example-eos", 10501, True, firewall=None, peers=[10500])
 
 
+
+async def eos_relay(nb):
+    """DHCP relay on the Arista services example: web to a server in its own VRF and one behind its
+    firewall FW, db (peered with web, dual-stack on DHCPv6) to servers in web."""
+    from orchestrator import dhcp_relay, ipv6
+
+    await eos_services(nb)
+    await dhcp_relay.set_pool(nb, "example-eos", "10.60.8.0/24")
+    await ipv6.set_pool(nb, "example-eos", "fd12:3456:789b::/48")
+    await ipv6.set_ipv6(nb, "example-eos", 10500, True)
+    await dhcp_relay.set_relay(nb, "example-eos", 10500,
+                               [{"address": "10.160.0.50"}, {"address": "10.200.0.5", "service": "FW"}])
+    await dhcp_relay.set_relay(nb, "example-eos", 10501, [{"address": "10.160.0.50", "segment": 10500}])
+    await ipv6.set_ipv6(nb, "example-eos", 10501, True, "dhcpv6",
+                        [{"address": "fd12:3456:789b:1::53", "segment": 10500}])
+
 async def eos_routing_intent(nb):
     """Routing intent on eos-border1, next to the services: lists and filters, a route-map, static
     routes global and in the ISP VRF, the ISP's peer with a route-map in and a prefix list out, a
@@ -423,6 +439,10 @@ CASES = [
     ("example-eos-ipv6", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ipv6)
     if device.hostname in ("eos-leaf1", "eos-leaf3")
+] + [
+    ("example-eos-relay", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_relay)
+    if device.hostname in ("eos-leaf1", "eos-border1")
 ] + [
     ("example-eos-routing", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing_intent)

@@ -3,6 +3,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
 from generators.fabric import gateway_segments, has_overlay, ip_with_mask, pip_layout, v6_interface
 
 # LoopBack2 to LoopBack1023: LoopBack0 and 1 are the Loopbacks generator's (own address, VTEP),
@@ -49,3 +50,27 @@ class DhcpRelay(PartialGenerator):
                 if (six := segment.relay.address6(device.name)) is not None:   # DHCPv6 relay
                     yield "ipv6 enable"
                     yield "ipv6 address", v6_interface(six)
+
+    # EOS (vEOS-lab 4.33, stored as typed): Option 82 on globally, and each relaying segment's
+    # Loopback<n> in its VRF with this switch's /32 (and /128 for DHCPv6). Owns Loopback2-1023 by kind
+    # as on Huawei (Loopback0 and 1 are the switch's own and its VTEP).
+    def acl_arista(self, device: Any) -> str:
+        if not has_overlay(device):
+            return ""
+        relay = RELAY_LOOPBACK.replace("LoopBack", "Loopback")
+        return "\n".join(["ip dhcp relay information option", f"interface {relay}  %cant_delete=0", "    ~ %global"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not has_overlay(device):
+            return
+        segments = relaying(device)
+        if not segments:
+            return
+        yield "ip dhcp relay information option"
+        for segment in segments:
+            with self.block("interface", naming.loopback(naming.ARISTA, segment.relay.loopback)):
+                yield "vrf", segment.vrf
+                if (four := segment.relay.address(device.name)) is not None:
+                    yield "ip address", four.with_prefixlen
+                if (six := segment.relay.address6(device.name)) is not None:
+                    yield "ipv6 address", six.with_prefixlen

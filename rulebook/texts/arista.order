@@ -1,0 +1,9 @@
+%inherit_from=annet.rulebook.texts.arista
+# Our changes to Annet's Arista ordering. Each rule here has a test in tests/rulebook/.
+# A removal with a "no ... %order_reverse" rule is sent at the position written here; other
+# removals follow Annet's defaults. Anchors (rules also in the parent) keep the parent's order.
+
+vlan
+# after the VLAN blocks, so a VLAN leaves the peer-link's trunk group before it goes
+# (rulebook.arista.vlandb.trunk_group_first)
+no vlan %order_reverse

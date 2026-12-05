@@ -129,7 +129,6 @@ def test_what_arista_does_not_build_yet_is_refused():
 
     import pytest
 
-    from orchestrator import dhcp_relay, ipv6
     from orchestrator.routing import Routing
     from orchestrator.segments import SegmentError, Segments
 
@@ -137,12 +136,8 @@ def test_what_arista_does_not_build_yet_is_refused():
     asyncio.run(Segments(nb).create("example-eos", "web", 10500, 500))
     routing = Routing(nb)
     assert asyncio.run(routing.set_routing("example-eos", 10500, True))["routed"]
-    with pytest.raises(SegmentError, match="a DHCPv6 relay is not built for Arista"):
-        asyncio.run(ipv6.set_ipv6(nb, "example-eos", 10500, True, "dhcpv6", [{"address": "fd00::53"}]))
     with pytest.raises(SegmentError, match="a service's IPv6 is not built for Arista"):
         asyncio.run(routing._ipv6("example-eos", {"address": "fd00:1::1/64", "next_hop": "fd00:1::2"}, None))
-    with pytest.raises(SegmentError, match="DHCP relay is not built for Arista"):
-        asyncio.run(dhcp_relay.set_relay(nb, "example-eos", 10500, [{"address": "192.0.2.10"}]))
 
 
 
@@ -372,3 +367,33 @@ def test_an_arista_firewall_beside_its_segments_gateway_is_not_generated():
     with pytest.raises(GeneratorError) as found:
         render(leaf)
     assert "on Arista put it on a switch without it" in str(found.value.__cause__)
+
+
+def test_mlag_vrf_peering_vlans_are_kept_and_count_down():
+    """Each VRF both border switches have gets a peering VLAN once, from 4092 down; a VRF keeps
+    its VLAN while it exists, and no segment may take one."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import documents
+    from orchestrator.routing import Routing
+    from orchestrator.segments import SegmentError, Segments
+
+    nb = _seeded_eos()
+
+    def vlans():
+        context = asyncio.run(documents.find(nb, "segments-example-eos"))
+        return (context["data"].get("mlag_vrfs") or {}).get("vlans", {})
+
+    segments, routing = Segments(nb), Routing(nb)
+    asyncio.run(segments.create("example-eos", "web", 10500, 500))
+    asyncio.run(routing.set_routing("example-eos", 10500, True, firewall=None))
+    assert vlans() == {"web-500": 4092}
+    asyncio.run(segments.create("example-eos", "db", 10501, 501))
+    asyncio.run(routing.set_routing("example-eos", 10501, True, firewall=None))
+    assert vlans() == {"web-500": 4092, "db-501": 4091}
+    asyncio.run(routing.set_routing("example-eos", 10500, False))
+    assert vlans() == {"db-501": 4091}
+    with pytest.raises(SegmentError, match="MLAG pair"):
+        asyncio.run(segments.create("example-eos", "app", 10600, 4091))

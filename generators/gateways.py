@@ -1,8 +1,10 @@
+import ipaddress
 from collections.abc import Iterator
 from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators import naming
 from generators.fabric import (centralized, gateway_segments, ip_with_mask, has_overlay, local_services, not_management, routed_segments,
                                services, v6, v6_interface)
 
@@ -61,11 +63,11 @@ class Gateways(PartialGenerator):
     # fabric's gateway MAC as the virtual router MAC (stored as 02:00:00:00:01:60). Owns every
     # VLAN interface but the MLAG peer VLAN's (MlagBypass's).
     def acl_arista(self, device: Any) -> str:
-        from generators.mlag_bypass import bypass_vlan
+        from generators.mlag_bypass import reserved_vlans
 
         if not has_overlay(device):
             return ""
-        keep = f"(?!{bypass}$)" if (bypass := bypass_vlan(device)) is not None else ""
+        keep = reserved_vlans(device)
         return "\n".join(["ip virtual-router mac-address ~",
                           f"interface */Vlan{keep}\\d+/  %cant_delete=0", "    ~ %global"])
 
@@ -90,9 +92,10 @@ class Gateways(PartialGenerator):
                     yield "ipv6 address virtual", six.gateway.with_prefixlen
                     if six.hosts == "none":
                         yield "ipv6 nd ra disabled"
-                    elif six.hosts == "dhcpv6":   # its relay is refused on Arista for now
+                    elif six.hosts == "dhcpv6":
                         yield "ipv6 nd managed-config-flag"
                         yield "ipv6 nd other-config-flag"
+                yield from _relay_arista(device, segment)
         # A service's VLAN interface in its VRF. On an MLAG pair each switch's own address, and the
         # shared one as the pair's virtual router (VARP, the fabric's virtual MAC): the firewall routes
         # to the shared address and keeps a BGP session with each switch's own.
@@ -105,6 +108,24 @@ class Gateways(PartialGenerator):
                     yield "ip address", own.with_prefixlen
                     yield "ip virtual-router address", str(service.address.ip)
 
+
+
+def _relay_arista(device: Any, segment) -> Iterator[str | tuple[str, ...]]:
+    """EOS relays from the segment's own VRF, sourced from its relay loopback: a peered segment's
+    server is reached through the imported routes, one behind the firewall through the default
+    route (FirewallServices routes the loopbacks back). Whether EOS then adds Option 82's
+    link-selection and server-id-override sub-options is unverified (no DHCP client in the lab)."""
+    relay = segment.relay
+    if relay is None:
+        return
+    loopback = naming.loopback(naming.ARISTA, relay.loopback)
+    if relay.servers and relay.address(device.name) is not None:
+        for server in relay.servers:
+            yield "ip helper-address", str(ipaddress.ip_address(server.address)), "source-interface", loopback
+    six = segment.ipv6
+    if six is not None and six.hosts == "dhcpv6" and six.servers and relay.address6(device.name) is not None:
+        for server in six.servers:
+            yield "ipv6 dhcp relay destination", str(ipaddress.ip_address(server.address)), "local-interface", loopback
 
 def _ipv6(device: Any, segment) -> Iterator[str | tuple[str, ...]]:
     """The IPv6 anycast gateway (::1 of the segment's /64) next to the IPv4 one, and how its

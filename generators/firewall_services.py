@@ -121,3 +121,8 @@ class FirewallServices(PartialGenerator):
             yield ("ip route vrf", service.vrf, segment.gateway.network.with_prefixlen, "egress-vrf", segment.vrf,
                    str(segment.gateway.ip))
             yield "ip route vrf", segment.vrf, "0.0.0.0/0 egress-vrf", service.vrf, service.next_hop
+            # a DHCP server behind the firewall answers each gateway leaf's relay loopback: into the
+            # segment's VRF like its subnet, then routed there to the leaf that owns it.
+            if segment.relay and any(r.service == service.name for r in segment.relay.servers):
+                for _, address in sorted(segment.relay.loopbacks):
+                    yield ("ip route vrf", service.vrf, address, "egress-vrf", segment.vrf, str(segment.gateway.ip))

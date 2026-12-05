@@ -115,9 +115,13 @@ def test_services_come_after_their_vrfs_and_go_whole():
     assert at["vrf instance FW"] < at["ip route vrf FW 10.160.0.0/24 egress-vrf web-500 10.160.0.1"]
     gone = lines(services, routed)
     for line in ("no vrf instance FW", "no vrf instance ISP", "no ip routing vrf FW", "no interface Vlan3000",
-                 "no vlan 3000-3001", "no ip route vrf FW 10.160.0.0/24 egress-vrf web-500 10.160.0.1",
+                 "no ip route vrf FW 10.160.0.0/24 egress-vrf web-500 10.160.0.1",
                  "no ip route vrf web-500 0.0.0.0/0 egress-vrf FW 10.255.0.6", "no vrf FW", "no vrf ISP"):
         assert line in gone, line
+    # the services' VLANs go; a removed MLAG peering VLAN leaves the peer-link's trunk group first
+    # (the two goldens are separate fabrics, so their peering VLANs are numbered differently)
+    (removal,) = [line for line in gone if line.startswith("no vlan 3000-3001")]
+    assert gone.index("no trunk group mlag-peer") < gone.index(removal)
     assert not [line for line in got + gone if "MGMT" in line or "Management" in line]
 
 
@@ -140,3 +144,30 @@ def test_ipv6_off_leaves_the_ipv4_segment():
     gone = lines(ipv6, routed)
     assert not [line for line in gone if line.startswith(("no vrf", "no interface", "no ip routing", "no router bgp"))]
     assert "no ipv6 unicast-routing vrf web-500" in gone and "no address-family ipv6" in gone
+
+
+def test_relay_off_removes_its_loopbacks_and_lines():
+    """Relay off: helper lines, relay loopbacks, Option 82 and the firewall's return routes go; the
+    gateways and services stay."""
+    relay = golden("example-eos-relay/eos-leaf1.cfg")
+    plain = "\n".join(line for line in relay.splitlines()
+                      if "helper-address" not in line and "dhcp relay" not in line)
+    gone = lines(relay, plain)
+    assert "no ip dhcp relay information option" in gone
+    assert "no ip helper-address 10.160.0.50 source-interface Loopback2" in gone
+    assert "no ipv6 dhcp relay destination fd12:3456:789b:1::53 local-interface Loopback3" in gone
+    border = golden("example-eos-relay/eos-border1.cfg")
+    gone = lines(border, golden("example-eos-services/eos-border1.cfg"))
+    assert [line for line in gone if "10.60.8." in line] == [
+        f"no ip route vrf FW 10.60.8.{n}/32 egress-vrf web-500 10.160.0.1" for n in (1, 2, 3)]
+
+
+def test_a_peering_vlan_leaves_the_peer_link_trunk_group_before_it_goes():
+    """EOS refuses `no vlan <n>` while the VLAN is in the peer-link's trunk group."""
+    before = golden("example-eos-services/eos-border1.cfg")
+    after = before.replace("vlan 4090\n  name db-501\n  trunk group mlag-peer\n", "")
+    gone = lines(before, after)
+    assert gone.index("no trunk group mlag-peer") < gone.index("no vlan 4090")
+    assert "vlan 4090" in gone[:gone.index("no trunk group mlag-peer")]
+    # a segment VLAN (no trunk group) is removed as before, in one line
+    assert lines(before, before.replace("vlan 3000\n  name FW\n", "")) == ["no vlan 3000"]

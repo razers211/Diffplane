@@ -262,7 +262,25 @@ family redistributing connected routes; the segment's EVPN route targets carry b
 sends router advertisements by default: SLAAC needs nothing, DHCPv6 sets the managed and other
 flags, "none" disables them. On vEOS-lab the /64s of two peered segments reached every leaf and
 border over EVPN; changing the hosts mode and turning IPv6 off left nothing behind. Still refused
-on Arista: a DHCPv6 relay (with DHCP relay) and a service's IPv6.
+on Arista: a service's IPv6.
+
+DHCP relay is done, DHCPv6 relay with it: each gateway switch's relay loopback (`Loopback<n>` in
+the segment's VRF, its /32 and /128), `ip helper-address <server> source-interface Loopback<n>`
+and `ipv6 dhcp relay destination <server> local-interface Loopback<n>` on the segment's VLAN
+interface, Option 82 on (`ip dhcp relay information option`), and a firewall's return routes to the
+loopbacks for a server behind it. A server in a peered segment is reached through the imported
+routes, so the platform never names its VRF. EOS has no link-selection or server-id-override
+setting; whether it adds those sub-options by itself is unverified (no DHCP client in the lab).
+
+The two switches of an Arista MLAG pair share one VTEP, so a route only one of them has (a firewall
+on one switch, each switch's relay loopback) was lost when traffic landed on the other. Each VRF a
+pair has on both switches now gets a peering VLAN over the peer-link (fabric-wide, counting down
+from 4092, kept while a pair has the VRF; no segment or service may take it) with iBGP between the
+two switches, using the pair's bypass /30 in every VRF. EOS refuses `no vlan <n>` while the VLAN is
+in the peer-link's trunk group, so a removed peering VLAN leaves it first. On vEOS-lab every leaf's
+relay loopback then reached a stand-in server behind the firewall (only one leaf did before), and
+unrouting a segment removed its peering with nothing left. IPv6 is not carried over the peering
+yet, so a DHCPv6 reply to a pair's other switch is still unverified.
 
 ## Ideas
 

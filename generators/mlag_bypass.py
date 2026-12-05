@@ -17,6 +17,22 @@ def _bypass(device: Any) -> tuple[int, ipaddress.IPv4Interface] | None:
     return (vlan, address) if address is not None else None
 
 
+def peering_vlans(device: Any) -> dict[str, int]:
+    """Arista: each VRF this switch and its MLAG peer both have, with its peering VLAN over the
+    peer-link (the orchestrator's `mlag_vrfs`; none without a bypass)."""
+    if bypass_vlan(device) is None:
+        return {}
+    data = (device.config_context or {}).get("mlag_vrfs") or {}
+    pair = "+".join(sorted((device.name, mlag_peer_name(device))))
+    return {vrf: data["vlans"][vrf] for vrf in data.get("pairs", {}).get(pair, ()) if vrf in data.get("vlans", {})}
+
+
+def reserved_vlans(device: Any) -> str:
+    """A regex lookahead keeping the bypass and peering VLANs out of the by-kind VLAN owners."""
+    found = sorted({bypass_vlan(device), *peering_vlans(device).values()} - {None})
+    return f"(?!({'|'.join(map(str, found))})$)" if found else ""
+
+
 def bypass_vlan(device: Any) -> int | None:
     """The bypass VLAN if this leaf has a bypass (an M-LAG peer and a bypass address)."""
     if not has_overlay(device) or mlag_peer_name(device) is None or (bypass := _bypass(device)) is None:
@@ -118,3 +134,51 @@ class MlagBypass(PartialGenerator):
             yield "ip address", own.with_prefixlen
             yield "ip ospf network point-to-point"
             yield "ip ospf area 0.0.0.0"
+
+
+class MlagVrfPeering(PartialGenerator):
+    """Arista: iBGP between the two switches of an MLAG pair in every VRF they both have, over a
+    peering VLAN on the peer-link, so a route only one of them has (a service on one switch, its
+    relay loopback) reaches traffic that lands on the other (they share one VTEP). The addresses are
+    the pair's bypass /30, the same in every VRF. The VLANs and SVIs go back to the by-kind owners
+    (BridgeDomains, Gateways) once unused here, which removes them; the session goes with its VRF,
+    or by its peer address in any VRF."""
+
+    TAGS = ["mlag", "bgp"]
+
+    def acl_arista(self, device: Any) -> str:
+        if (vlan := bypass_vlan(device)) is None:
+            return ""
+        peer = peer_address(_bypass(device)[1])
+        rows = []
+        for n in sorted(peering_vlans(device).values()):
+            rows += [f"vlan {n}", "    name ~", "    trunk group ~", f"interface Vlan{n}  %cant_delete=0",
+                     "    no autostate", "    vrf ~", "    ip address ~"]
+        return "\n".join(rows + ["router bgp */\\d+/ %cant_delete=1", "    vrf * %cant_delete=1",
+                                  f"        neighbor {peer} ~", "        address-family ipv4 %cant_delete=1",
+                                  f"            neighbor {peer} ~"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        from generators.bgp_evpn import fabric_asn
+
+        vlans = peering_vlans(device)
+        if not vlans:
+            return
+        own = _bypass(device)[1]
+        peer = str(peer_address(own))
+        for vrf, n in sorted(vlans.items(), key=lambda v: v[1], reverse=True):
+            with self.block("vlan", n):
+                yield "name", vrf   # a name of its own: EOS merges VLANs configured alike into one range line
+                yield "trunk group", PEER_TRUNK_GROUP
+        for vrf, n in sorted(vlans.items(), key=lambda v: v[1], reverse=True):
+            with self.block("interface", naming.svi(naming.ARISTA, n)):
+                yield "no autostate"
+                yield "vrf", vrf
+                yield "ip address", own.with_prefixlen
+        with self.block("router bgp", fabric_asn(device)):
+            for vrf in sorted(vlans):
+                with self.block("vrf", vrf):
+                    yield "neighbor", peer, "remote-as", fabric_asn(device)
+                    yield "neighbor", peer, "next-hop-self"
+                    with self.block("address-family ipv4"):
+                        yield "neighbor", peer, "activate"

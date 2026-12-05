@@ -13,7 +13,8 @@ on each gateway leaf with one /32 from the fabric's `relay loopbacks` pool.
 import ipaddress
 
 from orchestrator import documents
-from orchestrator.segments import SegmentError, _cf, _ref_id, display_name, refuse_on_arista
+from generators import naming
+from orchestrator.segments import SegmentError, _cf, _ref_id, _vendor, display_name
 
 MAX_SERVERS = 8
 FIRST, LAST = 2, 1023          # LoopBack0 and 1 are the switch's own and its VTEP; V300 offers 0-1023
@@ -98,8 +99,6 @@ async def set_relay(nb, fabric: str, vni: int, servers: list[dict]) -> dict:
     """Relay a routed segment's DHCP to `servers` (empty: relay off)."""
     from orchestrator.segments import Segments
 
-    if servers:
-        await refuse_on_arista(nb, fabric, "DHCP relay")
     segments = Segments(nb)
     site = await segments._site(fabric)
     l2vpns = {l["identifier"]: l for l in await segments._l2vpns(site)}
@@ -140,7 +139,7 @@ async def _free_number(nb, site: dict, l2vpns) -> int:
     """The lowest loopback number no segment's relay and no switch of the fabric uses."""
     used = {(_cf(l, "dhcp_relay") or {}).get("loopback") for l in l2vpns}
     for iface in await nb.find("dcim/interfaces", site=site["slug"]):
-        if iface["name"].startswith("LoopBack") and iface["name"][8:].isdigit():
+        if iface["name"].lower().startswith("loopback") and iface["name"][8:].isdigit():   # either vendor's
             used.add(int(iface["name"][8:]))
     number = next((n for n in range(FIRST, LAST + 1) if n not in used), None)
     if number is None:
@@ -163,13 +162,14 @@ async def sync(nb, fabric: str, l2vpns: list[dict], attachments) -> tuple[dict[i
     Returns each relaying segment's IPv4 and IPv6 loopback address per switch, for the context."""
     relaying = {l["identifier"]: l for l in l2vpns
                 if _cf(l, "dhcp_relay") and _ref_id(_cf(l, "gateway_prefix")) is not None}
-    wanted: dict[tuple[str, str], int] = {}   # (switch, LoopBack<n>) -> segment VNI
+    wanted: dict[tuple[str, str], int] = {}   # (switch, LoopBack<n> or Arista's Loopback<n>) -> segment VNI
+    vendor = _vendor(await documents.find(nb, f"fabric-{fabric}")) if relaying else None
     if relaying:
         pair, ports = await _gateway_pair(nb, fabric), await attachments()
         for vni, l in relaying.items():
             hosts = pair if pair is not None else {a.device for a in ports.get(vni, [])}
             for device in hosts:
-                wanted[(device, f"LoopBack{_cf(l, 'dhcp_relay')['loopback']}")] = vni
+                wanted[(device, naming.loopback(vendor, _cf(l, 'dhcp_relay')['loopback']))] = vni
     interfaces = [i for i in await nb.find("dcim/interfaces", site=fabric)
                   if (i.get("description") or "").startswith(MARK)]
     have = {((i.get("device") or {}).get("name"), i["name"]): i for i in interfaces}

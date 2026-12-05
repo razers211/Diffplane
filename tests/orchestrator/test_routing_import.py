@@ -331,7 +331,7 @@ def test_eos_routing_objects_come_back_as_written():
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[1] / "golden" / "example-eos-routing" / "eos-border1.cfg").read_text()
-    exclusions = Exclusions(loopback_pool=ipaddress.IPv4Network("10.60.0.0/24"), firewall_next_hops={"FW": ["10.255.0.6"]},
+    exclusions = Exclusions(loopback_pool=ipaddress.IPv4Network("10.60.0.0/24"), mlag_peers={"10.62.0.10"}, firewall_next_hops={"FW": ["10.255.0.6"]},
                             platform_vpns={"FW", "ISP", "web-500"})
     found = routing_objects(text + "ip route vrf MGMT 0.0.0.0/0 192.0.2.254\nrouter bgp 65020\n   neighbor SPINES peer group\n"
                             "route-map ODD permit 10\n   set metric 5\n", exclusions, "arista")
