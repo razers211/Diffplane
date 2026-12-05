@@ -256,6 +256,14 @@ back by the import with an empty diff, and removed with nothing left. EOS stores
 activate` and `no neighbor <ip> allowas-in` as explicit negations, so the platform removes them with
 `default`. Not on Arista yet: IPv6 routing, an aggregate's suppress-policy, OSPF areas (refused).
 
+IPv6 segments are done: a dual-stack segment's VLAN interface takes `ipv6 address virtual` (its
+/64's ::1, the anycast gateway beside the IPv4 one), its VRF `ipv6 unicast-routing` and an IPv6
+family redistributing connected routes; the segment's EVPN route targets carry both families. EOS
+sends router advertisements by default: SLAAC needs nothing, DHCPv6 sets the managed and other
+flags, "none" disables them. On vEOS-lab the /64s of two peered segments reached every leaf and
+border over EVPN; changing the hosts mode and turning IPv6 off left nothing behind. Still refused
+on Arista: a DHCPv6 relay (with DHCP relay) and a service's IPv6.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

@@ -137,8 +137,10 @@ def test_what_arista_does_not_build_yet_is_refused():
     asyncio.run(Segments(nb).create("example-eos", "web", 10500, 500))
     routing = Routing(nb)
     assert asyncio.run(routing.set_routing("example-eos", 10500, True))["routed"]
-    with pytest.raises(SegmentError, match="IPv6 on a segment is not built for Arista"):
-        asyncio.run(ipv6.set_ipv6(nb, "example-eos", 10500, True))
+    with pytest.raises(SegmentError, match="a DHCPv6 relay is not built for Arista"):
+        asyncio.run(ipv6.set_ipv6(nb, "example-eos", 10500, True, "dhcpv6", [{"address": "fd00::53"}]))
+    with pytest.raises(SegmentError, match="a service's IPv6 is not built for Arista"):
+        asyncio.run(routing._ipv6("example-eos", {"address": "fd00:1::1/64", "next_hop": "fd00:1::2"}, None))
     with pytest.raises(SegmentError, match="DHCP relay is not built for Arista"):
         asyncio.run(dhcp_relay.set_relay(nb, "example-eos", 10500, [{"address": "192.0.2.10"}]))
 

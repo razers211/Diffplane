@@ -132,3 +132,11 @@ def test_routing_intent_removed_leaves_the_rest():
     old = "router bgp 1\n  address-family ipv4\n    neighbor 192.0.2.1 activate\n    neighbor 192.0.2.2 activate\n"
     assert lines(old, old.replace("    neighbor 192.0.2.2 activate\n", "")) == [
         "router bgp 1", "address-family ipv4", "default neighbor 192.0.2.2 activate", "exit", "exit"]
+
+
+def test_ipv6_off_leaves_the_ipv4_segment():
+    """A segment's IPv6 goes line by line; its VRF, gateway and BGP VRF stay."""
+    routed, ipv6 = golden("example-eos-routed/eos-leaf1.cfg"), golden("example-eos-ipv6/eos-leaf1.cfg")
+    gone = lines(ipv6, routed)
+    assert not [line for line in gone if line.startswith(("no vrf", "no interface", "no ip routing", "no router bgp"))]
+    assert "no ipv6 unicast-routing vrf web-500" in gone and "no address-family ipv6" in gone

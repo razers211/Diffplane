@@ -87,19 +87,21 @@ class TenantVrfs(PartialGenerator):
 
     # Arista EOS: a VRF per routed segment with its L3 VNI on Vxlan1 and its EVPN routes in BGP
     # (RD <Loopback0>:<bd_id>, the L3 route target both ways, peered segments' imported, connected
-    # routes redistributed). Symmetric fabrics only; services, IPv6 and relay are refused by the API.
+    # routes redistributed; a dual-stack segment's IPv6 routing and IPv6 family too). Symmetric fabrics
+    # only; a service's IPv6 and DHCP relay are refused by the API.
     # An MLAG pair's shared VTEP advertises the pair's system MAC as router MAC, so routed traffic
     # sent to the VTEP is accepted by either switch.
     def acl_arista(self, device: Any) -> str:
         if not has_overlay(device):
             return ""
         lines = [f"vrf instance */{SEGMENT_VRF}/", "    ~ %global", f"ip routing vrf */{SEGMENT_VRF}/",
-                 "interface Vxlan1", "    vxlan vrf ~", "    vxlan virtual-router ~",
+                 f"ipv6 unicast-routing vrf */{SEGMENT_VRF}/", "interface Vxlan1", "    vxlan vrf ~", "    vxlan virtual-router ~",
                  "router bgp */\\d+/ %cant_delete=1", f"    vrf */{SEGMENT_VRF}/",
                  # inside a VRF only these: its peers are routing objects (FirewallBgp, routing intent)
-                 "        rd ~", "        router-id ~", "        route-target ~", "        redistribute ~"]
+                 "        rd ~", "        router-id ~", "        route-target ~", "        redistribute ~",
+                 "        address-family ipv6", "            redistribute ~"]
         for name in service_vrfs(device):   # by exact name: a VRF the platform never made is left alone
-            lines[6:6] = [f"vrf instance {name}", "    ~ %global", f"ip routing vrf {name}"]
+            lines[7:7] = [f"vrf instance {name}", "    ~ %global", f"ip routing vrf {name}"]
             lines += [f"    vrf {name}", "        rd ~", "        router-id ~", "        redistribute ~"]
         return "\n".join(lines)
 
@@ -123,6 +125,9 @@ class TenantVrfs(PartialGenerator):
             yield "vrf instance", vrf
         for vrf in [s.vrf for s in segments] + sorted(instances):
             yield "ip routing vrf", vrf
+        for segment in segments:
+            if segment.ipv6 is not None:
+                yield "ipv6 unicast-routing vrf", segment.vrf
         if segments:
             with self.block("interface", "Vxlan1"):
                 if mlag_peer_name(device) is not None:
@@ -143,6 +148,9 @@ class TenantVrfs(PartialGenerator):
                     yield "redistribute connected"
                     if segment.vni in stitched:
                         yield "redistribute static"
+                    if segment.ipv6 is not None:   # the same EVPN route targets carry both families
+                        with self.block("address-family ipv6"):
+                            yield "redistribute connected"
             for vrf, (rd_vlan, bgp) in sorted(instances.items()):
                 with self.block("vrf", vrf):
                     yield "rd", f"{router_id}:{rd_vlan}"

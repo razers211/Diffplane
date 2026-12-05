@@ -228,6 +228,7 @@ class Routing:
         """A service's IPv6 checked; `leaves`: a pair service's two leaves, sorted."""
         from orchestrator import ipv6 as v6
 
+        await refuse_on_arista(self.nb, fabric, "a service's IPv6")
         six = v6.service_ipv6(ipv6.get("address", ""), ipv6.get("next_hop", ""), leaves, ipv6.get("addresses"))
         pool, _ = await v6.prefixes(self.nb, fabric)
         if pool is not None and ipaddress.ip_network(six["address"], strict=False).overlaps(
