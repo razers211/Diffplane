@@ -321,6 +321,15 @@ leaf (cause `bpduguard`), the page showed it, the port reopened 48 s later, and 
 to normal both leaves had the Port-Channel up again; turning protection off left nothing behind.
 A real loop was not provoked, so the trip of loop protection (cause `loopprotectguard`) is unseen.
 
+Path trace and reachability are done for IPv4. The trace reads each switch's `show ip arp vrf
+all`, `show ipv6 neighbors vrf all`, `show mac address-table` and `show vxlan address-table` (JSON
+over gNMI; a segment's VLAN is its bridge-domain ID, a MAC on `Vxlan1` is remote and its VTEP comes
+from the VXLAN table, the management VRF and the MLAG peer's addresses are left out), and
+reachability checks each route against `show ip route vrf all`. On vEOS-lab, hosts in two segments
+of two MLAG pairs were traced over the L3 VNI from leaf to leaf and every check passed both ways;
+a switch's gateway as an end works too. EOS's IPv6 routing table is not read yet (an IPv6 route on
+Arista is reported as not known), and IPv6 neighbour entries are unseen (no IPv6 host in the lab).
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

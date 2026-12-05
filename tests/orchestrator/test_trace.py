@@ -213,3 +213,41 @@ def test_switch_ends_are_suggested():
 
     values = {h["value"] for h in reach.known_hosts(with_switches(fabric()), TABLES) if h["kind"] == "switch"}
     assert {"leaf1/web", "leaf1/db"} <= values and not any(v.startswith("spine") for v in values)
+
+
+def test_arista_tables_read_as_huawei_ones():
+    """LEAF-1's replies on vEOS-lab 4.33 (trimmed): a local host on an MLAG Port-Channel, a remote one
+    behind a VTEP; the management VRF, static entries and the MLAG peer's addresses left out."""
+    arp = {"vrfs": {"MGMT": {"ipV4Neighbors": [{"address": "192.0.2.254", "age": 0, "hwAddress": "bc24.11cc.8a84",
+                                                "interface": "Management1"}]},
+                    "db-501": {"ipV4Neighbors": [{"address": "10.160.1.11", "age": 3726, "hwAddress": "5008.8f00.81f5",
+                                                  "interface": "Vlan501, Port-Channel1"}]},
+                    "web-500": {"ipV4Neighbors": [{"address": "10.160.0.12", "hwAddress": "50c3.3900.81f4",
+                                                   "interface": "Vlan500, Vxlan1"},
+                                                  {"address": "10.62.0.2", "age": 29, "hwAddress": "50dd.0021.e6fb",
+                                                   "interface": "Vlan4090, Port-Channel10"}]}}}
+    macs = {"unicastTable": {"tableEntries": [
+        {"vlanId": 500, "macAddress": "02:00:00:00:01:60", "entryType": "static", "interface": "Cpu"},
+        {"vlanId": 500, "macAddress": "50:c3:39:00:81:f4", "entryType": "dynamic", "interface": "Vxlan1"},
+        {"vlanId": 501, "macAddress": "50:08:8f:00:81:f5", "entryType": "dynamic", "interface": "Port-Channel1"},
+        {"vlanId": 501, "macAddress": "50:dd:00:21:e6:fb", "entryType": "static", "interface": "Port-Channel10"}]}}
+    vxlan = {"addresses": [{"vlanId": 500, "macAddress": "50:c3:39:00:81:f4", "addrType": "evpn", "interface": "Vx1",
+                            "vteps": ["10.60.1.2"]}]}
+    neighbours, table = trace.parse_eos_tables(arp, {"vrfs": {}}, macs, vxlan)
+    assert neighbours == [
+        {"vpn": "db-501", "ip": "10.160.1.11", "mac": "5008-8f00-81f5", "type": "dynamic-arp", "interface": "Vlan501"},
+        {"vpn": "web-500", "ip": "10.160.0.12", "mac": "50c3-3900-81f4", "type": "remote", "interface": "Vlan500"}]
+    assert table == [
+        {"bd": 500, "mac": "50c3-3900-81f4", "type": "dynamic", "interface": "Vxlan1", "peer": "10.60.1.2"},
+        {"bd": 501, "mac": "5008-8f00-81f5", "type": "dynamic", "interface": "Port-Channel1", "peer": None}]
+    assert trace.parse_eos_tables(None, None, None, None) == ([], [])
+
+
+def test_an_arista_vxlan_entry_is_remote_even_without_its_vtep():
+    """A MAC on Vxlan1 whose VTEP the VXLAN table did not list (read a moment apart) is still remote:
+    the host's own leaf wins."""
+    f = fabric()
+    tables = trace.Tables(arp={}, macs={"leaf1": [{"bd": 500, "mac": "50c3-3900-81f4", "type": "dynamic", "interface": "Vxlan1", "peer": None}],
+                                       "leaf3": [{"bd": 500, "mac": "50c3-3900-81f4", "type": "dynamic", "interface": "Port-Channel1", "peer": None}]})
+    end = trace.locate(f, tables, "50c3-3900-81f4")
+    assert (end.switch, end.port) == ("leaf3", "Port-Channel1")
