@@ -293,6 +293,19 @@ job, a password the switch no longer had was refused, v3 alone kept answering wi
 removing the reader left nothing behind. No password appeared in the job, its log or the
 orchestrator's log.
 
+OSPF authentication is done, with Huawei's intent and three-step key roll. EOS has no keychain for
+OSPFv2: every fabric link and the MLAG peer SVI (OSPF runs there too) carry `ip ospf authentication
+message-digest` and one `ip ospf message-digest-key <id> sha256` per key. Keys are 16 characters
+at most on EOS (the platform makes 16 random letters and digits), stored encrypted, so they
+compare by key ID, and a retired key goes with `no ip ospf message-digest-key <id>`. EOS sends
+with its highest key ID and matches the ID in each packet it receives, so a key added on one end
+first keeps the adjacency up; the roll's middle step deploys nothing on Arista, and its checks
+read each switch's key ID from `show ip ospf interface`. On vEOS-lab, turning it on, a whole roll
+(no adjacency dropped) and turning it off were each deployed and verified, every adjacency FULL
+afterwards, nothing left after the removal and no key in any log. Turning it on or off still needs
+a fabric with no link up; the lab was switched past that check by a script, which an operator
+cannot do.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.
