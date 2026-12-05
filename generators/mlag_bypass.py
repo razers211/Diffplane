@@ -7,6 +7,7 @@ from annet.generators import PartialGenerator
 from generators import naming
 
 from generators.fabric import MissingFabricSettings, fabric_settings, fabric_value, ip_with_mask, ipv4_regex, has_overlay, loopback, mlag_peer_name, pip_layout, pip_loopback, related
+from generators.ospf_auth import eos_link_lines
 
 
 def _bypass(device: Any) -> tuple[int, ipaddress.IPv4Interface] | None:
@@ -134,6 +135,7 @@ class MlagBypass(PartialGenerator):
             yield "ip address", own.with_prefixlen
             yield "ip ospf network point-to-point"
             yield "ip ospf area 0.0.0.0"
+            yield from eos_link_lines(device)   # OSPF runs over the peer SVI too
 
 
 class MlagVrfPeering(PartialGenerator):

@@ -106,3 +106,18 @@ def test_the_generator_owns_the_keychain_once_the_fabric_has_it():
     class Device:
         config_context = {"fabric": {"ospf_auth": {"site": "example", "enabled": True, "keys": [1], "send": 1}}}
     assert "keychain fabric-ospf ~" in OspfKeychain.acl_huawei(None, Device())
+
+
+def test_arista_keys_fit_eos_and_its_key_id_is_read_from_the_interfaces():
+    """EOS takes 16 characters at most and sends with its highest key ID (vEOS-lab 4.33)."""
+    key = ospf_auth.new_key("arista")
+    assert len(key) == 16 and key.isalnum() and len(ospf_auth.new_key("huawei")) == 48
+
+    def doc(*sent):
+        interfaces = {"Loopback0": {}, **{f"Ethernet{i}": {"authentication": "md5", "authKeyId": k} for i, k in enumerate(sent)}}
+        return {"vrfs": {"default": {"instList": {"1": {"interfaces": interfaces}}}}}
+
+    assert ospf_auth.eos_keys(doc(2, 2)) == ({2}, 2)
+    assert ospf_auth.eos_keys(doc(1, 2)) == (set(), None)   # half moved: neither step may go on
+    assert ospf_auth.eos_keys(doc()) == (set(), None)
+    assert ospf_auth.eos_keys(None) == (set(), None)

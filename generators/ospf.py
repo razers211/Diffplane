@@ -6,7 +6,7 @@ from annet.generators import PartialGenerator
 from generators import naming
 from generators.fabric import own_loopback, fabric_links, fabric_value, loopback, pip_layout
 from generators.loopbacks import owned_loopbacks
-from generators.ospf_auth import KEYCHAIN, ospf_auth
+from generators.ospf_auth import KEYCHAIN, eos_link_lines, ospf_auth
 
 PROCESS = 1
 AREA = "0.0.0.0"
@@ -97,3 +97,4 @@ class Ospf(PartialGenerator):
                 yield "ip ospf neighbor bfd"
                 yield "ip ospf network point-to-point"
                 yield "ip ospf area", AREA
+                yield from eos_link_lines(device)

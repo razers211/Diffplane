@@ -4,13 +4,16 @@ The intent is `fabric.ospf_auth` in the fabric context; the keys are random, wri
 the platform database (table `settings`, key `ospf-keys:<site>`), masked through `redact.EXTRA`
 and given to Annet's runs in OSPF_KEYS. Turning it on or off is refused while a fabric link is up:
 the two ends of a link would change at different moments. A roll is three deploys, each step
-allowed only once the switches show the previous one (read now over NETCONF).
+allowed only once the switches show the previous one (read now over NETCONF, on Arista from
+`show ip ospf interface` over gNMI). EOS keys are 16 characters at most, and EOS sends with the
+highest key ID, so on Arista the middle step deploys nothing and both checks read that ID.
 """
 
 import asyncio
 import json
 import os
 import secrets
+import string
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
@@ -21,7 +24,7 @@ from orchestrator import documents
 from orchestrator import redact
 from orchestrator.db import Setting
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError, refuse_on_arista
+from orchestrator.segments import SegmentError, _vendor
 
 PREFIX = "ospf-keys:"
 NS = "urn:huawei:yang:huawei-keychain"
@@ -92,8 +95,6 @@ async def set_enabled(nb: NetBoxClient, sessions, verifier, site: str, enabled: 
     context, auth = await _context(nb, site)
     if enabled == bool(auth.get("enabled")):
         return await get(nb, site)
-    if enabled:
-        await refuse_on_arista(nb, site, "link authentication")
     devices = await _active(nb, site)
     if devices and verifier.prometheus is None:
         raise SegmentError("cannot tell whether a fabric link is up: no telemetry")
@@ -106,13 +107,20 @@ async def set_enabled(nb: NetBoxClient, sessions, verifier, site: str, enabled: 
         raise SegmentError("turning OSPF authentication on or off takes each link down until both ends have changed, "
                            f"so it needs a fabric with no link up: {', '.join(up[:5])} are up")
     if enabled:
-        await _save(sessions, site, {"1": secrets.token_hex(24)}, user)
+        await _save(sessions, site, {"1": new_key(_vendor(context))}, user)
         auth = {"site": site, "enabled": True, "keys": [1], "send": 1}
     else:
         await _save(sessions, site, {}, user)
         auth = {"site": site, "enabled": False}
     await _write(nb, context, auth)
     return await get(nb, site)
+
+
+def new_key(vendor: str) -> str:
+    """A random key: EOS takes 16 characters at most (letters and digits: nothing its CLI reads)."""
+    if vendor == "arista":
+        return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(16))
+    return secrets.token_hex(24)
 
 
 def keys_on_switch(xml: str) -> tuple[set[int], int | None]:
@@ -126,10 +134,26 @@ def keys_on_switch(xml: str) -> tuple[set[int], int | None]:
     return ids, send
 
 
-async def _lagging(nb: NetBoxClient, reader, site: str, check) -> list[str]:
+def eos_keys(doc: dict | None) -> tuple[set[int], int | None]:
+    """The same from `show ip ospf interface` (JSON): the key ID every authenticated interface sends
+    with (EOS sends with its highest), or nothing while the interfaces differ."""
+    sent = {interface["authKeyId"] for vrf in ((doc or {}).get("vrfs") or {}).values()
+            for instance in (vrf.get("instList") or {}).values()
+            for interface in (instance.get("interfaces") or {}).values() if "authKeyId" in interface}
+    return (sent, next(iter(sent))) if len(sent) == 1 else (set(), None)
+
+
+async def _keys_on(reader, device: str, arista: bool) -> tuple[set[int], int | None]:
+    if arista:
+        (doc,) = await reader.eos(device, ["show ip ospf interface"])
+        return eos_keys(doc)
+    return keys_on_switch(await reader.get_state(device, STATE))
+
+
+async def _lagging(nb: NetBoxClient, reader, site: str, check, arista: bool = False) -> list[str]:
     async def one(device: str) -> str | None:
         try:
-            return None if check(*keys_on_switch(await reader.get_state(device, STATE))) else device
+            return None if check(*await _keys_on(reader, device, arista)) else device
         except Exception:   # not proven is not ready: a wrong step drops the links
             return f"{device} (could not be read)"
     return [d for d in await asyncio.gather(*(one(n) for n in await _active(nb, site))) if d]
@@ -139,20 +163,21 @@ async def roll(nb: NetBoxClient, sessions, reader, site: str, action: str, user:
     """`add` a new key, `send` with it once every switch has it, `retire` the old one once all send with it."""
     context, auth = await _context(nb, site)
     current = stage(auth)
+    arista = _vendor(context) == "arista"
     if action == "add" and current == "on":
         new = auth["keys"][-1] + 1
         if new > MAX_KEY_ID:   # shortcut: IDs are not reused (the new ID must stay above the old for `default send-key-id` to move in one patch), 62 rolls is decades
             raise SegmentError(f"no key ID left above {auth['keys'][-1]}")
-        await _save(sessions, site, {**KEYS.get(site, {}), str(new): secrets.token_hex(24)}, user)
+        await _save(sessions, site, {**KEYS.get(site, {}), str(new): new_key(_vendor(context))}, user)
         auth = {**auth, "keys": [auth["keys"][-1], new]}
     elif action == "send" and current == "added":
         new = auth["keys"][-1]
-        if late := await _lagging(nb, reader, site, lambda ids, _send: new in ids):
+        if late := await _lagging(nb, reader, site, lambda ids, _send: new in ids, arista):
             raise SegmentError(f"deploy the new key first: not on {', '.join(late)}")
         auth = {**auth, "send": new}
     elif action == "retire" and current == "moved":
         old, new = auth["keys"]
-        if late := await _lagging(nb, reader, site, lambda _ids, send: send == new):
+        if late := await _lagging(nb, reader, site, lambda _ids, send: send == new, arista):
             raise SegmentError(f"deploy the move first: {', '.join(late)} still send with key {old}")
         await _save(sessions, site, {k: v for k, v in KEYS.get(site, {}).items() if k != str(old)}, user)
         auth = {**auth, "keys": [new]}

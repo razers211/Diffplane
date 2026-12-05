@@ -187,3 +187,18 @@ def test_snmpv3_users_compare_by_name_and_group():
     # another group: the user is retyped there (without passwords: the password job types them again)
     moved = lines(stored, wanted.replace("nms FABRIC-RO v3", "nms OTHER v3"))
     assert "snmp-server user nms OTHER v3" in moved and "no snmp-server user nms FABRIC-RO v3" in moved
+
+
+def test_ospf_keys_compare_by_id():
+    """EOS stores a key encrypted: the same key, no diff; a retired key and turning it off go with the
+    short forms (vEOS-lab 4.33)."""
+    import re
+
+    wanted = golden("example-eos-ospf-auth/eos-leaf1.cfg")
+    stored = re.sub(r"sha256 0 DocOspfKey(\d)", r"sha256 7 0123abcd456\1ef==", wanted)
+    assert lines(stored, wanted) == []
+    retired = lines(stored, "\n".join(line for line in wanted.splitlines() if "message-digest-key 1 " not in line))
+    assert [line for line in retired if not line.startswith(("interface", "exit"))] == ["no ip ospf message-digest-key 1"] * 3
+    off = lines(stored, golden("example-eos/eos-leaf1.cfg"))
+    assert sorted(set(line for line in off if not line.startswith(("interface", "exit")))) == [
+        "no ip ospf authentication message-digest", "no ip ospf message-digest-key 1", "no ip ospf message-digest-key 2"]

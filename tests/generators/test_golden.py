@@ -125,6 +125,18 @@ async def eos_snmp(nb):
     await snmp_access.set_reader(nb, "example-eos", "nms")
     await snmp_access.set_trap(nb, "example-eos", "nms-1", "192.0.2.10", "nms")
 
+EOS_OSPF_KEYS = '{"example-eos": {"1": "DocOspfKey1", "2": "DocOspfKey2"}}'   # given to that case alone
+
+
+async def eos_ospf_auth(nb):
+    """OSPF authentication on the Arista example mid-roll: keys 1 and 2, documentation values."""
+    from orchestrator import documents
+
+    context = await documents.find(nb, "fabric-example-eos")
+    data = context["data"]
+    auth = {"site": "example-eos", "enabled": True, "keys": [1, 2], "send": 2}
+    await documents.save(nb, context, {**data, "fabric": {**data["fabric"], "ospf_auth": auth}})
+
 async def eos_routing_intent(nb):
     """Routing intent on eos-border1, next to the services: lists and filters, a route-map, static
     routes global and in the ISP VRF, the ISP's peer with a route-map in and a prefix list out, a
@@ -453,6 +465,10 @@ CASES = [
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_snmp)
     if device.hostname == "eos-leaf1"
 ] + [
+    ("example-eos-ospf-auth", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ospf_auth)
+    if device.hostname == "eos-leaf1"
+] + [
     ("example-eos-relay", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_relay)
     if device.hostname in ("eos-leaf1", "eos-border1")
@@ -542,7 +558,9 @@ CASES = [
 
 
 @pytest.mark.parametrize("fabric, device", CASES, ids=lambda c: getattr(c, "hostname", c))
-def test_golden(fabric, device):
+def test_golden(fabric, device, monkeypatch):
+    if fabric == "example-eos-ospf-auth":
+        monkeypatch.setenv("OSPF_KEYS", EOS_OSPF_KEYS)
     path = ROOT / "tests" / "golden" / fabric / f"{device.hostname}.cfg"
     config = render(device)
     if os.environ.get("UPDATE_GOLDEN"):

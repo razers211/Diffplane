@@ -147,7 +147,7 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
 
     import pytest
 
-    from orchestrator import dci, fabric_ntp, microseg, ospf_auth, protection, qos, switch_login
+    from orchestrator import dci, fabric_ntp, microseg, protection, qos, switch_login
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
     nb = _seeded_eos()
@@ -165,7 +165,6 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "QoS": qos.set_enabled(nb, site, True),
         "port protection": protection.set_mode(nb, site, "on"),
-        "link authentication": ospf_auth.set_enabled(nb, None, None, site, True, "test"),
         "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
         "NetStream": fabric_ntp.set_netstream(nb, site, True, "192.0.2.5", 2055),

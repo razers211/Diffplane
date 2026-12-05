@@ -16,6 +16,8 @@ snmp-server user ~                  %diff_logic=rulebook.arista.snmp.user_diff %
 interface *
     # `no ip ospf neighbor bfd` is stored as BFD forced off on the link; `default` removes the line.
     ip ospf neighbor bfd            %logic=annet.rulebook.common.default_instead_undo
+    # EOS stores an OSPF key encrypted: the same key when its ID is equal (rulebook.arista.ospf_auth).
+    ip ospf message-digest-key ~    %diff_logic=rulebook.arista.ospf_auth.key_diff %logic=rulebook.arista.ospf_auth.key_undo
 
 router bgp *
     # `no neighbor <ip> activate` and `no neighbor <ip> allowas-in` are stored as explicit
