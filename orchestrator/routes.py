@@ -18,12 +18,17 @@ not visible; the accepted ones are shown with what the import policy did to them
 
 Unverified (no BGP session is up on the test switch): the text of `advertised-routes` and
 `accepted-routes` with routes in them (parsed like the routing table, whose form was seen).
+
+Arista: the same pages from `show ip ...` commands' JSON through gNMI's `cli` origin (Get only, the
+pinned gNMI certificate; only the commands built here are sent, `EOS_SHOW`). EOS lists active routes
+only; it reads accepted routes with `show ip bgp neighbors <ip> routes` (after the import policy).
 """
 
 import asyncio
 import ipaddress
 import os
 import re
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from xml.sax.saxutils import escape
@@ -49,6 +54,9 @@ RIB_FILTER = (
 DISPLAY = re.compile(r"display bgp( vpnv[46] vpn-instance [A-Za-z0-9_.-]+| ipv6)? (peer|routing-table"
                      r"( peer (\d+\.\d+\.\d+\.\d+|[0-9A-F:]+) (advertised-routes|accepted-routes))?)$")
 MAX_COMMANDS = 8   # per execute-command (huawei-cli)
+# The only show commands sent to an Arista switch: built here from checked values.
+EOS_SHOW = re.compile(r"show ip (route vrf all|bgp (summary )?vrf [A-Za-z0-9_.-]+"
+                      r"|bgp neighbors \d+\.\d+\.\d+\.\d+ (advertised-routes|routes) vrf [A-Za-z0-9_.-]+)$")
 MODULE_PARAM = re.compile(r"[?&]module=([^&]+)")   # a capability's YANG module (RFC 6020 hello)
 VPN = re.compile(r"[A-Za-z0-9_.-]{1,31}\Z")
 
@@ -192,6 +200,66 @@ def parse_bgp_table(text: str) -> list[dict]:
     return routes
 
 
+def parse_eos_rib(doc: dict | None) -> list[dict]:
+    """`show ip route vrf all` (JSON): one row per next hop, as parse_rib gives them."""
+    routes = []
+    for vrf, data in ((doc or {}).get("vrfs") or {}).items():
+        for prefix, route in (data.get("routes") or {}).items():
+            for via in route.get("vias") or [{}]:
+                routes.append({
+                    "vpn": vrf, "prefix": prefix, "protocol": route.get("routeType"), "process": 0,
+                    "preference": int(route.get("preference") or 0), "cost": int(route.get("metric") or 0),
+                    "next_hop": via.get("nexthopAddr") or via.get("vtepAddr") or None,
+                    "interface": via.get("interface") or via.get("localInterface"),
+                    "active": True, "state": "active", "flags": None, "age": None, "tag": 0,
+                })
+    routes.sort(key=lambda r: (r["vpn"], ipaddress.ip_network(r["prefix"], strict=False)))
+    return routes
+
+
+def _eos_vrf(doc: dict | None) -> dict:
+    return next(iter(((doc or {}).get("vrfs") or {}).values()), {})
+
+
+def parse_eos_peers(doc: dict | None, now: float) -> list[dict]:
+    """`show ip bgp summary vrf <v>` (JSON), as parse_peers gives them."""
+    peers = []
+    for address, peer in (_eos_vrf(doc).get("peers") or {}).items():
+        since = int(max(0, now - float(peer.get("upDownTime") or now)))
+        peers.append({"address": address, "asn": asn(str(peer.get("asn"))), "received": int(peer.get("msgReceived") or 0),
+                      "sent": int(peer.get("msgSent") or 0), "up_down": f"{since // 3600:04d}h{since % 3600 // 60:02d}m",
+                      "state": peer.get("peerState"), "prefixes": int(peer.get("prefixAccepted") or 0)})
+    return peers
+
+
+ORIGINS = {"Igp": "i", "Egp": "e", "Incomplete": "?"}
+
+
+def parse_eos_table(doc: dict | None) -> list[dict]:
+    """A BGP table's JSON (`show ip bgp`, `... neighbors <ip> advertised-routes|routes`), one row per
+    path, as parse_bgp_table gives them. EOS ends the AS path with the origin code ("65100 i")."""
+    routes = []
+    for prefix, entry in (_eos_vrf(doc).get("bgpRouteEntries") or {}).items():
+        for path in entry.get("bgpRoutePaths") or []:
+            kind = path.get("routeType") or {}
+            words = str((path.get("asPathEntry") or {}).get("asPath") or "").split()
+            if words and words[-1] in ("i", "e", "?"):
+                words = words[:-1]
+            status = ("*" if kind.get("valid") else "") + (">" if kind.get("active") else "")
+            internal = (path.get("asPathEntry") or {}).get("asPathType") == "Internal"
+            routes.append({"prefix": prefix, "next_hop": path.get("nextHop"), "status": status + ("i" if internal else ""),
+                           "valid": bool(kind.get("valid")), "best": bool(kind.get("active")), "internal": internal,
+                           "med": path.get("med"), "local_preference": path.get("localPreference"),
+                           "preferred_value": path.get("weight"), "origin": ORIGINS.get(kind.get("origin")),
+                           "as_path": " ".join(words)})
+    return routes
+
+
+def eos_asn(doc: dict | None) -> int | None:
+    value = _eos_vrf(doc).get("asn")
+    return asn(str(value)) if value else None
+
+
 # -- simulation ---------------------------------------------------------------------------------
 
 def _prefix_rule(rule, network) -> bool:
@@ -272,6 +340,8 @@ class Target:
     name: str
     address: str
     check: object
+    pins: tuple = ()        # Arista: the pinned gNMI certificates
+    gnmi: bool = False
 
 
 def _cli_rpc(commands: list[str]) -> str:
@@ -313,6 +383,10 @@ class RouteReader:
         status = device.get("status")
         if (status.get("value") if isinstance(status, dict) else status) != "active" or hostkeys.address(device) is None:
             raise SegmentError(f"{name} is not active: its routes cannot be read")
+        if certificates := hostkeys.pins(device).get(hostkeys.GNMI_PORT):
+            if not self.login:
+                raise SegmentError("no read account (COLLECTOR_LOGIN) is set")
+            return Target(name, hostkeys.address(device), None, tuple(sorted(certificates)), gnmi=True)
         check = hostkeys.netconf_check(device)
         if check is None:
             raise SegmentError(f"{name} has no pinned NETCONF host key")
@@ -322,6 +396,9 @@ class RouteReader:
 
     def _connect(self, target: Target):
         from ncclient import manager
+
+        if target.gnmi:   # never a NETCONF login towards a switch pinned for gNMI only
+            raise SegmentError(f"{target.name} is an Arista switch: this read is not built for Arista yet")
 
         return manager.connect(host=target.address, port=hostkeys.NETCONF_PORT, username=self.login,
                                password=self.password, hostkey_verify=True, unknown_host_cb=target.check,
@@ -385,6 +462,29 @@ class RouteReader:
             raise SegmentError(f"reading {name} failed: {type(exc).__name__}: {exc}") from exc
         return module in {m.group(1) for c in capabilities if (m := MODULE_PARAM.search(c))}
 
+    def _run_eos(self, target: Target, commands: list[str]) -> list[dict | None]:
+        from collector.gnmi import GnmiSession
+
+        for command in commands:
+            if not EOS_SHOW.fullmatch(command):
+                raise ValueError(f"not a show command the route view sends: {command!r}")
+        session = GnmiSession(target, self.login, self.password, timeout=60)
+        try:
+            return [session._cli(command) for command in commands]
+        finally:
+            session.drop()
+
+    async def arista(self, name: str) -> bool:
+        return (await self.target(name)).gnmi
+
+    async def eos(self, name: str, commands: list[str]) -> list[dict | None]:
+        """Each show command's JSON (None: refused) over the switch's pinned gNMI."""
+        target = await self.target(name)
+        try:
+            return await asyncio.to_thread(self._run_eos, target, list(commands))
+        except Exception as exc:   # transport, login, refused command: a message for the page
+            raise SegmentError(f"reading {name} failed: {type(exc).__name__}: {exc}") from exc
+
     async def read(self, name: str, rib: bool = False, commands: list[str] = (),
                    optional: frozenset[int] = frozenset()) -> tuple[list[dict] | None, list[str]]:
         """`optional`: 1-based positions of commands the switch may refuse (their output is empty)."""
@@ -443,22 +543,38 @@ async def intent_of(store, name: str) -> tuple[str | None, DeviceRouting]:
     return target, combined(document.effective(target), document.effective(name))
 
 
+def _eos_vrf_name(vpn: str | None) -> str:
+    if vpn is not None and not VPN.match(vpn):
+        raise SegmentError(f"{vpn!r} is not a VPN instance name")
+    return vpn or "default"
+
+
 async def routing_table(reader: RouteReader, name: str) -> dict:
+    if await reader.arista(name):
+        (doc,) = await reader.eos(name, ["show ip route vrf all"])
+        return {"device": name, "routes": parse_eos_rib(doc)}
     routes, _ = await reader.read(name, rib=True)
     return {"device": name, "routes": routes}
 
 
 async def bgp(reader: RouteReader, store, name: str, vpn: str | None) -> dict:
     """A BGP table and its peers; each peer says whether routing intent has policies for it."""
+    def with_intent(peer):
+        found = next((p for p in intent if _same(str(p.address), peer["address"])), None)
+        return {**peer, "intent": found.model_dump(mode="json") if found else None}
+
+    if await reader.arista(name):
+        vrf = _eos_vrf_name(vpn)
+        (summary, table), (target, routing) = await asyncio.gather(
+            reader.eos(name, [f"show ip bgp summary vrf {vrf}", f"show ip bgp vrf {vrf}"]), intent_of(store, name))
+        intent = [p for p in routing.bgp_peers if p.vpn == vpn]
+        return {"device": name, "vpn": vpn, "target": target, "local_asn": eos_asn(summary),
+                "peers": [with_intent(p) for p in parse_eos_peers(summary, time.time())], "routes": parse_eos_table(table)}
     # Both families: an instance without IPv6 may refuse the IPv6 commands (3 and 4).
     commands = [*bgp_commands(vpn), *bgp_commands(vpn, 6)]
     (_, [peers_text, table_text, peers6, table6]), (target, routing) = await asyncio.gather(
         reader.read(name, commands=commands, optional=frozenset({3, 4})), intent_of(store, name))
     intent = [p for p in routing.bgp_peers if p.vpn == vpn]
-
-    def with_intent(peer):
-        found = next((p for p in intent if _same(str(p.address), peer["address"])), None)
-        return {**peer, "intent": found.model_dump(mode="json") if found else None}
 
     peers = [with_intent(p) for p in parse_peers(peers_text) + parse_peers(peers6)]
     return {"device": name, "vpn": vpn, "target": target, "local_asn": local_asn(peers_text) or local_asn(peers6),
@@ -472,10 +588,23 @@ async def simulation(reader: RouteReader, store, name: str, vpn: str | None, add
         commands = peer_commands(vpn, address)
     except ValueError as exc:
         raise SegmentError(f"{address!r} is not an IP address") from exc
-    peers_cmd, _ = bgp_commands(vpn, ipaddress.ip_address(address).version)
-    (_, [peers_text, table_text, advertised_text, accepted_text]), (target, routing) = await asyncio.gather(
-        reader.read(name, commands=[peers_cmd, *commands]), intent_of(store, name))
-    state = next((p for p in parse_peers(peers_text) if _same(p["address"], address)), None)
+    if await reader.arista(name):
+        vrf, ip = _eos_vrf_name(vpn), str(ipaddress.ip_address(address))
+        (summary, table, advertised, accepted), (target, routing) = await asyncio.gather(
+            reader.eos(name, [f"show ip bgp summary vrf {vrf}", f"show ip bgp vrf {vrf}",
+                              f"show ip bgp neighbors {ip} advertised-routes vrf {vrf}",
+                              f"show ip bgp neighbors {ip} routes vrf {vrf}"]), intent_of(store, name))
+        peers, table, advertised, accepted = (parse_eos_peers(summary, time.time()), parse_eos_table(table),
+                                              parse_eos_table(advertised), parse_eos_table(accepted))
+        local = eos_asn(summary)
+    else:
+        peers_cmd, _ = bgp_commands(vpn, ipaddress.ip_address(address).version)
+        (_, [peers_text, table_text, advertised_text, accepted_text]), (target, routing) = await asyncio.gather(
+            reader.read(name, commands=[peers_cmd, *commands]), intent_of(store, name))
+        peers, table, advertised, accepted = (parse_peers(peers_text), parse_bgp_table(table_text),
+                                              parse_bgp_table(advertised_text), parse_bgp_table(accepted_text))
+        local = local_asn(peers_text)
+    state = next((p for p in peers if _same(p["address"], address)), None)
     if state is None:
         raise SegmentError(f"{name} has no BGP peer {address}{f' in {vpn}' if vpn else ''}")
     peer = next((p for p in routing.bgp_peers if p.vpn == vpn and _same(str(p.address), address)), None)
@@ -491,7 +620,6 @@ async def simulation(reader: RouteReader, store, name: str, vpn: str | None, add
     return {
         "device": name, "vpn": vpn, "target": target, "peer": state,
         "intent": peer.model_dump(mode="json") if peer is not None else None, "policies": policies,
-        "export": simulate_export(routing, peer, parse_bgp_table(table_text), parse_bgp_table(advertised_text),
-                                  state["asn"], local_asn(peers_text)),
-        "import": simulate_import(routing, peer, parse_bgp_table(accepted_text)),
+        "export": simulate_export(routing, peer, table, advertised, state["asn"], local),
+        "import": simulate_import(routing, peer, accepted),
     }

@@ -3,7 +3,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import (centralized, gateway_segments, ip_with_mask, has_overlay, not_management, routed_segments,
+from generators.fabric import (centralized, gateway_segments, ip_with_mask, has_overlay, local_services, not_management, routed_segments,
                                services, v6, v6_interface)
 
 
@@ -72,18 +72,29 @@ class Gateways(PartialGenerator):
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         if not has_overlay(device):
             return
-        segments = gateway_segments(device)
-        if not segments:
-            return
-        mac = (device.config_context or {}).get("fabric", {}).get("gateway_mac")
-        if not mac:
-            raise MissingGatewayMac(f"{device.name}: fabric.gateway_mac is not set in the fabric YAML")
-        digits = mac.replace("-", "").lower()
-        yield "ip virtual-router mac-address", ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+        segments, services = gateway_segments(device), local_services(device)
+        paired = [s for s in services if s.main_address(device.name) is not None]
+        if segments or paired:
+            mac = (device.config_context or {}).get("fabric", {}).get("gateway_mac")
+            if not mac:
+                raise MissingGatewayMac(f"{device.name}: fabric.gateway_mac is not set in the fabric YAML")
+            digits = mac.replace("-", "").lower()
+            yield "ip virtual-router mac-address", ":".join(digits[i:i + 2] for i in range(0, 12, 2))
         for segment in segments:
             with self.block("interface", f"Vlan{segment.bd_id}"):
                 yield "vrf", segment.vrf
                 yield "ip address virtual", segment.gateway.with_prefixlen
+        # A service's VLAN interface in its VRF. On an MLAG pair each switch's own address, and the
+        # shared one as the pair's virtual router (VARP, the fabric's virtual MAC): the firewall routes
+        # to the shared address and keeps a BGP session with each switch's own.
+        for service in services:
+            with self.block("interface", f"Vlan{service.vlan}"):
+                yield "vrf", service.vrf
+                if (own := service.main_address(device.name)) is None:
+                    yield "ip address", service.address.with_prefixlen
+                else:
+                    yield "ip address", own.with_prefixlen
+                    yield "ip virtual-router address", str(service.address.ip)
 
 
 def _ipv6(device: Any, segment) -> Iterator[str | tuple[str, ...]]:

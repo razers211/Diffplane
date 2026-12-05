@@ -323,3 +323,33 @@ def test_ipv6_objects_in_an_instance_without_ipv6_are_left_alone():
     assert {(p.vpn, str(p.address)) for p in found.routing.bgp_peers} == {(None, "fd00:99::2")}
     assert [str(r.prefix) for r in found.routing.static_routes] == ["fd00:300::/48"]
     assert any("FD00:255::9 in FW" in u for u in found.unmanaged)
+
+
+def test_eos_routing_objects_come_back_as_written():
+    """What the Arista generators write on a border (tests/golden) reads back as the same intent;
+    fabric peers, firewall sessions and inter-VRF routes are not adopted."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "golden" / "example-eos-routing" / "eos-border1.cfg").read_text()
+    exclusions = Exclusions(loopback_pool=ipaddress.IPv4Network("10.60.0.0/24"), firewall_next_hops={"FW": ["10.255.0.6"]},
+                            platform_vpns={"FW", "ISP", "web-500"})
+    found = routing_objects(text + "ip route vrf MGMT 0.0.0.0/0 192.0.2.254\nrouter bgp 65020\n   neighbor SPINES peer group\n"
+                            "route-map ODD permit 10\n   set metric 5\n", exclusions, "arista")
+    got = found.routing.model_dump(mode="json", exclude_defaults=True)
+    assert got == {
+        "prefix_lists": {"OWN": [{"index": 10, "action": "permit", "prefix": "198.51.100.0/24", "le": 25},
+                                 {"index": 20, "action": "deny", "prefix": "0.0.0.0/0"}]},
+        "as_path_filters": {"ISP-PATHS": [{"index": 10, "action": "permit", "regex": "^64600_"}]},
+        "community_filters": {"KEEP": [{"index": 10, "action": "permit", "community": "65020:100"}]},
+        "route_policies": {"ISP-IN": [{"node": 10, "action": "permit", "apply_local_preference": 200}],
+                           "OUT": [{"node": 10, "action": "permit", "match_ip_prefix": "OWN"},
+                                   {"node": 20, "action": "deny"}]},
+        "static_routes": [{"prefix": "198.51.100.0/24", "next_hop": "NULL0"},
+                          {"vpn": "ISP", "prefix": "198.51.100.0/24", "next_hop": "NULL0", "preference": 250}],
+        "bgp_peers": [{"vpn": "ISP", "address": "10.255.1.6", "asn": 64600, "import_policy": "ISP-IN",
+                       "export_prefix_list": "OWN"},
+                      {"address": "203.0.113.1", "asn": 65300, "export_policy": "OUT"}],
+        "aggregates": [{"vpn": "ISP", "prefix": "198.51.100.0/24"}, {"prefix": "198.51.100.0/23", "detail_suppressed": True}],
+        "ospf": [{"process": 2, "router_id": "10.60.0.7", "vpn": "ISP"}],
+    }
+    assert found.unmanaged == ["BGP peer group SPINES (not supported)", "route-policy ODD (a clause not supported)"]

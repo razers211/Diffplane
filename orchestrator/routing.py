@@ -87,7 +87,6 @@ class Routing:
         or on an M-LAG pair's dedicated server trunk (both leaves, M-LAG dual-active gateway: `address` is then the subnet, or the
         shared M-LAG address with each leaf's address in `addresses`)."""
         site = await self.segments._site(fabric)
-        await refuse_on_arista(self.nb, fabric, "a firewall or ISP service")
         if kind not in KINDS:
             raise SegmentError(f"a service is one of {', '.join(KINDS)}")
         if kind == "isp" and asn is not None:
@@ -347,15 +346,17 @@ class Routing:
                           lambda services, segments: ([s for s in services if s["name"] != name], segments))
         service = await self._service_json(vrf)
         await self.nb.delete("ipam/vrfs", vrf["id"])
-        if service["device"] and service["kind"] == "firewall":
-            # Its inter-VPN routes are routing objects: owned until a verified deploy removed them,
-            # on each leaf it was on. (An ISP service has none: its routing is intent, retired with it.)
+        if service["device"]:
+            # A firewall's inter-VPN routes are routing objects: owned until a verified deploy removed
+            # them, on each leaf it was on. An ISP service's routing is intent, retired with it; it is
+            # retired by its instance alone, which an Arista switch owns by name (generators.fabric.service_vrfs).
             from orchestrator.routing_intent import RoutingStore, status_of
 
             # Retired by its VPN instance and next hops: the instance may stay for other services
             #, so its session and routes go by those (generators.fabric.retired_firewalls).
-            entry = " ".join([service["vrf"], service["next_hop"],
-                              *([v6(ipaddress.ip_address(service["ipv6"]["next_hop"]))] if service.get("ipv6") else [])])
+            entry = " ".join([service["vrf"], *([service["next_hop"]] if service["kind"] == "firewall" else []),
+                              *([v6(ipaddress.ip_address(service["ipv6"]["next_hop"]))]
+                                if service.get("ipv6") and service["kind"] == "firewall" else [])])
             for device in service["devices"]:
                 # A planned leaf never had it deployed (and is never verified).
                 if status_of(await self.nb.find_one("dcim/devices", name=device)) == "active":
@@ -419,10 +420,6 @@ class Routing:
         if settings.get("vendor") == "arista":
             if settings.get("architecture") == "centralized":
                 await refuse_on_arista(self.nb, fabric, "routing in a centralized fabric")
-            if firewall == "default":   # no firewall service on Arista yet: route without one
-                firewall = None
-            elif firewall is not None:
-                await refuse_on_arista(self.nb, fabric, "a firewall service")
         # Only firewall services carry segments' default routes; ISP access is decided later.
         everyone = await self.services(fabric)
         services = [s["name"] for s in everyone if s["kind"] == "firewall"]

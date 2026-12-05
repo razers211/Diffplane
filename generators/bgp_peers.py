@@ -97,3 +97,60 @@ class BgpPeers(PartialGenerator):
                         with self.block(af, "vpn-instance", vpn):
                             for peer in here:
                                 yield from _family_lines(peer)
+
+    # EOS (vEOS-lab 4.33 config session): the peer under `router bgp` or its VRF block, enabled and
+    # filtered in that level's `address-family ipv4` (the fabric has `no bgp default ipv4-unicast`).
+    # VRF rows are written as TenantVrfs writes them, so a VRF stays deletable by its owner.
+    def acl_arista(self, device: Any) -> str:
+        from generators.tenant_vrfs import SEGMENT_VRF
+
+        firewalls = firewall_hops(device)
+        peers = [p for p in owned(device, "bgp_peers") if (p.get("vpn"), address(p["address"])) not in firewalls]
+        if not peers:
+            return ""
+
+        def level(indent: str, selected: list) -> list[str]:
+            found = sorted({address(p["address"]) for p in selected})
+            return [*(f"{indent}neighbor {a} ~" for a in found), f"{indent}address-family ipv4 %cant_delete=1",
+                    *(f"{indent}    neighbor {a} ~" for a in found)]
+
+        rows = ["router bgp */\\d+/ %cant_delete=1"]
+        if global_ := [p for p in peers if not p.get("vpn")]:
+            rows += level("    ", global_)
+        if segment := [p for p in peers if is_segment_vpn(p.get("vpn"))]:
+            rows += [f"    vrf */{SEGMENT_VRF}/ %cant_delete=1", *level("        ", segment)]
+        for vrf in sorted({p["vpn"] for p in peers if p.get("vpn") and not is_segment_vpn(p["vpn"])}):
+            rows += [f"    vrf {vrf} %cant_delete=1", *level("        ", [p for p in peers if p.get("vpn") == vrf])]
+        return "\n".join(rows)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        peers = device_routing(device).get("bgp_peers") or []
+        if not peers:
+            return
+        for peer in peers:
+            check_vpn(device, peer.get("vpn"), f"BGP peer {peer['address']}")
+
+        def level(selected: list) -> Iterator:
+            for peer in selected:
+                yield "neighbor", address(peer["address"]), "remote-as", peer["asn"]
+            with self.block("address-family ipv4"):
+                for peer in selected:
+                    yield from _eos_family(peer)
+
+        with self.block("router bgp", fabric_asn(device)):
+            if global_ := [p for p in peers if not p.get("vpn")]:
+                yield from level(global_)
+            for vrf in sorted({p["vpn"] for p in peers if p.get("vpn")}):
+                with self.block("vrf", vrf):
+                    yield from level([p for p in peers if p.get("vpn") == vrf])
+
+
+def _eos_family(peer: dict) -> list[tuple]:
+    """A peer's lines in EOS's `address-family ipv4`: activated, then its filters per direction."""
+    hop = address(peer["address"])
+    lines = [("neighbor", hop, "activate")]
+    for key, word, direction in (("import_policy", "route-map", "in"), ("export_policy", "route-map", "out"),
+                                 ("import_prefix_list", "prefix-list", "in"), ("export_prefix_list", "prefix-list", "out")):
+        if peer.get(key):
+            lines.append(("neighbor", hop, word, peer[key], direction))
+    return lines

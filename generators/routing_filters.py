@@ -51,3 +51,29 @@ class RoutingFilters(PartialGenerator):
         for name, rules in sorted((routing.get("community_filters") or {}).items()):
             for rule in sorted(rules, key=lambda r: r["index"]):
                 yield "ip community-filter basic", name, "index", rule["index"], rule["action"], rule["community"]
+
+    # EOS (vEOS-lab 4.33 config session): prefix lists stored as typed; AS-path and community lists
+    # have no index (entries kept in the order typed, written here in index order: nothing in intent
+    # matches them, so their order changes no routing); an AS-path entry is stored with ` any`.
+    def acl_arista(self, device: Any) -> str:
+        rows = [f"ip prefix-list {n} ~" for n in owned(device, "prefix_lists")]
+        rows += [f"ip as-path access-list {n} ~" for n in owned(device, "as_path_filters")]
+        rows += [f"ip community-list {n} ~" for n in owned(device, "community_filters")]
+        return "\n".join(rows)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        routing = device_routing(device)
+        for name, rules in sorted((routing.get("prefix_lists") or {}).items()):
+            for rule in sorted(rules, key=lambda r: r["index"]):
+                line = ["ip prefix-list", name, "seq", rule["index"], rule["action"], str(ipaddress.ip_network(rule["prefix"]))]
+                if rule.get("ge") is not None:
+                    line += ["ge", rule["ge"]]
+                if rule.get("le") is not None:
+                    line += ["le", rule["le"]]
+                yield tuple(line)
+        for name, rules in sorted((routing.get("as_path_filters") or {}).items()):
+            for rule in sorted(rules, key=lambda r: r["index"]):
+                yield "ip as-path access-list", name, rule["action"], rule["regex"], "any"
+        for name, rules in sorted((routing.get("community_filters") or {}).items()):
+            for rule in sorted(rules, key=lambda r: r["index"]):
+                yield "ip community-list", name, rule["action"], rule["community"]

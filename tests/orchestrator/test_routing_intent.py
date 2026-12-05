@@ -223,7 +223,7 @@ def test_a_subnet_becomes_addresses_for_the_sorted_leaves():
       "mlag_address": "10.2.0.3/29"}, "one subnet"),
     ({"subnet": None, "addresses": {"leaf1": "10.1.0.1/29", "leaf2": "10.1.0.1/29"},
       "mlag_address": "10.1.0.3/29"}, "distinct"),
-    ({"trunk": "10GE1/0/1"}, "M-LAG Eth-Trunk"),
+    ({"trunk": "10GE1/0/1"}, "M-LAG trunk"),
 ])
 def test_invalid_pair_addressing_is_refused(overrides, message):
     with pytest.raises(ValidationError, match=message):

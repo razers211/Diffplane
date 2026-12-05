@@ -5,7 +5,8 @@ from annet.generators import PartialGenerator
 
 import re
 
-from generators.fabric import all_trunks, fabric_links, has_overlay, not_management, peer_link, port_segments, subif_number
+from generators.fabric import (all_trunks, fabric_links, has_overlay, local_services, not_management, peer_link,
+                               port_segments, subif_number)
 
 
 class L2Subinterfaces(PartialGenerator):
@@ -51,12 +52,17 @@ class L2Subinterfaces(PartialGenerator):
         by_port: dict[str, list] = {}
         for segment in port_segments(device):
             by_port.setdefault(segment.port, []).append(segment)
-        for port, segments in sorted(by_port.items()):
+        carried: dict[str, list[int]] = {}   # service ports: dedicated (no segments), tagged
+        for service in local_services(device):
+            if service.port is not None:
+                carried.setdefault(service.port, []).append(service.vlan)
+        for port in sorted(by_port.keys() | carried.keys()):
+            segments = by_port.get(port, [])
             with self.block("interface", port):
                 native = [s.bd_id for s in segments if s.vid is None]
                 if native:
                     yield "switchport trunk native vlan", native[0]
-                yield "switchport trunk allowed vlan", eos_vlans(s.bd_id for s in segments)
+                yield "switchport trunk allowed vlan", eos_vlans([s.bd_id for s in segments] + carried.get(port, []))
                 yield "switchport mode trunk"
 
 

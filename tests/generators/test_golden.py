@@ -70,6 +70,52 @@ async def eos_routing(nb):
     await routing.set_routing("example-eos", 10501, True, peers=[10500])
 
 
+
+async def eos_services(nb):
+    """The Arista border pair with a firewall on one switch's port (web's default route, eBGP with
+    the firewall) and an ISP service on an MLAG trunk of the pair (each switch's own address, the
+    shared one as virtual router); db routed with no firewall, peered with web."""
+    from orchestrator.routing import Routing
+    from orchestrator.trunks import Trunks
+
+    await eos_segments(nb)
+    routing = Routing(nb)
+    await routing.create_service("example-eos", "FW", "eos-border1", "Ethernet1", 3000, "10.255.0.1/29",
+                                 "10.255.0.6", 65100)
+    await Trunks(nb).create("eos-border1", 2, ["Ethernet2"], True)
+    await routing.create_service("example-eos", "ISP", "eos-border1", "Port-Channel2", 3001, "10.255.1.0/29",
+                                 "10.255.1.6", kind="isp")
+    await routing.set_routing("example-eos", 10500, True, firewall="FW")
+    await routing.set_routing("example-eos", 10501, True, firewall=None, peers=[10500])
+
+
+async def eos_routing_intent(nb):
+    """Routing intent on eos-border1, next to the services: lists and filters, a route-map, static
+    routes global and in the ISP VRF, the ISP's peer with a route-map in and a prefix list out, a
+    global peer, aggregates, an OSPF process in the ISP VRF, and the firewall session's filters."""
+    from orchestrator.routing_intent import DeviceRouting, RoutingStore
+
+    await eos_services(nb)
+    await RoutingStore(nb).set_device("example-eos", "eos-border1", DeviceRouting.model_validate({
+        "prefix_lists": {"OWN": [{"index": 10, "action": "permit", "prefix": "198.51.100.0/24", "le": 25},
+                                 {"index": 20, "action": "deny", "prefix": "0.0.0.0/0"}]},
+        "as_path_filters": {"ISP-PATHS": [{"index": 10, "action": "permit", "regex": "^64600_"}]},
+        "community_filters": {"KEEP": [{"index": 10, "action": "permit", "community": "65020:100"}]},
+        "route_policies": {"ISP-IN": [{"node": 10, "action": "permit", "apply_local_preference": 200}],
+                           "OUT": [{"node": 10, "action": "permit", "match_ip_prefix": "OWN"},
+                                   {"node": 20, "action": "deny"}]},
+        "static_routes": [{"prefix": "198.51.100.0/24", "next_hop": "NULL0"},
+                          {"vpn": "ISP", "prefix": "198.51.100.0/24", "next_hop": "NULL0", "preference": 250}],
+        "bgp_peers": [{"vpn": "ISP", "address": "10.255.1.6", "asn": 64600, "import_policy": "ISP-IN",
+                       "export_prefix_list": "OWN"},
+                      {"address": "203.0.113.1", "asn": 65300, "export_policy": "OUT"}],
+        "aggregates": [{"prefix": "198.51.100.0/23", "detail_suppressed": True},
+                       {"vpn": "ISP", "prefix": "198.51.100.0/24"}],
+        "ospf": [{"process": 2, "router_id": "10.60.0.7", "vpn": "ISP"}],
+        "service_sessions": [{"vpn": "FW", "address": "10.255.0.6", "import_policy": "ISP-IN",
+                              "export_prefix_list": "OWN", "allow_as_loop": True}],
+    }))
+
 async def central_routing(nb):
     """A centralized fabric: web on a leaf trunk behind the firewall on the gateway pair,
     db on another leaf pair peered with web, no firewall."""
@@ -362,6 +408,14 @@ CASES = [
     ("example-eos-routed", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing)
     if device.hostname in ("eos-leaf1", "eos-leaf3", "eos-border1", "eos-spine1")
+] + [
+    ("example-eos-routing", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing_intent)
+    if device.hostname == "eos-border1"
+] + [
+    ("example-eos-services", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_services)
+    if device.hostname in ("eos-leaf1", "eos-border1", "eos-border2")
 ] + [
     ("example-central-routed", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-central.yaml", prepare=central_routing)

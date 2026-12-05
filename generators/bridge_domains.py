@@ -5,7 +5,8 @@ from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
 from generators.dci import stretched
-from generators.fabric import centralized, device_value, gateway_segments, has_vtep, is_gateway, not_management, port_segments, routed_segments, segment_scheme
+from generators.fabric import (centralized, device_value, gateway_segments, has_vtep, is_gateway, local_services,
+                               not_management, port_segments, routed_segments, segment_scheme)
 from generators.nve import NVE
 from generators.qos import bridge_domain_marks, policy
 
@@ -94,12 +95,15 @@ class BridgeDomains(PartialGenerator):
             return
         known = (device.config_context or {}).get("segments") or {}
         segments = sorted({(s.bd_id, s.vni) for s in port_segments(device)})
+        # a service's VLAN is never a segment's (the API refuses it): every VLAN once
+        names = {bd_id: known[str(vni)]["name"] for bd_id, vni in segments}
+        names.update({s.vlan: s.name for s in local_services(device)})
+        for vlan, name in sorted(names.items()):
+            with self.block("vlan", vlan):
+                yield "name", name
         if not segments:
             return
         asn = fabric_asn(device)
-        for bd_id, vni in segments:
-            with self.block("vlan", bd_id):
-                yield "name", known[str(vni)]["name"]
         with self.block("interface", "Vxlan1"):
             for bd_id, vni in segments:
                 yield "vxlan vlan", bd_id, "vni", vni

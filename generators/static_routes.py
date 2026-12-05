@@ -15,6 +15,12 @@ def _words(route: dict) -> list:
     return ["ip route-static", *vpn, str(net.network_address), str(net.netmask), route["next_hop"]]
 
 
+
+def _eos(route: dict) -> list:
+    vrf = ["vrf", route["vpn"]] if route.get("vpn") else []
+    hop = "Null0" if str(route["next_hop"]).upper() == "NULL0" else str(route["next_hop"])
+    return ["ip route", *vrf, str(ipaddress.ip_network(route["prefix"])), hop]
+
 class StaticRoutes(PartialGenerator):
     """Static routes from the routing intent, global or in a platform VPN instance.
 
@@ -38,4 +44,20 @@ class StaticRoutes(PartialGenerator):
             words = _words(route)
             if route.get("preference") is not None:
                 words += ["preference", route["preference"]]
+            yield tuple(words)
+
+    # EOS: `ip route [vrf <v>] <net>/<len> <next hop | Null0> [<distance>]` (vEOS-lab 4.33, stored as typed).
+    def acl_arista(self, device: Any) -> str:
+        rows = []
+        for route in owned(device, "static_routes"):
+            line = " ".join(_eos(route))
+            rows += [line, f"{line} *"]   # with its preference (the administrative distance)
+        return "\n".join(rows)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        for route in device_routing(device).get("static_routes") or []:
+            check_vpn(device, route.get("vpn"), f"static route {route['prefix']}")
+            words = _eos(route)
+            if route.get("preference") is not None:
+                words.append(route["preference"])
             yield tuple(words)

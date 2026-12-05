@@ -31,3 +31,16 @@ class RoutePolicies(PartialGenerator):
                             yield "if-match ip-prefix", match
                     if node.get("apply_local_preference") is not None:
                         yield "apply local-preference", node["apply_local_preference"]
+
+    # EOS: a route-map entry per node (vEOS-lab 4.33 config session, stored as typed).
+    def acl_arista(self, device: Any) -> str:
+        return "\n".join(f"route-map {n} ~\n    ~ %global" for n in owned(device, "route_policies"))
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        for name, nodes in sorted((device_routing(device).get("route_policies") or {}).items()):
+            for node in sorted(nodes, key=lambda n: n["node"]):
+                with self.block("route-map", name, node["action"], node["node"]):
+                    if match := node.get("match_ip_prefix"):
+                        yield "match ip address prefix-list", match
+                    if node.get("apply_local_preference") is not None:
+                        yield "set local-preference", node["apply_local_preference"]

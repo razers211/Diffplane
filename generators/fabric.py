@@ -631,6 +631,14 @@ def local_services(device: Any) -> list[Service]:
     return sorted((s for s in services(device).values() if s.on(device.name)), key=lambda s: s.name)
 
 
+
+def service_vrfs(device: Any) -> list[str]:
+    """VRFs of this switch's services and of deleted ones still to be removed (retired), segments'
+    instances aside: an Arista switch owns these by exact name."""
+    names = {s.vrf for s in local_services(device) if not in_segment(device, s)}
+    names |= {r[0] for r in retired_firewalls(device) if not is_segment_vpn(r[0])}
+    return sorted(names)
+
 def firewalled_here(device: Any) -> list[RoutedSegment]:
     """Routed segments whose firewall service is on this device: their routes are stitched here."""
     names = {s.name for s in local_services(device)}

@@ -281,14 +281,15 @@ def test_segments_default_route_only_through_a_firewall(nb):
         run(r.set_routing("example", 10600, True, firewall="ISP-A"))
 
 
-def test_deleting_an_isp_service_retires_no_routes(nb):
+def test_deleting_an_isp_service_retires_its_instance_alone(nb):
+    """No routes or session to retire, only its VPN instance (an Arista switch owns it by name)."""
     from orchestrator.routing_intent import RoutingStore
 
     r = Routing(nb)
     run(r.create_service("example", "ISP-A", **ISP, kind="isp"))
     run(r.delete_service("example", "ISP-A"))
 
-    assert run(RoutingStore(nb).load("example")).retired_services == {}
+    assert run(RoutingStore(nb).load("example")).retired_services == {"leaf1": ["ISP-A"]}
 
 
 def test_the_isp_session_is_a_routing_intent_peer(nb):

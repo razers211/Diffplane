@@ -8,3 +8,14 @@ logging trap *                      %logic=annet.rulebook.common.default_instead
 interface *
     # `no ip ospf neighbor bfd` is stored as BFD forced off on the link; `default` removes the line.
     ip ospf neighbor bfd            %logic=annet.rulebook.common.default_instead_undo
+
+router bgp *
+    # `no neighbor <ip> activate` and `no neighbor <ip> allowas-in` are stored as explicit
+    # negations; `default` removes the line (seen on vEOS-lab 4.33).
+    neighbor * allowas-in *         %logic=annet.rulebook.common.default_instead_undo
+    address-family *
+        neighbor * activate         %logic=annet.rulebook.common.default_instead_undo
+    vrf *
+        neighbor * allowas-in *     %logic=annet.rulebook.common.default_instead_undo
+        address-family *
+            neighbor * activate     %logic=annet.rulebook.common.default_instead_undo

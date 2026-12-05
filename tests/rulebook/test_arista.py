@@ -102,3 +102,33 @@ def test_an_mlag_pair_dissolved_puts_its_peer_vlan_back_in_spanning_tree():
     leaf = golden("example-eos/eos-leaf1.cfg")
     got = lines(leaf, leaf.replace("no spanning-tree vlan-id 4093\n", ""))
     assert got == ["spanning-tree vlan-id 4093"]
+
+
+def test_services_come_after_their_vrfs_and_go_whole():
+    """A service's VRF and VLAN exist before the interface and routes using them; deleting the
+    services removes their VRFs, VLANs, routes and sessions, and never the management VRF."""
+    routed, services = golden("example-eos-routed/eos-border1.cfg"), golden("example-eos-services/eos-border1.cfg")
+    got = lines(routed, services)
+    at = {line: got.index(line) for line in got}
+    assert at["vlan 3000"] < at["interface Vlan3000"] and at["vrf instance FW"] < at["interface Vlan3000"]
+    # a route may only name VRFs that exist (an EOS session checks each line as it is typed)
+    assert at["vrf instance FW"] < at["ip route vrf FW 10.160.0.0/24 egress-vrf web-500 10.160.0.1"]
+    gone = lines(services, routed)
+    for line in ("no vrf instance FW", "no vrf instance ISP", "no ip routing vrf FW", "no interface Vlan3000",
+                 "no vlan 3000-3001", "no ip route vrf FW 10.160.0.0/24 egress-vrf web-500 10.160.0.1",
+                 "no ip route vrf web-500 0.0.0.0/0 egress-vrf FW 10.255.0.6", "no vrf FW", "no vrf ISP"):
+        assert line in gone, line
+    assert not [line for line in got + gone if "MGMT" in line or "Management" in line]
+
+
+def test_routing_intent_removed_leaves_the_rest():
+    """Every routing object goes with its own line; the services, VRFs and fabric BGP stay."""
+    services, routing = golden("example-eos-services/eos-border1.cfg"), golden("example-eos-routing/eos-border1.cfg")
+    gone = lines(routing, services)
+    assert not [line for line in gone if line.startswith(("no vrf", "no interface", "no vlan", "no router bgp"))]
+    # EOS stores `no neighbor <ip> activate|allowas-in` as negations: removed with `default`.
+    assert "default neighbor 10.255.0.6 allowas-in 1" in gone
+    assert not [line for line in gone if line.startswith("no neighbor 10.255.0.6 allowas")]
+    old = "router bgp 1\n  address-family ipv4\n    neighbor 192.0.2.1 activate\n    neighbor 192.0.2.2 activate\n"
+    assert lines(old, old.replace("    neighbor 192.0.2.2 activate\n", "")) == [
+        "router bgp 1", "address-family ipv4", "default neighbor 192.0.2.2 activate", "exit", "exit"]

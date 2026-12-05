@@ -30,6 +30,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from generators import naming
 from generators.fabric import segment_vpn
 from orchestrator import documents
 
@@ -276,8 +277,8 @@ class PairGateway(Strict):
     @field_validator("trunk")
     @classmethod
     def valid_trunk(cls, value: str) -> str:
-        if not re.fullmatch(r"Eth-Trunk\d+", value):
-            raise ValueError(f"{value!r}: a service on a pair is carried on an M-LAG Eth-Trunk")
+        if not naming.is_trunk(value):
+            raise ValueError(f"{value!r}: a service on a pair is carried on an M-LAG trunk")
         return value
 
     @model_validator(mode="after")
@@ -705,6 +706,25 @@ def load(data: dict | None) -> RoutingDocument:
 
 # -- storage: the fabric's config context ------------------------------------------------------
 
+
+def arista_gaps(routing: DeviceRouting, library: "LibraryChange | None") -> str | None:
+    """What of this routing an Arista switch cannot have yet, or None: IPv6 objects (no IPv6 on
+    Arista yet), an aggregate's suppress-policy (EOS has none) and OSPF areas (EOS has no area
+    without networks)."""
+    data = routing.model_dump(mode="json")
+    rules = [r for rs in (data.get("prefix_lists") or {}).values() for r in rs]
+    rules += [r for rs in (library.model_dump(mode="json").get("prefix_lists") or {}).values() if rs for r in rs] \
+        if library is not None else []
+    if any(":" in str(r.get("prefix")) for r in rules) or any(
+            ":" in str(o.get(k)) for kind, k in (("static_routes", "prefix"), ("bgp_peers", "address"), ("aggregates", "prefix"))
+            for o in data.get(kind) or []):
+        return "IPv6 routing"
+    if any(a.get("suppress_policy") for a in data.get("aggregates") or []):
+        return "an aggregate's suppress-policy"
+    if any(o.get("areas") for o in data.get("ospf") or []):
+        return "an OSPF area"
+    return None
+
 class RoutingStore:
     """Reads and writes the routing document of a fabric in NetBox (orchestrator only)."""
 
@@ -809,8 +829,8 @@ class RoutingStore:
         from orchestrator.segments import SegmentError, refuse_on_arista
 
         devices = await self.check_target(fabric, target)
-        if routing != DeviceRouting() or library not in (None, LibraryChange()):   # emptying one stays allowed
-            await refuse_on_arista(self.nb, fabric, "routing intent")
+        if what := arista_gaps(routing, library):   # emptying one stays allowed
+            await refuse_on_arista(self.nb, fabric, what)
         for device in devices:
             await self._check_service_peers(fabric, device, routing)
         await self._check_vpns(fabric, target, routing)
