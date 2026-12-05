@@ -166,7 +166,7 @@ def locate(fabric: Fabric, tables: Tables, query: str, other: str | None = None)
             for e in entries:
                 if e["mac"] != end.mac:
                     continue
-                if e.get("peer") or str(e.get("interface") or "").startswith("Nve"):
+                if e.get("peer") or str(e.get("interface") or "").startswith(("Nve", "Vxlan")):   # learned from a VTEP
                     remote = remote or (switch, e)
                 elif local is None:
                     local = (switch, e)
@@ -406,6 +406,45 @@ def parse_tables(*replies: str) -> tuple[list[dict], list[dict]]:
     return arp, macs
 
 
+# Arista (vEOS-lab 4.33, JSON through gNMI): ARP and ND per VRF, MAC entries per VLAN (a segment's VLAN
+# is its bridge-domain ID), a remote MAC's VTEP from the VXLAN address table. ND entries unseen (no
+# IPv6 host in the lab): read with ARP's keys. The management VRF is never read into a trace.
+EOS_TABLES = ["show ip arp vrf all", "show ipv6 neighbors vrf all", "show mac address-table", "show vxlan address-table"]
+EOS_MANAGEMENT = "MGMT"
+
+
+def _eos_vrf(vrf: str) -> str:
+    return "_public_" if vrf == "default" else vrf   # the global table by its Huawei name, as the walk uses it
+
+
+def parse_eos_tables(arp: dict | None, nd: dict | None, macs: dict | None, vxlan: dict | None) -> tuple[list[dict], list[dict]]:
+    """The same entries parse_tables gives, from EOS_TABLES' replies."""
+    entries = ((macs or {}).get("unicastTable") or {}).get("tableEntries") or []
+    # MLAG installs the peer switch's MAC as static: its addresses on the pair's VLANs are no hosts
+    switches = {mac_of(e.get("macAddress") or "") for e in entries if e.get("entryType") == "static"}
+    neighbours = []
+    for doc, key, kind in ((arp, "ipV4Neighbors", "dynamic-arp"), (nd, "ipV6Neighbors", "nd")):
+        for vrf, data in ((doc or {}).get("vrfs") or {}).items():
+            if vrf == EOS_MANAGEMENT:
+                continue
+            for e in data.get(key) or []:
+                if mac_of(e.get("hwAddress") or "") in switches:
+                    continue
+                neighbours.append({"vpn": _eos_vrf(vrf), "ip": e.get("address"), "mac": mac_of(e.get("hwAddress") or ""),
+                                   # no age: learned from EVPN, not from the host
+                                   "type": kind if "age" in e else "remote", "interface": (e.get("interface") or "").split(",")[0] or None})
+    vteps = {(a.get("vlanId"), mac_of(a.get("macAddress") or "")): (a.get("vteps") or [None])[0]
+             for a in (vxlan or {}).get("addresses") or []}
+    table = []
+    for e in entries:
+        if e.get("entryType") != "dynamic":   # as Huawei's bd-dynamic-macs: no static, CPU or peer-link entries
+            continue
+        mac = mac_of(e.get("macAddress") or "")
+        peer = vteps.get((e.get("vlanId"), mac)) if e.get("interface") == "Vxlan1" else None
+        table.append({"bd": e.get("vlanId"), "mac": mac, "type": "dynamic", "interface": e.get("interface"), "peer": peer})
+    return neighbours, table
+
+
 class TableReader:
     """ARP and MAC tables of the fabric's active, pinned switches, one NETCONF session at a time
     (rapid connections to port 830 are reset), with the collector's read account."""
@@ -433,8 +472,11 @@ class TableReader:
         async def one(name: str) -> None:
             try:
                 async with bound:
-                    target = await self.reader.target(name)
-                    arp, macs = parse_tables(*await asyncio.to_thread(self._read, target))
+                    if await self.reader.arista(name):
+                        arp, macs = parse_eos_tables(*await self.reader.eos(name, EOS_TABLES))
+                    else:
+                        target = await self.reader.target(name)
+                        arp, macs = parse_tables(*await asyncio.to_thread(self._read, target))
             except Exception as exc:
                 problems.append(f"{name}: {exc}")
                 return

@@ -12,7 +12,7 @@ import ipaddress
 from dataclasses import dataclass, field
 
 from generators.microsegmentation import classifier
-from orchestrator import dci, microseg, trace
+from orchestrator import dci, microseg, routes, trace
 from orchestrator.annet import PARALLEL
 from orchestrator.routes import parse_rib
 
@@ -32,6 +32,7 @@ class Facts:
     failed_rules: dict[str, set[str]] = field(default_factory=dict)       # switch -> classifiers not installed
     stretched: dict[int, str] = field(default_factory=dict)               # VNI -> the other fabric
     unread: list[str] = field(default_factory=list)
+    ipv4_only: set[str] = field(default_factory=set)                      # Arista: no IPv6 table read
 
 
 def _check(name: str, ok: bool | None, text: str, source: str, switch: str | None = None, page: str | None = None) -> dict:
@@ -71,6 +72,9 @@ def _rib_checks(facts: Facts, hops: list[dict]) -> list[dict]:
             found.append(_check("route", None, f"{switch or 'the switch'}'s routing table was not read", "not read", switch))
             continue
         net, address = ipaddress.ip_network(prefix), ipaddress.ip_address(route["address"])
+        if net.version == 6 and switch in facts.ipv4_only:
+            found.append(_check("route", None, f"{switch}'s IPv6 routing table is not read on Arista", "not read", switch))
+            continue
         hit = None
         for r in facts.ribs[switch]:
             have = ipaddress.ip_network(r["prefix"], strict=False)
@@ -230,7 +234,12 @@ async def _on_path(reader, names: list[str], facts: Facts, mode: str) -> None:
     async def one(name: str) -> None:
         try:
             async with bound:
-                facts.ribs[name] = (await reader.read(name, rib=True))[0] or []
+                if await reader.arista(name):   # IPv4 only: EOS's IPv6 table is not read (shape unseen)
+                    (doc,) = await reader.eos(name, ["show ip route vrf all"])
+                    facts.ribs[name] = [{**r, "vpn": trace._eos_vrf(r["vpn"])} for r in routes.parse_eos_rib(doc)]
+                    facts.ipv4_only.add(name)
+                else:
+                    facts.ribs[name] = (await reader.read(name, rib=True))[0] or []
                 if mode != "off":
                     state = microseg.parse_state(await reader.get_state(name, microseg.STATE_FILTER))
                     facts.failed_rules[name] = {r["classifier"] for r in state["failed_rules"]}
