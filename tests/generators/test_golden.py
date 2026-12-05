@@ -116,6 +116,15 @@ async def eos_relay(nb):
     await ipv6.set_ipv6(nb, "example-eos", 10501, True, "dhcpv6",
                         [{"address": "fd12:3456:789b:1::53", "segment": 10500}])
 
+
+async def eos_snmp(nb):
+    """SNMPv3 on the Arista example: reader nms (the default algorithms) with a trap target, and
+    v2c still on."""
+    from orchestrator import snmp_access
+
+    await snmp_access.set_reader(nb, "example-eos", "nms")
+    await snmp_access.set_trap(nb, "example-eos", "nms-1", "192.0.2.10", "nms")
+
 async def eos_routing_intent(nb):
     """Routing intent on eos-border1, next to the services: lists and filters, a route-map, static
     routes global and in the ISP VRF, the ISP's peer with a route-map in and a prefix list out, a
@@ -439,6 +448,10 @@ CASES = [
     ("example-eos-ipv6", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ipv6)
     if device.hostname in ("eos-leaf1", "eos-leaf3")
+] + [
+    ("example-eos-snmp", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_snmp)
+    if device.hostname == "eos-leaf1"
 ] + [
     ("example-eos-relay", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_relay)

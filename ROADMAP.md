@@ -282,6 +282,17 @@ relay loopback then reached a stand-in server behind the firewall (only one leaf
 unrouting a segment removed its peering with nothing left. IPv6 is not carried over the peering
 yet, so a DHCPv6 reply to a pair's other switch is still unverified.
 
+SNMPv3 is done, as on Huawei: the generator owns the readers' group (`snmp-server group FABRIC-RO
+v3 priv`, EOS's default read view), each reader's user without passwords and the trap targets sent
+as a reader (`snmp-server host <address> vrf <management VRF> version 3 priv <reader>`), and the
+password job types each reader's line with both passwords (EOS takes them on one line), then `write
+memory`, and checks the reader in `show snmp user` over gNMI. EOS stores a user with a localized
+key, so the platform compares users by name and group and removes one with `no snmp-server user
+<u> <group> v3`. On vEOS-lab a switch polled the others over SNMPv3 (SHA-256, AES-256) after the
+job, a password the switch no longer had was refused, v3 alone kept answering with v2c off, and
+removing the reader left nothing behind. No password appeared in the job, its log or the
+orchestrator's log.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

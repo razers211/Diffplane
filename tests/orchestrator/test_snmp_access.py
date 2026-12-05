@@ -249,3 +249,23 @@ def test_the_api_never_returns_a_password(database_url):
     finally:
         for dep in (get_accounts, get_settings, get_netbox, _intent_unfrozen):
             app.dependency_overrides.pop(dep, None)
+
+
+def test_arista_password_line_and_users():
+    """EOS: one line with both passwords, hidden wherever it is shown; `show snmp user` read back."""
+    from orchestrator import snmp_passwords
+
+    steps = snmp_passwords.steps_arista("nms", "sha2-256", "aes128", {"auth": "Doc-Auth-1x", "priv": "Doc-Priv-1x"})
+    assert [s.command.split(" auth")[0] for s in steps] == ["configure", "snmp-server user nms FABRIC-RO v3", "end",
+                                                            "write memory"]
+    assert steps[1].command.endswith("auth sha256 Doc-Auth-1x priv aes Doc-Priv-1x") and steps[1].secret
+    assert "Doc-" not in steps[1].mask(steps[1].command)
+    plan = snmp_passwords.plan_text_arista({"nms": {"auth": "sha2-256", "priv": "aes256"}})
+    assert "auth sha256 <password> priv aes256 <password>" in plan and "Doc-" not in plan
+    doc = {"usersByVersion": {"v3": {"users": {
+        "nms": {"groupName": "FABRIC-RO", "v3Params": {"authType": "SHA-256", "privType": "AES-256"}},
+        "new": {"groupName": "FABRIC-RO", "v3Params": {"authType": "None", "privType": "None"}}}}}}
+    found = snmp_passwords.eos_users(doc)
+    assert found == {"nms": ("FABRIC-RO", "sha2-256", "aes256"), "new": ("FABRIC-RO", "", "")}
+    assert snmp_passwords.reader_state({"auth": "sha2-256", "priv": "aes256"}, found["nms"]) == "ok"
+    assert snmp_passwords.reader_state({"auth": "sha2-256", "priv": "aes256"}, found["new"]) == "no-passwords"

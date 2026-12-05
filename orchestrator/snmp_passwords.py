@@ -7,6 +7,10 @@ at a time. Per switch: its diff must be empty first (the reader's user exists in
 `authentication-mode` and `privacy-mode` with the prompts answered, `commit`, `save`; verified when
 NETCONF shows the reader with its algorithms and the diff is still empty.
 
+EOS (vEOS-lab 4.33) takes both passwords on one line, `snmp-server user <u> <group> v3 auth <alg>
+<password> priv <alg> <password>`, and stores a localized key: the job types that line in config
+mode, then `write memory`, and checks the reader in `show snmp user` over the switch's pinned gNMI.
+
 Passwords are write-only: kept in the platform database (table `settings`, one row per fabric,
 key `snmp-v3:<site>`, never listed by the Settings page), masked in everything the orchestrator
 returns (`redact.EXTRA`), never in NetBox, a job's plan, its log or an audit entry.
@@ -23,8 +27,14 @@ from sqlalchemy import select
 from orchestrator import redact, switch_cli
 from orchestrator.auth import audit
 from orchestrator.db import DeployStep, Job, Setting, now
-from orchestrator.deploys import DeployError, DeployJobs, rolling_out
+from orchestrator.deploys import DeployError, DeployJobs, is_arista, rolling_out
 from orchestrator.snmp_access import get as get_intent
+
+# the platform's algorithm names as EOS writes them in a user line, and as `show snmp user` shows them
+EOS_AUTH = {"sha2-256": "sha256", "sha2-384": "sha384", "sha2-512": "sha512"}
+EOS_PRIV = {"aes256": "aes256", "aes192": "aes192", "aes128": "aes"}
+EOS_SHOWN = {"sha-256": "sha2-256", "sha-384": "sha2-384", "sha-512": "sha2-512", "aes-256": "aes256",
+             "aes-192": "aes192", "aes-128": "aes128", "aes": "aes128", "none": ""}
 
 log = logging.getLogger(__name__)
 
@@ -123,6 +133,35 @@ def steps(reader: str, auth: str, priv: str, passwords: dict) -> list[switch_cli
             switch_cli.SAVE]
 
 
+def steps_arista(reader: str, auth: str, priv: str, passwords: dict) -> list[switch_cli.Step]:
+    """EOS: one line with both passwords (hidden wherever the command or an error is shown)."""
+    from generators.snmp import GROUP
+
+    line = (f"snmp-server user {reader} {GROUP} v3 auth {EOS_AUTH[auth]} {passwords['auth']} "
+            f"priv {EOS_PRIV[priv]} {passwords['priv']}")
+    return [switch_cli.Step("configure"), switch_cli.Step(line, secret=True, hide=(passwords["auth"], passwords["priv"])),
+            switch_cli.Step("end"), switch_cli.Step("write memory")]
+
+
+def plan_text_arista(readers: dict[str, dict]) -> str:
+    from generators.snmp import GROUP
+
+    return "\n".join(["configure", *(f"snmp-server user {name} {GROUP} v3 auth {EOS_AUTH[a['auth']]} <password> "
+                                     f"priv {EOS_PRIV[a['priv']]} <password>" for name, a in sorted(readers.items())),
+                      "end", "write memory"])
+
+
+def eos_users(doc: dict | None) -> dict[str, tuple[str, str, str]]:
+    """user -> (group, auth protocol, priv protocol), from EOS's `show snmp user` JSON."""
+    found = {}
+    for name, user in (((doc or {}).get("usersByVersion") or {}).get("v3", {}).get("users") or {}).items():
+        params = user.get("v3Params") or {}
+        shown = lambda key: (params.get(key) or "None").lower()   # noqa: E731
+        found[name] = (user.get("groupName", ""), EOS_SHOWN.get(shown("authType"), shown("authType")),
+                       EOS_SHOWN.get(shown("privType"), shown("privType")))
+    return found
+
+
 def plan_text(readers: dict[str, dict]) -> str:
     """What is approved per switch (the passwords never shown)."""
     lines = ["system-view"]
@@ -175,19 +214,25 @@ class PasswordJobs(DeployJobs):
                 job.status, job.finished_at, job.error = "failed", now(), "orchestrator restarted during the job"
             await session.commit()
 
+    async def _users(self, device: dict) -> dict[str, tuple[str, str, str]]:
+        if is_arista(device):
+            (doc,) = await self.reader.eos(device["name"], ["show snmp user"])
+            return eos_users(doc)
+        return users(await self.reader.get_state(device["name"], USERS))
+
     async def switch_state(self, site: str) -> list[dict]:
         """Each reader on each active switch, read now over NETCONF, nothing stored."""
         intent = (await get_intent(self.netbox, site))["readers"]
         found = await self.netbox.find("dcim/devices", status="active", has_primary_ip="true", site=site)
 
-        async def one(device: str) -> dict:
+        async def one(device: dict) -> dict:
             try:
-                have = users(await self.reader.get_state(device, USERS))
+                have = await self._users(device)
             except Exception as exc:   # one switch not answering must not hide the others
-                return {"device": device, "error": f"could not read it: {type(exc).__name__}"}
-            return {"device": device, "readers": {r: reader_state(w, have.get(r)) for r, w in intent.items()}}
+                return {"device": device["name"], "error": f"could not read it: {type(exc).__name__}"}
+            return {"device": device["name"], "readers": {r: reader_state(w, have.get(r)) for r, w in intent.items()}}
 
-        return list(await asyncio.gather(*(one(n) for n in sorted(d["name"] for d in found))))
+        return list(await asyncio.gather(*(one(d) for d in sorted(found, key=lambda d: d["name"]))))
 
     async def request(self, user: str, site: str, readers: list[str]) -> int:
         intent = (await get_intent(self.netbox, site))["readers"]
@@ -202,7 +247,11 @@ class PasswordJobs(DeployJobs):
         targets = await self._targets(site, None)
         if not targets:
             raise PasswordError(f"{site} has no active switch")
-        text = plan_text({r: intent[r] for r in readers})
+        from orchestrator import documents
+        from orchestrator.segments import _vendor
+
+        arista = _vendor(await documents.find(self.netbox, f"fabric-{site}")) == "arista"
+        text = (plan_text_arista if arista else plan_text)({r: intent[r] for r in readers})
         async with self.sessions() as session:
             job = Job(kind=self.KIND, status="diffed", site=site, requested_by=user,
                       params={"readers": sorted(readers), "algorithms": {r: intent[r] for r in readers}})
@@ -268,15 +317,20 @@ class PasswordJobs(DeployJobs):
         stored = await _all(self.sessions, site)
         found = await self.netbox.find_one("dcim/devices", name=device)
         ip = ((found or {}).get("primary_ip4") or {}).get("address", "").split("/")[0]
+        arista = is_arista(found)
         if not ip:
             raise PasswordError(f"{device} has no management address")
         for reader in params["readers"]:
             algorithms = params["algorithms"][reader]
             if reader not in stored:
                 raise PasswordError(f"the passwords of {reader} were removed since the job was requested")
-            await self.annet.commands(device, ip, steps(reader, algorithms["auth"], algorithms["priv"], stored[reader]))
+            if arista:
+                await self.annet.commands(device, ip, steps_arista(reader, algorithms["auth"], algorithms["priv"],
+                                                                   stored[reader]), vendor="arista")
+            else:
+                await self.annet.commands(device, ip, steps(reader, algorithms["auth"], algorithms["priv"], stored[reader]))
             await self._log(job_id, device, "info", f"{reader}: passwords typed, committed and saved")
-        have = users(await self.reader.get_state(device, USERS))
+        have = await self._users(found)
         for reader in params["readers"]:
             algorithms = params["algorithms"][reader]
             group, auth, priv = have.get(reader, ("", "", ""))

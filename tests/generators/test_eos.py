@@ -328,19 +328,6 @@ def test_an_arista_management_vrf_is_never_a_segment_vrf():
         parse(huawei)
 
 
-def test_snmpv3_is_refused_on_arista():
-    import asyncio
-
-    import pytest
-
-    from orchestrator import snmp_access
-    from orchestrator.segments import SegmentError
-
-    nb = _seeded_eos()
-    with pytest.raises(SegmentError, match="SNMPv3 is not built for Arista"):
-        asyncio.run(snmp_access.set_reader(nb, "example-eos", "nms"))
-
-
 def test_an_arista_firewall_beside_its_segments_gateway_is_not_generated():
     """EOS cannot leak a subnet into the service VRF via the switch's own gateway address: refused
     with the reason before any patch (the firewall belongs on a switch without the gateway)."""

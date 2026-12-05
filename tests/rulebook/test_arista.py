@@ -171,3 +171,19 @@ def test_a_peering_vlan_leaves_the_peer_link_trunk_group_before_it_goes():
     assert "vlan 4090" in gone[:gone.index("no trunk group mlag-peer")]
     # a segment VLAN (no trunk group) is removed as before, in one line
     assert lines(before, before.replace("vlan 3000\n  name FW\n", "")) == ["no vlan 3000"]
+
+
+def test_snmpv3_users_compare_by_name_and_group():
+    """EOS stores a user with its localized key: the same user, no diff; removed with the short form."""
+    wanted = golden("example-eos-snmp/eos-leaf1.cfg")
+    stored = wanted.replace("snmp-server user nms FABRIC-RO v3\n", "snmp-server user nms FABRIC-RO v3 localized "
+                            "f5717f0000000000000000 auth sha256 0123abcd priv aes256 4567ef01\n")
+    assert lines(stored, wanted) == []
+    plain = "\n".join(line for line in stored.splitlines()
+                      if not line.startswith(("snmp-server group", "snmp-server user", "snmp-server host")))
+    assert sorted(lines(stored, plain)) == ["no snmp-server group FABRIC-RO v3 priv",
+                                            "no snmp-server host 192.0.2.10 vrf MGMT version 3 priv nms",
+                                            "no snmp-server user nms FABRIC-RO v3"]
+    # another group: the user is retyped there (without passwords: the password job types them again)
+    moved = lines(stored, wanted.replace("nms FABRIC-RO v3", "nms OTHER v3"))
+    assert "snmp-server user nms OTHER v3" in moved and "no snmp-server user nms FABRIC-RO v3" in moved
