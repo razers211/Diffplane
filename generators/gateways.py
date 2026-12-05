@@ -84,6 +84,15 @@ class Gateways(PartialGenerator):
             with self.block("interface", f"Vlan{segment.bd_id}"):
                 yield "vrf", segment.vrf
                 yield "ip address virtual", segment.gateway.with_prefixlen
+                if (six := segment.ipv6) is not None:
+                    # vEOS-lab 4.33: stored as typed; EOS sends router advertisements unless disabled.
+                    yield "ipv6 enable"
+                    yield "ipv6 address virtual", six.gateway.with_prefixlen
+                    if six.hosts == "none":
+                        yield "ipv6 nd ra disabled"
+                    elif six.hosts == "dhcpv6":   # its relay is refused on Arista for now
+                        yield "ipv6 nd managed-config-flag"
+                        yield "ipv6 nd other-config-flag"
         # A service's VLAN interface in its VRF. On an MLAG pair each switch's own address, and the
         # shared one as the pair's virtual router (VARP, the fabric's virtual MAC): the firewall routes
         # to the shared address and keeps a BGP session with each switch's own.

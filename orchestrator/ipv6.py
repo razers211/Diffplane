@@ -145,8 +145,8 @@ async def set_ipv6(nb, fabric: str, vni: int, enabled: bool, hosts: str = "slaac
     from orchestrator import dhcp_relay
     from orchestrator.segments import Segments
 
-    if enabled:
-        await refuse_on_arista(nb, fabric, "IPv6 on a segment")
+    if enabled and hosts == "dhcpv6" and servers:
+        await refuse_on_arista(nb, fabric, "a DHCPv6 relay")
     segments = Segments(nb)
     site = await segments._site(fabric)
     l2vpns = {l["identifier"]: l for l in await segments._l2vpns(site)}

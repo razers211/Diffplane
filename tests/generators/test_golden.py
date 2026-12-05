@@ -71,6 +71,17 @@ async def eos_routing(nb):
 
 
 
+
+async def eos_ipv6(nb):
+    """The Arista routed segments dual-stack: web on SLAAC, db on DHCPv6 (flags only), nothing on
+    app (not routed)."""
+    from orchestrator import ipv6
+
+    await eos_routing(nb)
+    await ipv6.set_pool(nb, "example-eos", "fd12:3456:789b::/48")
+    await ipv6.set_ipv6(nb, "example-eos", 10500, True)
+    await ipv6.set_ipv6(nb, "example-eos", 10501, True, "dhcpv6")
+
 async def eos_services(nb):
     """The Arista border pair with a firewall on one switch's port (web's default route, eBGP with
     the firewall) and an ISP service on an MLAG trunk of the pair (each switch's own address, the
@@ -408,6 +419,10 @@ CASES = [
     ("example-eos-routed", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing)
     if device.hostname in ("eos-leaf1", "eos-leaf3", "eos-border1", "eos-spine1")
+] + [
+    ("example-eos-ipv6", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ipv6)
+    if device.hostname in ("eos-leaf1", "eos-leaf3")
 ] + [
     ("example-eos-routing", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_routing_intent)
