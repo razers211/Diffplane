@@ -9,6 +9,10 @@ logging trap *                      %logic=annet.rulebook.common.default_instead
 # trunk group first (seen on vEOS-lab 4.33).
 ?/vlan [0-9][0-9,-]*$/              %logic=rulebook.arista.vlandb.trunk_group_first
 
+# EOS stores an SNMPv3 user with a localized key (its passwords): the same user when its name and
+# group are equal (rulebook.arista.snmp).
+snmp-server user ~                  %diff_logic=rulebook.arista.snmp.user_diff %logic=rulebook.arista.snmp.user_undo
+
 interface *
     # `no ip ospf neighbor bfd` is stored as BFD forced off on the link; `default` removes the line.
     ip ospf neighbor bfd            %logic=annet.rulebook.common.default_instead_undo

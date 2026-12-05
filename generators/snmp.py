@@ -85,24 +85,40 @@ class Snmp(PartialGenerator):
                        "vpn-instance", MANAGEMENT_VPN, "params securityname", trap["reader"], "v3 privacy")
 
 
-    # Arista EOS: v2c only for now (the API refuses v3 readers and traps on Arista): location,
-    # contact, the read-only community (stored as typed: it is masked in every answer through
-    # redact.SECRET_ENV), and the agent answering in the management VRF.
+    # Arista EOS (vEOS-lab 4.33): location, contact, the read-only community (stored as typed: it is
+    # masked in every answer through redact.SECRET_ENV), the agent answering in the management VRF,
+    # and SNMPv3 readers as on Huawei: the group (no read view: EOS's default lets it read), each
+    # reader's user without passwords (the password job types them; EOS then stores a localized key,
+    # compared by name and group: rulebook.arista.snmp) and trap targets sent as a reader. A trap
+    # target is owned by its reader: a hand-made host sending as another user is left alone.
     def acl_arista(self, device: Any) -> str:
+        intent = snmp_intent(device)
+        owned = intent.get("owned") or {}
+        users = sorted({*(intent.get("readers") or {}), *(owned.get("users") or [])})
         return "\n".join(["snmp-server location ~", "snmp-server contact ~", "snmp-server community ~",
-                          f"snmp-server vrf {management_vrf(device)}$"])
+                          f"snmp-server vrf {management_vrf(device)}$", f"snmp-server group {GROUP} ~",
+                          *(f"snmp-server user {u} ~" for u in users),
+                          *(f"snmp-server host * vrf * version 3 priv {u}$" for u in users)])
 
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         settings, intent = fabric_settings(device), snmp_intent(device)
+        readers = intent.get("readers") or {}
         if settings.snmp_location:
             yield "snmp-server location", settings.snmp_location
         if settings.snmp_contact:
             yield "snmp-server contact", settings.snmp_contact
-        community = os.environ.get("SNMP_COMMUNITY")
-        if not intent.get("v2c", True) or not community:
-            return
-        yield "snmp-server community", community, "ro"
-        yield "snmp-server vrf", management_vrf(device)
+        community = os.environ.get("SNMP_COMMUNITY") if intent.get("v2c", True) else None
+        if community:
+            yield "snmp-server community", community, "ro"
+        if readers:
+            yield "snmp-server group", GROUP, "v3 priv"
+        for user in sorted(readers):
+            yield "snmp-server user", user, GROUP, "v3"
+        for trap in sorted((intent.get("traps") or {}).values(), key=lambda t: (t["address"], t["reader"])):
+            if trap.get("reader") in readers:
+                yield "snmp-server host", trap["address"], "vrf", management_vrf(device), "version 3 priv", trap["reader"]
+        if community or readers:
+            yield "snmp-server vrf", management_vrf(device)
 
 
 def community_alias(community: str) -> str:

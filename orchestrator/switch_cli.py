@@ -36,8 +36,10 @@ class Step:
 SAVE = Step("save", (("Warning: The current configuration will be written to the device. Continue? [Y/N]:", "Y"),),
             expect="Info: Save the configuration successfully.")
 
-# VRP marks a refused command with a line starting "Error:" (e.g. "Error: Wrong parameter found").
+# VRP marks a refused command with a line starting "Error:" (e.g. "Error: Wrong parameter found");
+# EOS with one starting "% " (e.g. "% Invalid input", vEOS-lab 4.33).
 _ERROR = re.compile(r"^\s*Error:", re.M)
+_ERRORS = {"huawei": _ERROR, "arista": re.compile(r"^% ", re.M)}
 
 
 def _shown(step: Step) -> str:
@@ -46,17 +48,17 @@ def _shown(step: Step) -> str:
     return step.mask(step.command)
 
 
-def check_output(step: Step, output: str) -> None:
-    shown = _shown(step)
-    if _ERROR.search(output):
+def check_output(step: Step, output: str, vendor: str = "huawei") -> None:
+    shown, error = _shown(step), _ERRORS[vendor]
+    if error.search(output):
         if step.secret and not step.hide:
             raise SwitchCliError(f"{shown}: the switch refused it")
-        raise SwitchCliError(f"{shown}: the switch refused it: {step.mask(_ERROR.split(output, 1)[1].strip()[:300])}")
+        raise SwitchCliError(f"{shown}: the switch refused it: {step.mask(error.split(output, 1)[1].strip()[:300])}")
     if step.expect and step.expect not in output:
         raise SwitchCliError(f"{shown}: the switch did not answer {step.expect!r}")
 
 
-async def run(device: str, ip: str, steps: list, abort: Step | None = None) -> list[str]:
+async def run(device: str, ip: str, steps: list, abort: Step | None = None, vendor: str = "huawei") -> list[str]:
     """Send the steps in one session and return each one's output. Stops at the first failure.
 
     A step may be an async check, which runs while the session stays open and returns what is
@@ -66,7 +68,7 @@ async def run(device: str, ip: str, steps: list, abort: Step | None = None) -> l
     from gnetclisdk.starter import GnetcliStarter
 
     conf = AppSettings()   # the same GNETCLI_* environment Annet's gnetcli adapter reads
-    params = HostParams(device="huawei", ip=ip, credentials=conf.make_dev_credentials())
+    params = HostParams(device=vendor, ip=ip, credentials=conf.make_dev_credentials())   # gnetcli's device type
     outputs = []
     # A free port of its own, as Annet's runs (deploy/annet/context.yml): runs may overlap.
     async with GnetcliStarter(conf.server_path, replace(conf.server_conf, port="127.0.0.1:0")) as url:
@@ -96,7 +98,7 @@ async def run(device: str, ip: str, steps: list, abort: Step | None = None) -> l
                         raise SwitchCliError("<command with a password>: the switch session failed")
                     raise SwitchCliError(f"{_shown(step)}: {step.mask(error)[:500] or 'the switch session failed'}"
                                          + (f" (output: {step.mask(output)[-300:]!r})" if output.strip() else ""))
-                check_output(step, output)
+                check_output(step, output, vendor)
                 outputs.append(output)
             if failed:
                 raise SwitchCliError(failed)

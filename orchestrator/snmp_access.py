@@ -16,7 +16,7 @@ import re
 
 from orchestrator import fabric_ntp
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError, refuse_on_arista
+from orchestrator.segments import SegmentError
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")   # VRP: user and target host names 1-32
 AUTH = ("sha2-256", "sha2-384", "sha2-512")          # strong ones only; the first is the default
@@ -52,7 +52,6 @@ def _name(kind: str, name: str) -> str:
 
 async def set_reader(nb: NetBoxClient, site: str, name: str, auth: str = AUTH[0], priv: str = PRIV[0]) -> dict:
     """Add a reader or change its algorithms (its passwords are then typed again by the password job)."""
-    await refuse_on_arista(nb, site, "SNMPv3")
     if auth not in AUTH or priv not in PRIV:
         raise SegmentError(f"algorithms: authentication one of {', '.join(AUTH)}, encryption one of {', '.join(PRIV)}")
     current = await get(nb, site)
@@ -75,7 +74,6 @@ async def delete_reader(nb: NetBoxClient, site: str, name: str) -> dict:
 async def set_trap(nb: NetBoxClient, site: str, name: str, address: str, reader: str) -> dict:
     """A trap target: the monitoring system's IPv4 address, reached over MEth in `_management_vpn_`,
     sent as the reader `reader` (v3 with authentication and encryption, UDP 162)."""
-    await refuse_on_arista(nb, site, "SNMPv3")
     current = await get(nb, site)
     if reader not in current["readers"]:
         raise SegmentError(f"no reader {reader!r}: traps are sent as one of the fabric's readers")
@@ -109,7 +107,6 @@ async def set_v2c(nb: NetBoxClient, site: str, on: bool) -> dict:
 
 async def copy(nb: NetBoxClient, site: str, source: str) -> dict:
     """Readers and trap targets of another fabric (copyable), added to this one's."""
-    await refuse_on_arista(nb, site, "SNMPv3")
     if source == site:
         raise SegmentError("copy from another fabric")
     theirs, current = await get(nb, source), await get(nb, site)
