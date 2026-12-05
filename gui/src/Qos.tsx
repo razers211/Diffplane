@@ -118,7 +118,7 @@ export function Qos({ site }: { site: string }) {
       <section className="panel" data-tour="qos-plan">
         <header>
           <h2>Queue plan</h2>
-          <span className="hint">every port, leaves and spines · Huawei's default DSCP mapping</span>
+          <span className="hint">every port, leaves and spines · {data.plan.vendor === "arista" ? "EOS's" : "Huawei's"} default DSCP mapping</span>
         </header>
         <div className="tablewrap">
         <table className="devices">
@@ -145,6 +145,10 @@ export function Qos({ site }: { site: string }) {
           <span className="hint">everything entering the segment gets the mark's DSCP</span>
         </header>
         {segments.error && <p className="error">{segments.error}</p>}
+        {data.plan.vendor === "arista" && (
+          <p className="faint small">On Arista a segment mark matches the segment's VLAN on each port that carries it. This has not been
+            tried on a switch yet: the test switches cannot match VLANs.</p>
+        )}
         {(segments.data ?? []).length === 0 && <p className="empty muted">No segment yet.</p>}
         <Lanes segments={(segments.data ?? []).filter((s) => s.fabric)} marks={data.segments} disabled={!canOperate}
           onMark={(s, m) => act(() => setQosSegment(site, s.vni, m), `${s.name}: ${label(m)}.`)} />

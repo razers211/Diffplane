@@ -330,6 +330,20 @@ of two MLAG pairs were traced over the L3 VNI from leaf to leaf and every check 
 a switch's gateway as an end works too. EOS's IPv6 routing table is not read yet (an IPv6 route on
 Arista is reported as not known), and IPv6 neighbour entries are unseen (no IPv6 host in the lab).
 
+QoS is done, with one unverified part. The queue plan is one `qos profile QOS-FABRIC` applied by
+`service-profile` on every Ethernet: queues 0-4 round-robin (`no priority`, `bandwidth percent`),
+5-7 strict as EOS's default. EOS's default DSCP map puts CS1 and AF1x in traffic class 0 and best
+effort in 1, so the weights of queues 0 and 1 are swapped against Huawei's (5 % scavenger, 30 % best
+effort). Layer-2 ports and every Port-Channel trust DSCP; a port or Port-Channel mark is a
+policy-map whose `class class-default` sets the DSCP, applied with `service-policy type qos input`.
+Class-maps and policy-maps go before the interfaces that use them and are removed after them, as is
+the profile. On vEOS-lab the plan and a port mark were deployed on all eight switches and verified,
+traffic kept flowing, and turning QoS off left nothing behind. Segment marks are unverified:
+vEOS-lab cannot match anything in a class-map, so a marked segment is written as Arista documents it
+(a class-map per segment VLAN, `match vlan <vlan> 0xfff`, in a policy `QOS-SEGMENTS` on each port
+that carries it) without being tried, and a deploy with one fails on vEOS-lab. Some Arista
+platforms also need `system profile qos` for VLAN matching; the platform does not set it.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

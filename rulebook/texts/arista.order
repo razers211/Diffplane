@@ -7,3 +7,12 @@ vlan
 # after the VLAN blocks, so a VLAN leaves the peer-link's trunk group before it goes
 # (rulebook.arista.vlandb.trunk_group_first)
 no vlan %order_reverse
+
+# QoS class-maps and policy-maps before the interfaces that use them; they and the QoS profile
+# are removed after them
+class-map
+policy-map
+interface
+no policy-map %order_reverse
+no class-map %order_reverse
+no qos profile %order_reverse

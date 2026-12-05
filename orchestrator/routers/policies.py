@@ -147,10 +147,11 @@ async def get_qos(site: str, netbox: NetBoxClient = Depends(get_netbox)) -> dict
     from generators import qos as plan
 
     try:
-        doc = await qos.get(netbox, site)
+        doc, vendor = await asyncio.gather(qos.get(netbox, site), qos.vendor(netbox, site))
     except NetBoxError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    return {**doc, "plan": {"strict": [5, 6, 7], "weights": plan.WEIGHTS, "marks": plan.MARKS}}
+    weights = plan.EOS_WEIGHTS if vendor == "arista" else plan.WEIGHTS
+    return {**doc, "plan": {"strict": [5, 6, 7], "weights": weights, "marks": plan.MARKS, "vendor": vendor}}
 
 
 @router.put("/fabrics/{site}/qos/enabled", dependencies=INTENT_WRITE)

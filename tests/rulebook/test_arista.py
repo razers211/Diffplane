@@ -215,3 +215,22 @@ def test_port_protection_on_and_off():
                                   "no spanning-tree bpduguard enable", "loop-protection", "loop-protection"])
     on = lines(plain, protected)
     assert "monitor loop-protection" in on and "no shutdown" in on and "protect vlan 500-501,600" in on
+
+
+def test_qos_on_and_off_in_order():
+    """On: the profile, class-maps and policy-maps before the interfaces that use them; off: the
+    interfaces let go of them first, then they go."""
+    marked = golden("example-eos-qos/eos-leaf1.cfg")
+    plain = golden("example-eos-segments/eos-leaf1.cfg")
+    on = lines(plain, marked)
+    first_interface = next(i for i, line in enumerate(on) if line.startswith("interface"))
+    for block in ("qos profile QOS-FABRIC", "class-map type qos match-any QOS-VLAN-500",
+                  "policy-map type quality-of-service QOS-SEGMENTS", "policy-map type quality-of-service QOS-SCAVENGER"):
+        assert on.index(block) < first_interface
+    assert "match vlan 500 0xfff" in on and "set dscp af31" in on and "bandwidth percent 35" in on
+    off = lines(marked, plain)
+    last_interface_line = max(i for i, line in enumerate(off) if line.startswith("no service-policy"))
+    for gone in ("no qos profile QOS-FABRIC", "no class-map type qos match-any QOS-VLAN-500",
+                 "no policy-map type quality-of-service QOS-SEGMENTS"):
+        assert off.index(gone) > last_interface_line
+    assert off.count("no qos trust dscp") == 5   # Port-Channel1 and 10, Ethernet2-4 and "no service-profile QOS-FABRIC" in off

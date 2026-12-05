@@ -136,6 +136,17 @@ async def eos_protection(nb):
     await protection.set_port(nb, "eos-leaf1", "Ethernet2", "hypervisor")
 
 
+async def eos_qos(nb):
+    """QoS on the Arista example: web marked storage (on Port-Channel1 of eos-leaf1/2 and eos-leaf3's
+    Ethernet2), eos-leaf1's Ethernet2 (app) marked scavenger."""
+    from orchestrator import qos
+
+    await eos_segments(nb)
+    await qos.set_enabled(nb, "example-eos", True)
+    await qos.set_segment(nb, "example-eos", 10500, "storage")
+    await qos.set_port(nb, "example-eos", "eos-leaf1", "Ethernet2", "scavenger")
+
+
 EOS_OSPF_KEYS = '{"example-eos": {"1": "DocOspfKey1", "2": "DocOspfKey2"}}'   # given to that case alone
 
 
@@ -479,6 +490,10 @@ CASES = [
     ("example-eos-protection", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_protection)
     if device.hostname in ("eos-leaf1", "eos-leaf2")
+] + [
+    ("example-eos-qos", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_qos)
+    if device.hostname in ("eos-leaf1", "eos-spine1")
 ] + [
     ("example-eos-ospf-auth", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ospf_auth)
