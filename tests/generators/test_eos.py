@@ -163,7 +163,6 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "an aggregate's suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
         "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
-        "QoS": qos.set_enabled(nb, site, True),
         "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
         "NetStream": fabric_ntp.set_netstream(nb, site, True, "192.0.2.5", 2055),

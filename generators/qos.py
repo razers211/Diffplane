@@ -18,6 +18,15 @@ CLASSIFIER = "QOS-ANY"
 PRECEDENCE = 5   # added by V300 to the policy's only pair when not given
 PHYSICAL = re.compile(r"\d*GE\d+/\d+/\d+")
 
+# EOS (vEOS-lab 4.33): its default DSCP map puts CS1/AF1x (8-15) in traffic class 0 and best effort
+# in class 1, so queues 0 and 1 swap weights. A queue below the highest round-robin queue is
+# round-robin too; queues 5-7 stay strict (EOS's default). The plan is one `qos profile` applied
+# with `service-profile` on every Ethernet; a mark is a policy-map whose class-default sets DSCP.
+EOS_PROFILE = "QOS-FABRIC"
+EOS_WEIGHTS = {0: 5, 1: 30, 2: 15, 3: 35, 4: 15}   # scavenger (tc 0), be (tc 1), af2, storage (af3), af4
+EOS_SEGMENTS = "QOS-SEGMENTS"
+EOS_PHYSICAL = re.compile(r"Ethernet\d+(/\d+)*")
+
 
 def document(device: Any) -> dict:
     return ((device.config_context or {}).get("fabric") or {}).get("qos") or {}
@@ -49,6 +58,28 @@ def ports(device: Any) -> tuple[list[str], set[str], list[str]]:
     routed = {link.interface for link in fabric_links(device)} | uplink_ports(device)   # DCI uplinks
     layer2 = {i.name for i in physical if i.lag is None and i.name not in routed}
     return [i.name for i in physical], layer2, [t.name for t in all_trunks(device)]
+
+
+def eos_ports(device: Any) -> tuple[list[str], set[str], list[str]]:
+    """As ports(), for EOS: its Ethernets, those that trust DSCP, its Port-Channels."""
+    physical = sorted((i for i in device.interfaces if EOS_PHYSICAL.fullmatch(i.name)),
+                      key=lambda i: tuple(int(n) for n in re.findall(r"\d+", i.name)))
+    routed = {link.interface for link in fabric_links(device)} | uplink_ports(device)
+    layer2 = {i.name for i in physical if i.lag is None and i.name not in routed}
+    return [i.name for i in physical], layer2, [t.name for t in all_trunks(device)]
+
+
+def segment_vlans(device: Any) -> dict[str, dict[int, str]]:
+    """{port or Port-Channel: {VLAN: mark}} of the marked segments each one carries (EOS: a
+    segment's VLAN on a port is its bridge-domain ID)."""
+    if not enabled(device):
+        return {}
+    marks = document(device).get("segments") or {}
+    found: dict[str, dict[int, str]] = {}
+    for s in port_segments(device):
+        if str(s.vni) in marks:
+            found.setdefault(s.port, {})[s.bd_id] = marks[str(s.vni)]
+    return found
 
 
 def _port_key(name: str) -> tuple:
@@ -89,6 +120,60 @@ class Qos(PartialGenerator):
             "    trust ~",
             "    traffic-policy */QOS-\\S+/ ~",
         ])
+
+    def acl_arista(self, device: Any) -> str:
+        return "\n".join([
+            "qos profile */QOS-\\S+/ %cant_delete=0",
+            "    ~ %global",
+            "policy-map type quality-of-service */QOS-\\S+/ %cant_delete=0",
+            "    ~ %global",
+            "class-map type qos match-any */QOS-\\S+/ %cant_delete=0",
+            "    ~ %global",
+            "interface */Ethernet\\d+(/\\d+)*|Port-Channel\\d+/ %cant_delete=1",
+            "    qos trust ~",
+            "    service-profile */QOS-\\S+/",
+            "    service-policy type qos input */QOS-\\S+/",
+        ])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        """The queue plan on every Ethernet, DSCP trusted on layer-2 ports and every Port-Channel, a
+        port's or Port-Channel's mark as its input policy, else its marked segments' VLANs. Segment
+        marks match the VLAN with `match vlan <vlan> 0xfff` (Arista's documented form): vEOS-lab has
+        no class-map matches at all, so that part is unverified (owner: written anyway)."""
+        if not enabled(device):
+            return
+        physical, layer2, trunks = eos_ports(device)
+        wanted = (document(device).get("ports") or {}).get(device.name) or {}
+        marked = {p: m for p, m in wanted.items() if m in MARKS and (p in layer2 or p in trunks)}
+        carried = {p: v for p, v in segment_vlans(device).items() if p not in marked}
+        vlans = {vlan: mark for v in carried.values() for vlan, mark in v.items()}
+        with self.block("qos profile", EOS_PROFILE):
+            for queue, weight in EOS_WEIGHTS.items():
+                with self.block("uc-tx-queue", queue):
+                    yield "no priority"
+                    yield "bandwidth percent", weight
+        for vlan in sorted(vlans):
+            with self.block("class-map type qos match-any", f"QOS-VLAN-{vlan}"):
+                yield "match vlan", vlan, "0xfff"
+        for mark in sorted(set(marked.values()), key=list(MARKS).index):
+            with self.block("policy-map type quality-of-service", policy(mark)):
+                with self.block("class class-default"):
+                    yield "set dscp", MARKS[mark]
+        if vlans:
+            with self.block("policy-map type quality-of-service", EOS_SEGMENTS):
+                for vlan in sorted(vlans):
+                    with self.block("class", f"QOS-VLAN-{vlan}"):
+                        yield "set dscp", MARKS[vlans[vlan]]
+        for port in physical + trunks:
+            with self.block("interface", port):
+                if port in marked:
+                    yield "service-policy type qos input", policy(marked[port])
+                elif port in carried:
+                    yield "service-policy type qos input", EOS_SEGMENTS
+                if port in physical:
+                    yield "service-profile", EOS_PROFILE
+                if port in layer2 or port in trunks:
+                    yield "qos trust dscp"
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         if not enabled(device):

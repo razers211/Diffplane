@@ -15,7 +15,7 @@ marked. A mark on an M-LAG trunk is written for both leaves of the pair, as segm
 from generators.qos import MARKS
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
-from orchestrator.segments import SegmentError, Segments, _ref_id, context_name, refuse_on_arista
+from orchestrator.segments import SegmentError, Segments, _ref_id, _vendor, context_name
 
 KEY = "qos"
 
@@ -43,9 +43,11 @@ async def get(nb, fabric: str) -> dict:
     return await document(nb, fabric)
 
 
+async def vendor(nb, fabric: str) -> str:
+    return _vendor(await _context(nb, fabric))
+
+
 async def set_enabled(nb, fabric: str, enabled: bool) -> dict:
-    if enabled:
-        await refuse_on_arista(nb, fabric, "QoS")
     doc = await document(nb, fabric)
     await _save(nb, fabric, {**doc, "enabled": bool(enabled)})
     return {"enabled": bool(enabled)}
