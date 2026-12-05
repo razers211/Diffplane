@@ -1,16 +1,16 @@
-import re
 from collections.abc import Iterator
 from typing import Any
 
 from annet.generators import PartialGenerator
 
 from generators.dci import uplink_ports
+from generators import naming
 from generators.fabric import _context, fabric_links, management
 from seed import ports as seed_ports   # the module, not the name: seed.model imports generators (naming), a loop
 
-PHYSICAL = re.compile(r"\d*GE\d+/\d+/\d+")
 DEFAULT_FRAME = 9216   # every port's and Eth-Trunk's jumbo frame size unless set (a test switch)
 SPEEDS = (10, 100, 1000, 10000)   # Mbit/s a copper port takes with `speed` (the switch's help)
+EOS_SPEEDS = {10: "10full", 100: "100full", 1000: "forced 1000full", 10000: "forced 10000full"}   # as EOS stores them
 
 
 def enabled(device: Any) -> bool:
@@ -23,7 +23,7 @@ def member_ports(device: Any) -> list[Any]:
     if not ((_context(device).get("fabric") or {}).get("port_profiles") or {}).get("members"):
         return []
     trunks = {t.name for t in server_ports(device)[1]}
-    return [i for i in device.interfaces if i.lag is not None and i.lag.name in trunks and PHYSICAL.fullmatch(i.name)]
+    return [i for i in device.interfaces if i.lag is not None and i.lag.name in trunks and naming.is_front_panel(i.name)]
 
 
 def _tags(iface: Any) -> set[str]:
@@ -38,12 +38,12 @@ def server_ports(device: Any) -> tuple[list[Any], list[Any]]:
     managed = {name.split(".")[0] for name in management(device, "interfaces")}
 
     def server(i: Any) -> bool:
-        return (PHYSICAL.fullmatch(i.name) is not None or i.type.value == "lag") and not i.ip_addresses \
+        return (naming.is_front_panel(i.name) or i.type.value == "lag") and not i.ip_addresses \
             and i.name not in routed | managed and not _tags(i) & {"unnumbered", "peer-link"}
 
     ports = [i for i in device.interfaces if server(i)]
     return ([i for i in ports if i.type.value not in ("lag", "virtual") and i.lag is None],
-            [i for i in ports if i.type.value == "lag" and i.name.startswith("Eth-Trunk")])
+            [i for i in ports if i.type.value == "lag" and naming.is_trunk(i.name)])
 
 
 class PortProfiles(PartialGenerator):
@@ -100,6 +100,40 @@ class PortProfiles(PartialGenerator):
                 with self.block("interface", iface.name):
                     yield from lines
 
+
+    # EOS (vEOS-lab 4.33 config session): `description`, `shutdown` and a fixed speed, stored as
+    # `10full`, `100full`, `forced 1000full`, `forced 10000full` whatever form is typed (`speed 1g`
+    # comes back as `forced 1000full`), so those are written; `no speed <form>` puts autoneg back. No
+    # frame size: vEOS has no `l2 mtu` ("not supported on this hardware platform"), so the API refuses it.
+    def acl_arista(self, device: Any) -> str:
+        if not enabled(device):
+            return ""
+        physical, trunks = server_ports(device)
+        lines = []
+        for iface in physical + member_ports(device):
+            lines += [f"interface {iface.name} %cant_delete=1", "    description ~", "    shutdown"]
+            if seed_ports.is_copper(_type(iface)):
+                lines += [f"    speed {form}" for form in EOS_SPEEDS.values()]   # never a hand-made `speed auto ...`
+        for iface in trunks:
+            lines += [f"interface {iface.name} %cant_delete=1", "    shutdown"]
+        return "\n".join(lines)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not enabled(device):
+            return
+        physical, trunks = server_ports(device)
+        for iface in physical + trunks + member_ports(device):
+            lines = []
+            own = iface not in trunks
+            if own and iface.description:
+                lines.append(("description", iface.description))
+            if not iface.enabled:
+                lines.append(("shutdown",))
+            if own and iface.speed and seed_ports.is_copper(_type(iface)):
+                lines.append(("speed", EOS_SPEEDS[iface.speed // 1000]))
+            if lines:
+                with self.block("interface", iface.name):
+                    yield from lines
 
 def _type(iface: Any) -> str | None:
     """The NetBox interface type (learned from the switch's own port hardware)."""

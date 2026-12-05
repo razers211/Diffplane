@@ -27,8 +27,8 @@ import re
 
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
-from seed.ports import is_copper
-from orchestrator.segments import MLAG_TAG, PEER_LINK_TAG, UNNUMBERED_TAG, SegmentError, Segments, _cf, _ref_id, refuse_on_arista
+from seed.ports import is_copper, vendor_of_model
+from orchestrator.segments import MLAG_TAG, PEER_LINK_TAG, UNNUMBERED_TAG, SegmentError, Segments, _cf, _ref_id
 from generators import naming
 
 
@@ -194,6 +194,8 @@ async def set_port(nb, device_name: str, interface: str, description=UNSET, enab
                            "read the switches first (Network › Ports)")
     if member and frame is not UNSET:
         raise SegmentError(f"{device_name} {interface} is a member of {member}: its frame size is the trunk's")
+    if frame is not UNSET and vendor_of_model((device.get("device_type") or {}).get("model")) == naming.ARISTA:
+        raise SegmentError(f"{device_name} is an Arista switch: the frame size is not built for Arista switches yet")
     change = {}
     if description is not UNSET:
         change["description"] = _description(description or "")
@@ -235,6 +237,8 @@ def running_settings(text: str) -> dict[str, dict]:
             elif m := re.fullmatch(r"jumboframe enable (\d+)", child):
                 values["frame"] = int(m.group(1))
             elif m := re.fullmatch(r"speed (\d+)", child):
+                values["speed"] = int(m.group(1))
+            elif m := re.fullmatch(r"speed (?:forced )?(\d+)full", child):   # EOS (10full ... forced 10000full)
                 values["speed"] = int(m.group(1))
         if values != DEFAULT:
             found[row[len("interface "):].strip()] = values
@@ -296,8 +300,6 @@ def _fields(values: dict) -> dict:
 async def set_enabled(nb, annet, fabric: str, enabled: bool) -> dict:
     """On: adopt what the switches have (read again now), then manage. Off: stop managing; the lines
     stay on the switches and NetBox keeps the values."""
-    if enabled:
-        await refuse_on_arista(nb, fabric, "port settings")
     doc = await document(nb, fabric)
     adopted = []
     if enabled and not (doc["enabled"] and doc.get("members")):
