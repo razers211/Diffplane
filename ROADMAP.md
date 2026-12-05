@@ -306,6 +306,21 @@ afterwards, nothing left after the removal and no key in any log. Turning it on 
 a fabric with no link up; the lab was switched past that check by a script, which an operator
 cannot do.
 
+Port protection is done, Off and On only, without storm limits: vEOS-lab has no storm control
+(the owner chose to leave it out rather than write lines no switch here can check), and EOS has
+no log-only BPDU guard or loop protection, so Watch is refused on Arista. The Server template is
+`spanning-tree portfast` and `spanning-tree bpduguard enable` on the port or Port-Channel, both
+templates get loop protection: on by default on every interface, it acts once `monitor
+loop-protection` has `no shutdown` and the protected ports' segment VLANs (EOS leaves the MLAG
+peer-link and channel members out), so unprotected server ports get `no loop-protection`. A shut
+port reopens after 45 s (`errdisable recovery cause bpduguard`, `errdisable recovery interval 45`,
+loop protection's `disabled-time 45`); EOS removes the mode cleanly only with `default monitor
+loop-protection`. The collector reads shut ports from `show interfaces status errdisabled`. On
+vEOS-lab, a host switch sending standard BPDUs into a protected MLAG Port-Channel shut it on the
+leaf (cause `bpduguard`), the page showed it, the port reopened 48 s later, and with the host back
+to normal both leaves had the Port-Channel up again; turning protection off left nothing behind.
+A real loop was not provoked, so the trip of loop protection (cause `loopprotectguard`) is unseen.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

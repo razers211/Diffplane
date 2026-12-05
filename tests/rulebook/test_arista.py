@@ -202,3 +202,16 @@ def test_ospf_keys_compare_by_id():
     off = lines(stored, golden("example-eos/eos-leaf1.cfg"))
     assert sorted(set(line for line in off if not line.startswith(("interface", "exit")))) == [
         "no ip ospf authentication message-digest", "no ip ospf message-digest-key 1", "no ip ospf message-digest-key 2"]
+
+
+def test_port_protection_on_and_off():
+    """Off removes every line with the forms seen on vEOS-lab 4.33: `default monitor loop-protection`
+    (`no` leaves the mode's header), and `loop-protection` back on an unprotected port (its default)."""
+    protected = golden("example-eos-protection/eos-leaf1.cfg")
+    plain = golden("example-eos-segments/eos-leaf1.cfg")
+    off = [line for line in lines(protected, plain) if not line.startswith(("interface", "exit"))]
+    assert sorted(off) == sorted(["default monitor loop-protection", "no errdisable recovery cause bpduguard",
+                                  "no errdisable recovery interval 45", "no spanning-tree portfast",
+                                  "no spanning-tree bpduguard enable", "loop-protection", "loop-protection"])
+    on = lines(plain, protected)
+    assert "monitor loop-protection" in on and "no shutdown" in on and "protect vlan 500-501,600" in on

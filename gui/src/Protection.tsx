@@ -6,7 +6,7 @@ import {
 import { Faceplate } from "./Faceplate";
 import { cancelPick, draggable, dropZone, installDragDrop, useDrops } from "./dragdrop";
 import { trunkOrPort, type FacePort } from "./frontPanel";
-import { effects, MODES, protectedRows, switchLines, TEMPLATES, tripsOf } from "./protection";
+import { effects, modeRefusal, modeText, MODES, protectedRows, switchLines, templateText, TEMPLATES, tripsOf } from "./protection";
 import { useCan } from "./role";
 import { useFetch } from "./useFetch";
 
@@ -105,8 +105,9 @@ function Page({ site }: { site: string }) {
           <div className="protect-modes" role="radiogroup" aria-label="Port protection">
             {MODES.map((m) => (
               <button key={m.mode} role="radio" aria-checked={data.mode === m.mode} className={`protect-mode m-${m.mode}`}
-                      disabled={!canOperate || busy || data.mode === m.mode} onClick={() => askMode(m.mode)}>
-                <b>{m.label}</b><span>{m.mode === "on" ? m.text.replace("a pause", `${data.plan.recovery} s`) : m.text}</span>
+                      disabled={!canOperate || busy || data.mode === m.mode || modeRefusal(m.mode, data.plan) !== null}
+                      title={modeRefusal(m.mode, data.plan) ?? undefined} onClick={() => askMode(m.mode)}>
+                <b>{m.label}</b><span>{modeRefusal(m.mode, data.plan) ?? modeText(m, data.plan)}</span>
               </button>
             ))}
           </div>
@@ -138,7 +139,7 @@ function Page({ site }: { site: string }) {
             <button key={t.label} className="protect-template" disabled={!canOperate}
                     {...(canOperate ? draggable({ type: "shield", label: t.label, template: t.template ?? "" }) : {})}>
               <Shield colour={t.template ? COLOUR[t.template] : "var(--faint)"} />
-              <span><b>{t.label}</b><small>{t.text}</small></span>
+              <span><b>{t.label}</b><small>{templateText(t, data.plan)}</small></span>
             </button>
           ))}
         </div>

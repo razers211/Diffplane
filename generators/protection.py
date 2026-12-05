@@ -3,7 +3,8 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import all_trunks, device_value, local_services
+from generators.fabric import all_trunks, device_value, local_services, port_segments
+from generators.l2_subinterfaces import eos_vlans
 from generators.port_profiles import server_ports
 
 # The templates: storm limits in percent of the port's speed, BPDU guard
@@ -14,6 +15,7 @@ TEMPLATES = {"server": {"edge": True}, "hypervisor": {"edge": False}}
 RECOVERY = 45
 CAUSES = ("bpdu-protection", "loopback-detect", "storm-control")
 MODES = ("off", "watch", "on")
+EOS_MODES = ("off", "on")   # EOS has no log-only BPDU guard or loop protection, and vEOS-lab no storm control
 
 
 def document(device: Any) -> dict:
@@ -101,3 +103,43 @@ class PortProtection(PartialGenerator):
             yield "storm control action block"
         yield "storm control enable log"
         yield "storm control enable trap"
+
+    # EOS (vEOS-lab 4.33): no storm control on vEOS-lab, so none is written (owner: left out). BPDU
+    # guard is `spanning-tree portfast` + `spanning-tree bpduguard enable` on the port or
+    # Port-Channel; loop protection is on by default on every interface (not displayed) and acts once
+    # `monitor loop-protection` has `no shutdown` and the VLANs to protect (EOS leaves the MLAG
+    # peer-link and channel members out), so unprotected edge ports get `no loop-protection`.
+    def acl_arista(self, device: Any) -> str:
+        if not document(device).get("owned"):
+            return ""
+        physical, trunks = edge_ports(device)
+        lines = ["errdisable recovery cause bpduguard", "errdisable recovery interval ~", "monitor loop-protection",
+                 "    ~"]
+        for name in sorted(i.name for i in physical + trunks):
+            lines += [f"interface {name} %cant_delete=1", "    spanning-tree portfast", "    spanning-tree bpduguard ~",
+                      "    no loop-protection"]
+        return "\n".join(lines)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if mode(device) != "on":
+            return
+        wanted = (document(device).get("ports") or {}).get(device.name) or {}
+        physical, trunks = edge_ports(device)
+        protected = {i.name: wanted[i.name] for i in physical + trunks if wanted.get(i.name) in TEMPLATES}
+        if not protected:
+            return
+        vlans = sorted({s.bd_id for s in port_segments(device) if s.port in protected})
+        yield "errdisable recovery cause bpduguard"
+        yield "errdisable recovery interval", RECOVERY
+        with self.block("monitor loop-protection"):
+            yield "no shutdown"
+            if vlans:
+                yield "protect vlan", eos_vlans(vlans)
+            yield "disabled-time", RECOVERY
+        for i in physical + trunks:
+            with self.block("interface", i.name):
+                if i.name not in protected:
+                    yield "no loop-protection"
+                elif TEMPLATES[protected[i.name]]["edge"]:
+                    yield "spanning-tree portfast"
+                    yield "spanning-tree bpduguard enable"

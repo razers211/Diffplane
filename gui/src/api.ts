@@ -970,7 +970,8 @@ export type ProtectionTemplate = "server" | "hypervisor";
 export interface ProtectionView {
   mode: ProtectionMode;
   ports: Record<string, Record<string, ProtectionTemplate>>;   // switch -> port or Eth-Trunk -> template
-  plan: { storm: Record<string, number>; templates: Record<ProtectionTemplate, { edge: boolean }>; recovery: number };
+  plan: { storm: Record<string, number>; templates: Record<ProtectionTemplate, { edge: boolean }>; recovery: number;
+          vendor?: string; modes?: ProtectionMode[] };   // Arista: no storm limits, no Watch
   tripped: ProtectionTrip[];   // what protection does now (the collector's last 25 s control poll)
 }
 export interface ProtectionTrip {

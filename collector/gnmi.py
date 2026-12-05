@@ -12,7 +12,7 @@ import json
 import re
 import time
 
-from collector import control, hardware
+from collector import control, hardware, protection
 from collector.state import DeviceState, Neighbor, has_bandwidth
 from orchestrator import hostkeys
 
@@ -38,7 +38,12 @@ BGP_FAMILIES = (*BGP_STATE[:-1], "afi-safis", "afi-safi", "state")
 FAMILIES = {"IPV4_UNICAST": "ipv4uni", "IPV6_UNICAST": "ipv6uni", "L2VPN_EVPN": "evpn"}   # Huawei's names
 CONTROL_COMMANDS = {"ospf": "show ip ospf neighbor vrf all", "mlag": "show mlag detail",
                     "mlag-ports": "show mlag interfaces", "vxlan": "show interfaces Vxlan1", "vteps": "show vxlan vtep",
-                    "macs": "show mac address-table count", "vrfs": "show vrf"}
+                    "macs": "show mac address-table count", "vrfs": "show vrf",
+                    "errdisabled": "show interfaces status errdisabled"}
+# Ports protection shut (Huawei's cause names). `bpduguard` seen on vEOS-lab 4.33 (a Port-Channel,
+# its members then read `port-channel-shutdown`); `loopprotectguard` is EOS's errdisable cause for
+# loop protection (its recovery list), a loop not provoked. EOS shows no time left before reopening.
+ERRDISABLE_CAUSES = {"bpduguard": "bpdu-protection", "loopprotectguard": "loopback-detect"}
 ROUTE_PROTOCOLS = {"connected": "connected", "static": "static", "ospf": "ospfCounts.ospfTotal",
                    "bgp": "bgpCounts.bgpTotal", "aggregate": "aggregate"}
 VRF_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")   # a VRF name read from the switch goes into a command: nothing else
@@ -102,6 +107,11 @@ def parse_control(bgp: list[tuple[dict, object]], families: list[tuple[dict, obj
     (None: refused); `routes`: VRF -> `show ip route vrf <v> summary`."""
     now = time.time() if now is None else now
     state = control.ControlState(missing={name for name, reply in cli.items() if reply is None})
+    for name, port in ((cli.get("errdisabled") or {}).get("interfaceStatuses") or {}).items():
+        trips = [protection.Trip(ERRDISABLE_CAUSES[c], "error-down") for c in port.get("causes") or []
+                 if c in ERRDISABLE_CAUSES]
+        if trips:
+            state.protection[name] = trips
     peers = {}
     for keys, value in bgp:
         value = _plain(value)
