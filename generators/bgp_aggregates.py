@@ -68,3 +68,43 @@ class BgpAggregates(PartialGenerator):
                         elif aggregate.get("suppress_policy"):
                             words += ["suppress-policy", aggregate["suppress_policy"]]
                         yield tuple(words)
+
+    # EOS: `aggregate-address <net>/<len> [summary-only]` under `router bgp` or its VRF block
+    # (vEOS-lab 4.33, stored as typed). EOS has no suppress-policy: the API refuses one on Arista.
+    def acl_arista(self, device: Any) -> str:
+        from generators.tenant_vrfs import SEGMENT_VRF
+
+        aggregates = owned(device, "aggregates")
+        if not aggregates:
+            return ""
+
+        def rows(indent: str, selected: list) -> list[str]:
+            return [line for a in selected for prefix in [str(ipaddress.ip_network(a["prefix"]))]
+                    for line in (f"{indent}aggregate-address {prefix}", f"{indent}aggregate-address {prefix} ~")]
+
+        result = ["router bgp */\\d+/ %cant_delete=1", *rows("    ", [a for a in aggregates if not a.get("vpn")])]
+        if segment := [a for a in aggregates if is_segment_vpn(a.get("vpn"))]:
+            result += [f"    vrf */{SEGMENT_VRF}/ %cant_delete=1", *rows("        ", segment)]
+        for vrf in sorted({a["vpn"] for a in aggregates if a.get("vpn") and not is_segment_vpn(a["vpn"])}):
+            result += [f"    vrf {vrf} %cant_delete=1", *rows("        ", [a for a in aggregates if a.get("vpn") == vrf])]
+        return "\n".join(result)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        aggregates = device_routing(device).get("aggregates") or []
+        if not aggregates:
+            return
+        for aggregate in aggregates:
+            check_vpn(device, aggregate.get("vpn"), f"aggregate {aggregate['prefix']}")
+
+        def lines(vpn: str) -> Iterator:
+            for aggregate in (a for a in aggregates if (a.get("vpn") or "") == vpn):
+                words = ["aggregate-address", str(ipaddress.ip_network(aggregate["prefix"]))]
+                if aggregate.get("detail_suppressed"):
+                    words.append("summary-only")
+                yield tuple(words)
+
+        with self.block("router bgp", fabric_asn(device)):
+            yield from lines("")
+            for vpn in sorted({a["vpn"] for a in aggregates if a.get("vpn")}):
+                with self.block("vrf", vpn):
+                    yield from lines(vpn)

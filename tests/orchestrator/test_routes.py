@@ -183,6 +183,9 @@ class FakeReader:
     def __init__(self):
         self.commands = []
 
+    async def arista(self, name):
+        return False
+
     async def read(self, name, rib=False, commands=(), optional=frozenset()):
         self.commands += list(commands)
         outputs = []
@@ -243,3 +246,51 @@ def test_only_an_active_pinned_switch_is_read(example):
         run(rv.RouteReader(example, env={"COLLECTOR_LOGIN": "x"}).target("leaf2"))
     with pytest.raises(SegmentError, match="pinned"):
         run(rv.RouteReader(example, env={"COLLECTOR_LOGIN": "x"}).target("leaf1"))
+
+
+# -- Arista (JSON as vEOS-lab 4.33 returned it) ------------------------------------------------------
+
+def test_eos_rib_gives_one_row_per_next_hop():
+    from orchestrator.routes import parse_eos_rib
+
+    doc = {"vrfs": {"default": {"routes": {"10.60.0.1/32": {
+        "routeType": "OSPF", "preference": 110, "metric": 20, "vias": [{"nexthopAddr": "10.61.0.17", "interface": "Ethernet6"}]}}},
+        "web-500": {"routes": {"10.160.1.0/24": {"routeType": "iBGP", "preference": 200, "metric": 0, "vias": [
+            {"nexthopAddr": "", "vtepAddr": "10.60.1.1", "vni": 1010501, "localInterface": "Vxlan1"}]}}}}}
+    rows = parse_eos_rib(doc)
+    assert [(r["vpn"], r["prefix"], r["protocol"], r["next_hop"], r["interface"], r["cost"]) for r in rows] == [
+        ("default", "10.60.0.1/32", "OSPF", "10.61.0.17", "Ethernet6", 20),
+        ("web-500", "10.160.1.0/24", "iBGP", "10.60.1.1", "Vxlan1", 0)]
+
+
+def test_eos_bgp_table_and_peers():
+    from orchestrator.routes import eos_asn, parse_eos_peers, parse_eos_table
+
+    kind = {"valid": True, "active": True, "origin": "Igp"}
+    table = {"vrfs": {"FW": {"asn": "65020", "bgpRouteEntries": {"0.0.0.0/0": {"bgpRoutePaths": [
+        {"nextHop": "192.0.2.2", "localPreference": 200, "weight": 0, "med": 0, "routeType": kind,
+         "asPathEntry": {"asPathType": "External", "asPath": "65100 i"}},
+        {"nextHop": "10.60.0.8", "localPreference": 100, "weight": 0, "med": 0,
+         "routeType": {**kind, "active": False}, "asPathEntry": {"asPathType": "Internal", "asPath": "i"}}]}}}}}
+    assert [(r["next_hop"], r["best"], r["internal"], r["as_path"], r["origin"], r["local_preference"])
+            for r in parse_eos_table(table)] == [("192.0.2.2", True, False, "65100", "i", 200),
+                                                 ("10.60.0.8", False, True, "", "i", 100)]
+    assert eos_asn(table) == 65020
+    summary = {"vrfs": {"FW": {"asn": "65020", "peers": {"192.0.2.2": {
+        "asn": "65100", "msgReceived": 5, "msgSent": 4, "prefixAccepted": 1, "upDownTime": 1000.0, "peerState": "Established"}}}}}
+    assert parse_eos_peers(summary, 1000.0 + 3 * 3600 + 120) == [{
+        "address": "192.0.2.2", "asn": 65100, "received": 5, "sent": 4, "up_down": "0003h02m", "state": "Established",
+        "prefixes": 1}]
+
+
+def test_only_built_show_commands_reach_an_arista_switch():
+    from orchestrator.routes import EOS_SHOW, RouteReader, Target
+
+    assert EOS_SHOW.fullmatch("show ip bgp neighbors 192.0.2.2 routes vrf FW")
+    for bad in ("show running-config", "show ip bgp vrf FW | include x", "show ip bgp vrf FW\nconfigure"):
+        assert not EOS_SHOW.fullmatch(bad)
+    reader = RouteReader.__new__(RouteReader)
+    with pytest.raises(ValueError):
+        reader._run_eos(Target("s", "192.0.2.9", None, ("pem",), gnmi=True), ["show running-config"])
+    with pytest.raises(SegmentError, match="Arista"):   # never a NETCONF login towards it
+        reader._connect(Target("s", "192.0.2.9", None, ("pem",), gnmi=True))

@@ -53,12 +53,12 @@ class ImportResult:
         return self.routing.is_empty()
 
 
-def parse_tree(text: str) -> dict:
-    """The running config as Annet's tree: {row: {child row: {...}}} (VRP indentation rules)."""
+def parse_tree(text: str, hardware: str = "Huawei CE6881H-48S6CQ") -> dict:
+    """The running config as Annet's tree: {row: {child row: {...}}} (the vendor's indentation rules)."""
     from annet.annlib.netdev.views.hardware import HardwareView
     from annet.vendors import registry_connector, tabparser
 
-    formatter = registry_connector.get().match(HardwareView("Huawei CE6881H-48S6CQ", "")).make_formatter()
+    formatter = registry_connector.get().match(HardwareView(hardware, "")).make_formatter()
     return tabparser.parse_to_tree(text, formatter.split)
 
 
@@ -286,6 +286,155 @@ class _Collector:
             areas.append(c[1])
         self.ospf.append({"process": int(w[1]), "router_id": w[3], "vpn": w[5], "areas": areas})
 
+    # -- EOS (the forms the Arista generators write; anything else is reported, never adopted) --
+
+    def eos_prefix_list(self, w: list[str]) -> None:
+        # ip prefix-list NAME seq N ACTION NET/LEN [ge G] [le L]
+        try:
+            if w[3] != "seq":
+                raise ValueError("form")
+            rule = {"index": int(w[4]), "action": w[5], "prefix": str(ipaddress.IPv4Network(w[6]))}
+            rest = w[7:]
+            while rest:
+                key, value, rest = rest[0], int(rest[1]), rest[2:]
+                rule[{"ge": "ge", "le": "le"}[key]] = value
+        except (IndexError, ValueError, KeyError):
+            self.unmanaged.append(f"prefix-list {w[2] if len(w) > 2 else '?'} (form not supported)")
+            return
+        self.prefix_lists.setdefault(w[2], []).append(rule)
+
+    def eos_as_path(self, w: list[str]) -> None:
+        # ip as-path access-list NAME ACTION REGEX any; EOS keeps no index: numbered in stored order
+        if len(w) != 7 or w[6] != "any" or w[4] not in ("permit", "deny"):
+            self.unmanaged.append(f"as-path access-list {w[3] if len(w) > 3 else '?'} (form not supported)")
+            return
+        rules = self.as_path_filters.setdefault(w[3], [])
+        rules.append({"index": 10 * (len(rules) + 1), "action": w[4], "regex": w[5]})
+
+    def eos_community(self, w: list[str]) -> None:
+        # ip community-list NAME ACTION COMMUNITY; numbered in stored order as AS-path lists
+        if len(w) != 5 or w[3] not in ("permit", "deny"):
+            self.unmanaged.append(f"community-list {w[2] if len(w) > 2 else '?'} (form not supported)")
+            return
+        rules = self.community_filters.setdefault(w[2], [])
+        rules.append({"index": 10 * (len(rules) + 1), "action": w[3], "community": w[4]})
+
+    def eos_route_map(self, w: list[str], children: dict) -> None:
+        # route-map NAME ACTION N
+        name = w[1]
+        node = {"node": int(w[3]), "action": w[2]}
+        for child in children:
+            c = _words(child)
+            if c[:4] == ["match", "ip", "address", "prefix-list"] and len(c) == 5:
+                node["match_ip_prefix"] = c[4]
+            elif c[:2] == ["set", "local-preference"] and len(c) == 3:
+                node["apply_local_preference"] = int(c[2])
+            else:
+                self.bad_policies.add(name)
+        self.route_policies.setdefault(name, []).append(node)
+
+    def eos_static_route(self, w: list[str]) -> None:
+        # ip route [vrf V] NET/LEN NEXT-HOP [DISTANCE]
+        rest, vpn = w[2:], None
+        if rest[:1] == ["vrf"]:
+            vpn, rest = rest[1], rest[2:]
+        if "egress-vrf" in rest:
+            return   # an inter-VRF route: a firewall service's
+        if vpn is not None and vpn not in self.ex.platform_vpns:
+            return   # the management VRF, or one the platform does not make
+        try:
+            net = ipaddress.IPv4Network(rest[0])
+            next_hop = "NULL0" if rest[1] == "Null0" else str(ipaddress.IPv4Address(rest[1]))
+            route = {"prefix": str(net), "next_hop": next_hop}
+            if len(rest) == 3:
+                route["preference"] = int(rest[2])
+            elif len(rest) > 3:
+                raise ValueError("options")
+        except (IndexError, ValueError):
+            self.unmanaged.append(f"static route {rest[0] if rest else '?'}{f' in {vpn}' if vpn else ''} (form not supported)")
+            return
+        if vpn is None and net.prefixlen == 32 and self._in_pool(net.network_address):
+            return
+        if vpn is not None and net.prefixlen == 0 and is_segment_vpn(vpn) and self._firewall(vpn, next_hop):
+            return   # a segment's own firewall's default route (FirewallServices)
+        if vpn is not None:
+            route["vpn"] = vpn
+        self.static_routes.append(route)
+
+    def _eos_address(self, word: str) -> bool:
+        try:
+            ipaddress.IPv4Address(word)
+            return True
+        except ValueError:
+            return False
+
+    def eos_bgp_level(self, vpn: str | None, children: dict) -> None:
+        """`router bgp` or one `vrf` block in it: peers, aggregates and the IPv4 family."""
+        if vpn is not None and (vpn not in self.ex.platform_vpns):
+            return
+        for child, grandchildren in children.items():
+            c = _words(child)
+            if c[0] == "neighbor" and len(c) >= 3:
+                if not self._eos_address(c[1]):
+                    self.unmanaged.append(f"BGP peer group {c[1]}{f' in {vpn}' if vpn else ''} (not supported)")
+                    continue
+                if self._skip_peer(vpn, c[1]):
+                    continue
+                key = (vpn, c[1])
+                if len(c) == 4 and c[2] == "remote-as":
+                    self.bgp_peers.setdefault(key, {"address": c[1], **({"vpn": vpn} if vpn else {})})["asn"] = int(c[3])
+                else:
+                    self.bad_peers.add(key)
+            elif c[0] == "aggregate-address":
+                try:
+                    aggregate = {"prefix": str(ipaddress.IPv4Network(c[1])), **({"vpn": vpn} if vpn else {})}
+                except (IndexError, ValueError):
+                    self.unmanaged.append("aggregate (form not supported)")
+                    continue
+                if c[2:] == ["summary-only"]:
+                    aggregate["detail_suppressed"] = True
+                elif c[2:]:
+                    self.unmanaged.append(f"aggregate {aggregate['prefix']}{f' in {vpn}' if vpn else ''} (form not supported)")
+                    continue
+                self.aggregates.append(aggregate)
+            elif c == ["address-family", "ipv4"]:
+                for row in grandchildren:
+                    r = _words(row)
+                    if r[0] != "neighbor" or len(r) < 3 or not self._eos_address(r[1]) or self._skip_peer(vpn, r[1]):
+                        continue
+                    peer = self.bgp_peers.setdefault((vpn, r[1]), {"address": r[1], **({"vpn": vpn} if vpn else {})})
+                    if r[2:] == ["activate"]:
+                        continue
+                    if len(r) == 5 and r[2] in ("route-map", "prefix-list") and r[4] in ("in", "out"):
+                        direction = "import" if r[4] == "in" else "export"
+                        peer[f"{direction}_{'policy' if r[2] == 'route-map' else 'prefix_list'}"] = r[3]
+                    else:
+                        self.bad_peers.add((vpn, r[1]))
+            elif c[0] == "vrf" and len(c) == 2 and vpn is None:
+                self.eos_bgp_level(c[1], grandchildren)
+
+    def eos_ospf(self, w: list[str], children: dict) -> None:
+        # router ospf N vrf V, with its router-id (EOS adds max-lsa: ignored)
+        if len(w) < 3 or not w[2].isdigit() or int(w[2]) == 1:
+            return   # the underlay (Ospf generator)
+        if len(w) != 5 or w[3] != "vrf":
+            self.unmanaged.append(f"ospf {w[2]} (form not supported)")
+            return
+        if w[4] not in self.ex.platform_vpns:
+            return
+        router_id = None
+        for child in children:
+            c = _words(child)
+            if c[0] == "router-id" and len(c) == 2:
+                router_id = c[1]
+            elif c[0] != "max-lsa":
+                self.unmanaged.append(f"ospf {w[2]} (form not supported)")
+                return
+        if router_id is None:
+            self.unmanaged.append(f"ospf {w[2]} (no router-id)")
+            return
+        self.ospf.append({"process": int(w[2]), "router_id": router_id, "vpn": w[4], "areas": []})
+
     # -- result ---------------------------------------------------------------------------
 
     def result(self) -> tuple[dict, list[str]]:
@@ -321,10 +470,28 @@ class _Collector:
         }, unmanaged
 
 
-def routing_objects(text: str, exclusions: Exclusions) -> ImportResult:
+def routing_objects(text: str, exclusions: Exclusions, vendor: str = "huawei") -> ImportResult:
     """Every routing object in a running config that routing intent can express and the
     platform does not own otherwise. Objects already in intent are filtered by `new_objects`."""
     collector = _Collector(exclusions)
+    if vendor == "arista":
+        for row, children in parse_tree(text, "Arista vEOS-lab").items():
+            w = _words(row)
+            if w[:2] == ["ip", "prefix-list"]:
+                collector.eos_prefix_list(w)
+            elif w[:3] == ["ip", "as-path", "access-list"]:
+                collector.eos_as_path(w)
+            elif w[:2] == ["ip", "community-list"]:
+                collector.eos_community(w)
+            elif w[0] == "route-map" and len(w) == 4 and w[3].isdigit():
+                collector.eos_route_map(w, children)
+            elif w[:2] == ["ip", "route"]:
+                collector.eos_static_route(w)
+            elif w[:2] == ["router", "bgp"] and len(w) == 3:
+                collector.eos_bgp_level(None, children)
+            elif w[:2] == ["router", "ospf"]:
+                collector.eos_ospf(w, children)
+        return _result(collector)
     for row, children in parse_tree(text).items():
         w = _words(row)
         if w[:2] in (["ip", "ip-prefix"], ["ip", "ipv6-prefix"]):
@@ -341,6 +508,10 @@ def routing_objects(text: str, exclusions: Exclusions) -> ImportResult:
             collector.bgp(children)
         elif w[0] == "ospf":
             collector.ospf_process(w, children)
+    return _result(collector)
+
+
+def _result(collector: _Collector) -> ImportResult:
     data, unmanaged = collector.result()
     try:
         routing = DeviceRouting.model_validate(data)
@@ -574,7 +745,11 @@ class RoutingImporter:
                     report.error = f"M-LAG peer {peer} cannot be read ({type(text).__name__}): nothing imported for the pair"
                     return self._keep(report)
                 texts[peer] = text
-            results = [routing_objects(text, await self.exclusions(fabric, name)) for name, text in sorted(texts.items())]
+            from orchestrator.segments import _vendor
+
+            vendor = _vendor(await documents.find(self.nb, f"fabric-{fabric}"))
+            results = [routing_objects(text, await self.exclusions(fabric, name), vendor)
+                       for name, text in sorted(texts.items())]
             async with self._writing:   # load, merge and write the fabric's document as one step
                 document = await self.store.load(fabric)
                 intent = document.device(target)

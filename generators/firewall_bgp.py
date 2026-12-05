@@ -5,6 +5,7 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
+from generators.bgp_peers import _eos_family
 from generators.fabric import (address, device_routing, firewall_hops, has_overlay, in_segment, is_segment_vpn,
                                local_services, owned,
                                retired_firewalls, scheme_vpns, service_scheme, service_vpn, v6)
@@ -145,3 +146,44 @@ class FirewallBgp(PartialGenerator):
                         for service in sixes:
                             yield "peer", service.ipv6.next_hop, "enable"
                             yield from _filter_lines(filters.get((vrf, service.ipv6.next_hop)), service.ipv6.next_hop)
+
+    # EOS (vEOS-lab 4.33 config session): the session in the service's VRF block, enabled in its
+    # `address-family ipv4` (the fabric has `no bgp default ipv4-unicast`). The VRF block itself and
+    # its `redistribute static` are TenantVrfs'; only the firewall's own neighbor lines are owned here.
+    def acl_arista(self, device: Any) -> str:
+        if not has_overlay(device):
+            return ""
+        hops: dict[str, set[str]] = {}
+        for s in local_services(device):
+            if s.kind == "firewall":
+                hops.setdefault(s.vrf, set()).add(s.next_hop)
+        for r in retired_firewalls(device):
+            hops.setdefault(r[0], set()).update(h for h in r[1:] if ":" not in h)
+        rows = ["router bgp */\\d+/ %cant_delete=1"]
+        for vrf, found in sorted(hops.items()):
+            rows += [f"    vrf {vrf} %cant_delete=1", *(f"        neighbor {h} ~" for h in sorted(found)),
+                     "        address-family ipv4 %cant_delete=1", *(f"            neighbor {h} ~" for h in sorted(found))]
+        return "\n".join(rows)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        if not has_overlay(device):
+            return
+        services = [s for s in local_services(device) if s.kind == "firewall" and s.asn is not None]
+        if not services:
+            return
+        by_vrf: dict[str, list] = {}
+        for service in services:
+            by_vrf.setdefault(service.vrf, []).append(service)
+        filters = _filters(device)   # the session's route-maps and prefix lists from routing intent
+        with self.block("router bgp", fabric_asn(device)):
+            for vrf, group in sorted(by_vrf.items()):
+                with self.block("vrf", vrf):
+                    for service in group:
+                        yield "neighbor", service.next_hop, "remote-as", service.asn
+                        yield "neighbor", service.next_hop, "bfd"
+                        if (filters.get((vrf, service.next_hop)) or {}).get("allow_as_loop"):
+                            yield "neighbor", service.next_hop, "allowas-in 1"
+                    with self.block("address-family ipv4"):
+                        for service in group:
+                            yield from _eos_family({**(filters.get((vrf, service.next_hop)) or {}),
+                                                    "address": service.next_hop})

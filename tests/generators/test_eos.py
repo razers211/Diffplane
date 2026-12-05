@@ -136,8 +136,6 @@ def test_what_arista_does_not_build_yet_is_refused():
     nb = _seeded_eos()
     asyncio.run(Segments(nb).create("example-eos", "web", 10500, 500))
     routing = Routing(nb)
-    with pytest.raises(SegmentError, match="a firewall service is not built for Arista"):
-        asyncio.run(routing.set_routing("example-eos", 10500, True, firewall="FW"))
     assert asyncio.run(routing.set_routing("example-eos", 10500, True))["routed"]
     with pytest.raises(SegmentError, match="IPv6 on a segment is not built for Arista"):
         asyncio.run(ipv6.set_ipv6(nb, "example-eos", 10500, True))
@@ -153,17 +151,20 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
     import pytest
 
     from orchestrator import dci, fabric_ntp, microseg, ospf_auth, protection, qos, switch_login
-    from orchestrator.routing import Routing
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
     nb = _seeded_eos()
     site = "example-eos"
-    routes = DeviceRouting.model_validate({"prefix_lists": {"P": [{"index": 10, "action": "permit", "prefix": "10.0.0.0/8"}]}})
+    six = DeviceRouting.model_validate({"prefix_lists": {"P": [{"index": 10, "action": "permit", "prefix": "fd00::/8"}]}})
+    suppress = DeviceRouting.model_validate({"route_policies": {"S": [{"node": 10, "action": "permit"}]},
+                                             "aggregates": [{"prefix": "10.0.0.0/8", "suppress_policy": "S"}]})
+    area = DeviceRouting.model_validate({"ospf": [{"process": 2, "router_id": "10.0.0.1", "vpn": "web-500",
+                                                   "areas": ["0.0.0.0"]}]})
     side = {"fabric": site, "pair": ["eos-leaf1", "eos-leaf2"], "uplinks": {}}
     refused = {
-        "a firewall or ISP service": Routing(nb).create_service(site, "FW", "eos-leaf1", "Ethernet3", 3000,
-                                                                "10.255.0.1/30", "10.255.0.2"),
-        "routing intent": RoutingStore(nb).set_device(site, "eos-leaf1", routes),
+        "IPv6 routing": RoutingStore(nb).set_device(site, "eos-leaf1", six),
+        "an aggregate's suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
+        "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "QoS": qos.set_enabled(nb, site, True),
         "port protection": protection.set_mode(nb, site, "on"),
@@ -341,3 +342,31 @@ def test_snmpv3_is_refused_on_arista():
     nb = _seeded_eos()
     with pytest.raises(SegmentError, match="SNMPv3 is not built for Arista"):
         asyncio.run(snmp_access.set_reader(nb, "example-eos", "nms"))
+
+
+def test_an_arista_firewall_beside_its_segments_gateway_is_not_generated():
+    """EOS cannot leak a subnet into the service VRF via the switch's own gateway address: refused
+    with the reason before any patch (the firewall belongs on a switch without the gateway)."""
+    import pytest
+    from annet.generators.exceptions import GeneratorError
+
+    from orchestrator.routing import Routing
+    from tests.generators.harness import render
+
+    async def beside(nb):
+        from tests.generators.test_golden import eos_segments
+
+        from orchestrator.switch_role import change_role
+
+        await eos_segments(nb)
+        await change_role(nb, "eos-border1", "leaf")   # no border leaves: a service may sit on any leaf
+        routing = Routing(nb)
+        await routing.create_service("example-eos", "FW", "eos-leaf1", "Ethernet3", 3000, "10.255.0.1/29",
+                                     "10.255.0.6", 65100)
+        await routing.set_routing("example-eos", 10500, True, firewall="FW")
+
+    leaf = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", beside)
+                if d.hostname == "eos-leaf1")
+    with pytest.raises(GeneratorError) as found:
+        render(leaf)
+    assert "on Arista put it on a switch without it" in str(found.value.__cause__)

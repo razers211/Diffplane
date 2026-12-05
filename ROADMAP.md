@@ -235,6 +235,27 @@ on/off, and a fixed speed on copper ports, written as EOS stores it: `10full`, `
 turned off stopped the test hosts' traffic and turning it on brought it back. The frame size stays
 refused on Arista: vEOS-lab has no `l2 mtu`.
 
+Firewall and ISP services are done too: the service's VLAN, its interface in its own VRF (on an
+MLAG pair each switch's own address and the shared one as virtual router), and for a firewall the
+two inter-VRF routes (`ip route vrf <service> <subnet> egress-vrf <segment> <gateway>` and the
+segment's default via the firewall) and the eBGP session in the service's VRF. The platform owns
+service VRFs by exact name, so the management VRF is never touched. On vEOS-lab a stand-in firewall
+(a second switch's VRF over the MLAG peer-link) brought the session up, took the segment's subnet
+and sent a default route that reached the leaves over EVPN; removing the services left nothing
+behind. EOS leaks a subnet only through a next hop, never the switch's own gateway address, so on
+Arista a firewall may not sit on a switch holding its segment's gateway (a border leaf never does).
+Segment VRFs now carry a router ID: EOS kept BGP off in a border leaf's segment VRFs without one.
+
+Routing intent is done on Arista too: prefix lists, AS-path and community lists, route-maps, static
+routes, BGP peers (global or in a VRF) with their route-maps and prefix lists, aggregates, OSPF
+processes in a VRF, and the firewall session's filters and `allowas-in`. Auto-import reads them back
+from an EOS running config (hand-made objects adopted, other forms reported), and the route view reads
+routing tables, BGP peers and tables, and a peer's simulation over the switch's pinned gNMI (`show`
+commands' JSON, only those the platform builds). On vEOS-lab all of it was deployed on a border, read
+back by the import with an empty diff, and removed with nothing left. EOS stores `no neighbor <ip>
+activate` and `no neighbor <ip> allowas-in` as explicit negations, so the platform removes them with
+`default`. Not on Arista yet: IPv6 routing, an aggregate's suppress-policy, OSPF areas (refused).
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.
