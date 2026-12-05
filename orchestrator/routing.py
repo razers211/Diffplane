@@ -104,6 +104,10 @@ class Routing:
         bypass = await self._bypass_vlan(site)
         if vlan == bypass:
             raise SegmentError(f"VLAN {vlan} is the fabric's M-LAG bypass VLAN")
+        from orchestrator import mlag_vrfs
+
+        if vlan in await mlag_vrfs.taken(self.nb, fabric):
+            raise SegmentError(f"VLAN {vlan} carries a VRF's routing between the switches of an MLAG pair")
         # Route distinguishers are <LoopBack0>:<bd_id> and <LoopBack0>:<service VLAN>.
         if any(_cf(l, "bd_id") == vlan for l in await self.segments._l2vpns(site)):
             raise SegmentError(f"VLAN {vlan} equals a bridge-domain ID of {fabric}; their route distinguishers would clash")

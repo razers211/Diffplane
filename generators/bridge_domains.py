@@ -81,11 +81,11 @@ class BridgeDomains(PartialGenerator):
     # (RD auto, the L2 route target both ways, local MACs advertised). Owns every VLAN but the
     # MLAG peer VLAN (MlagBypass's).
     def acl_arista(self, device: Any) -> str:
-        from generators.mlag_bypass import bypass_vlan
+        from generators.mlag_bypass import reserved_vlans
 
         if not has_vtep(device):
             return ""
-        keep = f"(?!{bypass}$)" if (bypass := bypass_vlan(device)) is not None else ""
+        keep = reserved_vlans(device)
         return "\n".join([f"vlan */{keep}\\d+/", "    ~ %global",
                           "interface Vxlan1", "    vxlan vlan ~",
                           "router bgp */\\d+/ %cant_delete=1", "    vlan */\\d+/", "        ~ %global"])

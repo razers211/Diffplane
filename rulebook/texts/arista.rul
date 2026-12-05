@@ -5,6 +5,10 @@
 # `default logging trap` puts back EOS's default, as nothing written (seen on vEOS-lab 4.33).
 logging trap *                      %logic=annet.rulebook.common.default_instead_undo
 
+# EOS refuses `no vlan <n>` while the VLAN is in the MLAG peer-link's trunk group: it leaves the
+# trunk group first (seen on vEOS-lab 4.33).
+?/vlan [0-9][0-9,-]*$/              %logic=rulebook.arista.vlandb.trunk_group_first
+
 interface *
     # `no ip ospf neighbor bfd` is stored as BFD forced off on the link; `default` removes the line.
     ip ospf neighbor bfd            %logic=annet.rulebook.common.default_instead_undo

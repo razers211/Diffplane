@@ -41,6 +41,7 @@ class Exclusions:
     firewall_next_hops6: dict[str, list[str]] = field(default_factory=dict)  # ... their IPv6 addresses
     platform_vpns: set[str] = field(default_factory=set)              # segment instances and services on the device
     dci_peers: set[str] = field(default_factory=set)                  # the switch's DC links' peers
+    mlag_peers: set[str] = field(default_factory=set)                 # Arista: its MLAG peer in every VRF (MlagVrfPeering)
     platform_vpns6: set[str] | None = None                             # ... those with IPv6 (None: as platform_vpns)
 
 
@@ -194,6 +195,8 @@ class _Collector:
             # A fabric peer (BgpEvpn), or a DC link's (Dci).
             return self._in_pool(address) or address.lower() in self.ex.dci_peers
         if vpn == MANAGEMENT_VPN or vpn not in self.ex.platform_vpns:
+            return True
+        if address.lower() in self.ex.mlag_peers:
             return True
         # The firewall's own session, in IPv4 or IPv6.
         return self._firewall(vpn, address)
@@ -708,7 +711,23 @@ class RoutingImporter:
             platform_vpns=vpns,
             platform_vpns6=vpns_on(device, all_services, segments, gateways, borders, ipv6=True),
             dci_peers=await self._dci_peers(device),
+            mlag_peers=await self._mlag_peers(context, device),
         )
+
+    async def _mlag_peers(self, context: dict | None, device: str) -> set[str]:
+        """Arista: the MLAG peer's bypass address, which MlagVrfPeering peers with in every VRF."""
+        from generators import naming
+        from orchestrator.segments import _vendor
+
+        vlan = ((((context or {}).get("data") or {}).get("fabric") or {}).get("mlag") or {}).get("bypass_vlan")
+        if vlan is None or _vendor(context) != "arista":
+            return set()
+        name = naming.svi(naming.ARISTA, vlan)
+        for ip in await self.nb.find("ipam/ip-addresses", device=device):
+            if (ip.get("assigned_object") or {}).get("name") == name:
+                own = ipaddress.ip_interface(ip["address"])
+                return {str(h) for h in own.network.hosts() if h != own.ip}
+        return set()
 
     async def _dci_peers(self, device: str) -> set[str]:
         from orchestrator import dci

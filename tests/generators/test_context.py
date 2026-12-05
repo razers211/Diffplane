@@ -32,7 +32,7 @@ def test_context_loads_our_generators(monkeypatch):
 
     generators = _get_generators(context["generators"], _STORAGE)
 
-    assert [type(g).__name__ for g in generators] == ["Hostname", "Ntp", "Snmp", "Loopbacks", "FabricLinks", "OspfKeychain", "SwitchLogin", "Ospf", "Mlag", "Trunks", "MlagBypass", "Vlans", "Nve", "BgpEvpn", "BridgeDomains", "L2Subinterfaces", "TenantVrfs", "Gateways", "DhcpRelay", "TenantBgp", "Vlanifs", "FirewallServices", "SegmentPeering", "FirewallBgp",
+    assert [type(g).__name__ for g in generators] == ["Hostname", "Ntp", "Snmp", "Loopbacks", "FabricLinks", "OspfKeychain", "SwitchLogin", "Ospf", "Mlag", "Trunks", "MlagBypass", "MlagVrfPeering", "Vlans", "Nve", "BgpEvpn", "BridgeDomains", "L2Subinterfaces", "TenantVrfs", "Gateways", "DhcpRelay", "TenantBgp", "Vlanifs", "FirewallServices", "SegmentPeering", "FirewallBgp",
                                                        "RoutingFilters", "RoutePolicies", "StaticRoutes", "BgpPeers",
                                                        "BgpAggregates", "OspfProcesses", "NetStream", "Syslog", "SftpServerKey", "Microsegmentation", "Qos", "Dci", "PortProfiles", "PortProtection"]
 

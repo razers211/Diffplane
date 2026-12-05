@@ -24,6 +24,7 @@ def get_generators(store: Storage) -> list[BaseGenerator]:
         mlag.Mlag(store),
         trunks.Trunks(store),
         mlag_bypass.MlagBypass(store),
+        mlag_bypass.MlagVrfPeering(store),
         vlans.Vlans(store),
         nve.Nve(store),
         bgp_evpn.BgpEvpn(store),

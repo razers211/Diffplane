@@ -167,6 +167,11 @@ class Segments:
         if _vendor(context) == "arista" and not 1 <= bd_id <= 4094:
             # EOS is VLAN-based: a segment is the VLAN numbered by its bridge-domain ID on every switch.
             raise SegmentError(f"{fabric} is an Arista fabric: a segment's bridge-domain ID is its VLAN, 1-4094")
+        if _vendor(context) == "arista":
+            from orchestrator import mlag_vrfs
+
+            if bd_id in await mlag_vrfs.taken(self.nb, fabric):
+                raise SegmentError(f"VLAN {bd_id} carries a VRF's routing between the switches of an MLAG pair")
         if (error := name_error(name, bd_id)) is not None:
             raise SegmentError(error)
         services = [v for v in await self.nb.find("ipam/vrfs")
@@ -281,6 +286,16 @@ class Segments:
         data = {"segments": segments, "services": services}
         name = context_name(fabric)
         existing = await documents.find(self.nb, name)
+        # an Arista pair's per-VRF peering: VLANs kept from the last publish
+        from orchestrator import mlag_vrfs
+
+        try:
+            peering = await mlag_vrfs.compute(self.nb, fabric, data,
+                                              ((existing or {}).get("data") or {}).get(mlag_vrfs.KEY))
+        except ValueError as exc:
+            raise SegmentError(str(exc)) from exc
+        if peering is not None:
+            data[mlag_vrfs.KEY] = peering
         if existing is None:
             await documents.create(self.nb, name, data, [site["id"]])
         elif existing.get("data") != data:
