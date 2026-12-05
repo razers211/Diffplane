@@ -367,7 +367,7 @@ def test_gnmi_replies_fill_the_same_state_as_netconf():
 def test_gnmi_control_plane_and_hardware_fill_the_same_state_as_netconf():
     """vEOS-lab 4.33's replies (trimmed): BGP from OpenConfig, the rest from show commands' JSON, named as
     the Huawei side names them (the global table `_public_`, families, states in lower case)."""
-    from collector import control, gnmi
+    from collector import control, gnmi, protection
 
     peer = {"name": "default", "neighbor-address": "10.60.0.1"}
     bgp = [(peer, {"openconfig-network-instance:session-state": "ESTABLISHED", "openconfig-network-instance:peer-as": 65020,
@@ -413,6 +413,12 @@ def test_gnmi_control_plane_and_hardware_fill_the_same_state_as_netconf():
     assert gnmi.parse_control([], [], {"mlag": {"state": "disabled"}}, {}).dfs == {}   # no MLAG configured
     spine = gnmi.parse_control([], [], {"vxlan": None, "vteps": {"interfaces": {}}, "mlag": {"state": "disabled"}}, {})
     assert spine.tunnels == [] and spine.missing == set()   # a spine has no Vxlan1: nothing refused
+    # BPDU guard shut an MLAG Port-Channel (vEOS-lab 4.33 reply); its member's own cause is not protection's
+    shut = {"interfaceStatuses": {"Ethernet1": {"status": "errdisabled", "causes": ["port-channel-shutdown"]},
+                                  "Port-Channel1": {"status": "errdisabled", "causes": ["bpduguard"]}}}
+    assert gnmi.parse_control([], [], {"errdisabled": shut}, {}).protection == {
+        "Port-Channel1": [protection.Trip("bpdu-protection", "error-down")]}
+    assert gnmi.parse_control([], [], {"errdisabled": {"interfaceStatuses": {}}}, {}).protection == {}
 
     hw = gnmi.parse_hardware("environment", {"modelName": "vEOS-lab", "version": "4.33.1.1F"},
                              {"openconfig-system:physical": "6149222400", "openconfig-system:used": "1853779968"},

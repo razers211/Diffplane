@@ -265,15 +265,18 @@ async def get_protection(site: str, netbox: NetBoxClient = Depends(get_netbox),
     from generators import protection as plan
 
     try:
-        doc, devices = await asyncio.gather(protection.document(netbox, site),
-                                            netbox.find("dcim/devices", site=site, status="active"))
+        doc, devices, vendor = await asyncio.gather(protection.document(netbox, site),
+                                                    netbox.find("dcim/devices", site=site, status="active"),
+                                                    protection.vendor(netbox, site))
         trips = await protection.tripped(prometheus, [d["name"] for d in devices])
     except NetBoxError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except PrometheusError:
         trips = {}
     return {"mode": doc["mode"], "ports": doc["ports"],
-            "plan": {"storm": plan.STORM, "templates": plan.TEMPLATES, "recovery": plan.RECOVERY},
+            "plan": {"storm": {} if vendor == "arista" else plan.STORM, "templates": plan.TEMPLATES,
+                     "recovery": plan.RECOVERY, "vendor": vendor,
+                     "modes": list(plan.EOS_MODES if vendor == "arista" else plan.MODES)},
             "tripped": [{"device": d, "port": p, **t, "text": protection.trip_text(p, t)}
                         for (d, p), ts in sorted(trips.items()) for t in ts]}
 

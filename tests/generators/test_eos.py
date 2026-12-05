@@ -147,7 +147,7 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
 
     import pytest
 
-    from orchestrator import dci, fabric_ntp, microseg, protection, qos, switch_login
+    from orchestrator import dci, fabric_ntp, microseg, qos, switch_login
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
     nb = _seeded_eos()
@@ -164,7 +164,6 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "QoS": qos.set_enabled(nb, site, True),
-        "port protection": protection.set_mode(nb, site, "on"),
         "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
         "NetStream": fabric_ntp.set_netstream(nb, site, True, "192.0.2.5", 2055),
@@ -383,3 +382,17 @@ def test_mlag_vrf_peering_vlans_are_kept_and_count_down():
     assert vlans() == {"db-501": 4091}
     with pytest.raises(SegmentError, match="MLAG pair"):
         asyncio.run(segments.create("example-eos", "app", 10600, 4091))
+
+
+def test_arista_port_protection_has_no_watch():
+    """EOS has no log-only BPDU guard or loop protection: Off and On only."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import protection
+    from orchestrator.segments import SegmentError
+    nb = _seeded_eos()
+    with pytest.raises(SegmentError, match="Watch is not built for Arista"):
+        asyncio.run(protection.set_mode(nb, "example-eos", "watch"))
+    assert asyncio.run(protection.set_mode(nb, "example-eos", "on")) == {"mode": "on"}

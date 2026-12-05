@@ -125,6 +125,17 @@ async def eos_snmp(nb):
     await snmp_access.set_reader(nb, "example-eos", "nms")
     await snmp_access.set_trap(nb, "example-eos", "nms-1", "192.0.2.10", "nms")
 
+async def eos_protection(nb):
+    """Port protection on the Arista example: MLAG Port-Channel1 (web, db) with Server on both leaves,
+    eos-leaf1's Ethernet2 (app) with Hypervisor; Ethernet3/4 stay unprotected."""
+    from orchestrator import protection
+
+    await eos_segments(nb)
+    await protection.set_mode(nb, "example-eos", "on")
+    await protection.set_port(nb, "eos-leaf1", "Port-Channel1", "server")
+    await protection.set_port(nb, "eos-leaf1", "Ethernet2", "hypervisor")
+
+
 EOS_OSPF_KEYS = '{"example-eos": {"1": "DocOspfKey1", "2": "DocOspfKey2"}}'   # given to that case alone
 
 
@@ -464,6 +475,10 @@ CASES = [
     ("example-eos-snmp", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_snmp)
     if device.hostname == "eos-leaf1"
+] + [
+    ("example-eos-protection", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_protection)
+    if device.hostname in ("eos-leaf1", "eos-leaf2")
 ] + [
     ("example-eos-ospf-auth", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ospf_auth)

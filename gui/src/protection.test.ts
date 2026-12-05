@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effects, protectedRows, switchLines, tripsOf } from "./protection";
+import { effects, protectedRows, switchLines, tripsOf, modeRefusal, modeText, MODES, templateText, TEMPLATES } from "./protection";
 
 const plan = { storm: { broadcast: 1, multicast: 1, "unknown-unicast": 5 }, templates: { server: { edge: true }, hypervisor: { edge: false } }, recovery: 45 };
 
@@ -43,5 +43,26 @@ describe("what protection does now", () => {
     expect(tripsOf(all, "leaf1", "Eth-Trunk1", ["10GE1/0/1", "10GE1/0/2"]).map((t) => t.port)).toEqual(["10GE1/0/1"]);
     expect(tripsOf(all, "leaf1", "10GE1/0/9")).toHaveLength(1);
     expect(tripsOf(all, "leaf1", "10GE1/0/3")).toEqual([]);
+  });
+});
+
+describe("on Arista", () => {
+  const arista = { storm: {}, templates: { server: { edge: true }, hypervisor: { edge: false } }, recovery: 45, vendor: "arista", modes: ["off", "on"] as ("off" | "on")[] };
+
+  it("writes BPDU guard and loop protection, no storm control and nothing on members", () => {
+    const lines = switchLines("on", arista, { "Port-Channel1": "server", Ethernet3: "hypervisor" }, { "Port-Channel1": ["Ethernet1"] });
+    expect(lines).toContain(" spanning-tree bpduguard enable");
+    expect(lines).toContain(" no shutdown");
+    expect(lines.join("\n")).not.toContain("storm");
+    expect(lines).not.toContain("interface Ethernet1");
+    expect(lines).not.toContain("interface Ethernet3");   // hypervisor: loop protection only, on by default
+  });
+
+  it("has no Watch and no storm wording", () => {
+    expect(modeRefusal("watch", arista)).toContain("Arista");
+    expect(modeRefusal("on", arista)).toBeNull();
+    expect(effects("on", "server", arista).join(" ")).not.toContain("%");
+    expect(templateText(TEMPLATES[0], arista)).toContain("No storm limits");
+    expect(modeText(MODES[2], arista)).not.toContain("Storm");
   });
 });
