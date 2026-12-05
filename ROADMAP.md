@@ -216,6 +216,25 @@ and every Huawei golden unchanged:
 
 Steps 1-7 are done: the EOS forms the generators write are the ones seen on vEOS-lab.
 
+**Arista parity.** Every feature a Huawei fabric has is to be built for Arista, each the same way
+(EOS forms read on vEOS-lab, a generator with patch tests, a lab deploy and removal with an empty
+diff). Until then the API refuses the feature on an Arista fabric. Order, day-to-day first:
+single trunks and port settings; firewall and ISP services, routing intent and the route view;
+IPv6 segments; DHCP relay; SNMPv3; OSPF authentication; port protection; path trace and
+reachability; QoS; flow export as sFlow (GoFlow2 already decodes it); switch login over RADIUS
+(EOS has no login domains: `aaa authentication login default group radius local`, the platform's
+own accounts working through the local fallback, under a self-reverting commit timer); software
+upgrades; DC links; import of an existing fabric; switch detection; ZTP; microsegmentation (EOS's
+segment security depends on the hardware: researched first). Fans, power, temperatures and optics
+need a hardware Arista switch.
+
+Done so far: single trunks (a Port-Channel of one switch, `channel-group <n> mode active` on its
+members; `no interface Port-Channel<n>` takes the members' line with it) and port settings (name,
+on/off, and a fixed speed on copper ports, written as EOS stores it: `10full`, `100full`, `forced
+1000full`, `forced 10000full`). Both deployed and removed on vEOS-lab with an empty diff; a port
+turned off stopped the test hosts' traffic and turning it on brought it back. The frame size stays
+refused on Arista: vEOS-lab has no `l2 mtu`.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

@@ -152,12 +152,10 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
 
     import pytest
 
-    from orchestrator import dci, fabric_ntp, microseg, ospf_auth, port_settings, protection, qos, switch_login
+    from orchestrator import dci, fabric_ntp, microseg, ospf_auth, protection, qos, switch_login
     from orchestrator.routing import Routing
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
-    from orchestrator.trunks import Trunks
-
     nb = _seeded_eos()
     site = "example-eos"
     routes = DeviceRouting.model_validate({"prefix_lists": {"P": [{"index": 10, "action": "permit", "prefix": "10.0.0.0/8"}]}})
@@ -168,7 +166,6 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "routing intent": RoutingStore(nb).set_device(site, "eos-leaf1", routes),
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "QoS": qos.set_enabled(nb, site, True),
-        "port settings": port_settings.set_enabled(nb, None, site, True),
         "port protection": protection.set_mode(nb, site, "on"),
         "link authentication": ospf_auth.set_enabled(nb, None, None, site, True, "test"),
         "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
@@ -179,12 +176,101 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
     for what, call in refused.items():
         with pytest.raises(SegmentError, match=f"{what} is not built for Arista"):
             asyncio.run(call)
-    with pytest.raises(SegmentError, match="a single trunk is not built for Arista"):
-        asyncio.run(Trunks(nb).create("eos-leaf1", 20, ["Ethernet3"], False))
 
     assert asyncio.run(microseg.set_mode(nb, site, "off")) == {"mode": "off"}
     assert asyncio.run(qos.set_enabled(nb, site, False)) == {"enabled": False}
     asyncio.run(RoutingStore(nb).set_device(site, "eos-leaf1", DeviceRouting()))
+
+
+def test_an_arista_single_trunk_is_a_port_channel_of_its_switch_alone():
+    """A single trunk (no MLAG) on a leaf of a pair: its members join with LACP; removing it leaves
+    nothing behind (`no interface Port-Channel<n>` also takes the members' channel-group: vEOS-lab)."""
+    from orchestrator.segments import Segments
+    from orchestrator.trunks import Trunks
+    from tests.generators.harness import render
+
+    async def with_trunk(nb):
+        await Trunks(nb).create("eos-leaf1", 20, ["Ethernet3"], False)
+        await Segments(nb).create("example-eos", "web", 10500, 500)
+        await Segments(nb).attach("example-eos", "eos-leaf1", "Port-Channel20", 10500, 500)
+
+    found = {d.hostname: d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", with_trunk)}
+    config = render(found["eos-leaf1"])
+    def block(name):   # the block's own lines: up to the next top-level line
+        lines = config.splitlines()
+        end = start = lines.index(name)
+        while end + 1 < len(lines) and lines[end + 1].startswith(" "):
+            end += 1
+        return "\n".join(lines[start:end + 1])
+
+    member = block("interface Ethernet3")
+    assert "channel-group 20 mode active" in member and "mlag" not in member
+    trunk = block("interface Port-Channel20")
+    assert "switchport trunk allowed vlan 500" in trunk and "mlag" not in trunk
+    assert "Port-Channel20" not in render(found["eos-leaf2"])
+
+    async def deleted(nb):   # the GUI's way: detach, then delete (the trunk is retired until a verified deploy)
+        await with_trunk(nb)
+        leaf = await nb.find_one("dcim/devices", name="eos-leaf1")
+        await nb.update("dcim/devices", leaf["id"], {"status": "active"})   # only a deployed switch has it to remove
+        await Segments(nb).detach("example-eos", "eos-leaf1", "Port-Channel20", 10500)
+        await Trunks(nb).delete("eos-leaf1", "Port-Channel20")
+
+    after = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", deleted)
+                 if d.hostname == "eos-leaf1")
+    lines = [line.strip() for line in patch_to(config, after).splitlines()]
+    assert "no interface Port-Channel20" in lines
+
+
+def test_arista_port_settings_are_adopted_and_written_as_eos_stores_them():
+    """vEOS-lab 4.33 stores a fixed speed as `10full`, `100full`, `forced 1000full` or `forced
+    10000full` whatever is typed; a hand-made `speed auto ...` is neither adopted nor owned."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import port_settings
+    from orchestrator.segments import SegmentError
+    from tests.generators.harness import render
+
+    running = """interface Ethernet3
+   description srv-web-01 (rack A3, NIC 1)
+   shutdown
+   speed forced 1000full
+!
+interface Ethernet4
+   speed auto 1g
+!
+interface Port-Channel1
+   shutdown
+!
+"""
+    assert port_settings.running_settings(running) == {
+        "Ethernet3": {"description": "srv-web-01 (rack A3, NIC 1)", "enabled": False, "frame": None, "speed": 1000},
+        "Port-Channel1": {"description": "", "enabled": False, "frame": None, "speed": None}}
+
+    async def managed(nb):
+        context = await nb.find_one("extras/config-contexts", name="fabric-example-eos")
+        data = context["data"]
+        data["fabric"]["port_profiles"] = {"enabled": True}
+        await nb.update("extras/config-contexts", context["id"], {"data": data})
+        for name, change in (("Ethernet3", {"description": "srv-web-01", "enabled": False, "speed": 1000000,
+                                            "type": "1000base-t"}),
+                             ("Ethernet4", {"speed": 100000, "type": "1000base-t"})):
+            leaf = await nb.find_one("dcim/devices", name="eos-leaf1")
+            iface = await nb.find_one("dcim/interfaces", device_id=leaf["id"], name=name)
+            await nb.update("dcim/interfaces", iface["id"], change)
+        with pytest.raises(SegmentError, match="frame size is not built for Arista"):
+            await port_settings.set_port(nb, "eos-leaf1", "Ethernet3", frame=9000)
+
+    leaf = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", managed)
+                if d.hostname == "eos-leaf1")
+    config = render(leaf)
+    assert "interface Ethernet3\n  description srv-web-01\n  shutdown\n  speed forced 1000full" in config
+    assert "interface Ethernet4\n  speed 100full" in config
+    lines = [line.strip() for line in patch_to(running, leaf).splitlines()]
+    assert "no speed auto 1g" not in lines   # hand-made: left alone
+    assert "description srv-web-01" in lines and "no shutdown" in lines   # Port-Channel1 is on in NetBox
 
 def test_an_arista_gateway_mac_is_never_a_vrrp_mac():
     """EOS refuses a virtual router MAC in 00:00:5e:00:01/02:xx (vEOS-lab 4.33)."""

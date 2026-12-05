@@ -56,3 +56,22 @@ class Trunks(PartialGenerator):
             for member in trunk.members:
                 with self.block("interface", member):
                     yield "eth-trunk", trunk.number
+
+    # EOS (vEOS-lab 4.33 config session): `channel-group <n> mode active` on the members makes the
+    # Port-Channel; `no interface Port-Channel<n>` also takes the members' channel-group with it.
+    def acl_arista(self, device: Any) -> str:
+        lines = []
+        for name, members in [(t.name, t.members) for t in single_trunks(device)] + list(_retired(device)):
+            lines += [f"interface {name}  %cant_delete=0", "    description ~"]
+            for member in members:
+                lines += [f"interface {member}", "    channel-group ~"]
+        return "\n".join(lines)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        for trunk in single_trunks(device):
+            with self.block("interface", trunk.name):
+                if (text := trunk_description(device, trunk.name)) is not None:
+                    yield "description", text
+            for member in trunk.members:
+                with self.block("interface", member):
+                    yield "channel-group", trunk.number, "mode active"
