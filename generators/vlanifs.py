@@ -64,6 +64,13 @@ class Vlanifs(PartialGenerator):
                     yield "port trunk allow-pass vlan", kept[port]["vlans"]
                 else:
                     yield "port trunk allow-pass vlan", vlan_list(carried[port])
+        macs: dict[int, str] = {}
+        for service in services:
+            if service.main_address(device.name) is not None:
+                mac = macs[service.vlan] = mlag_mac(service.vlan)
+                if list(macs.values()).count(mac) > 1:
+                    raise ValueError(f"{device.name}: VLAN {service.vlan} takes MAC {mac}, as another service here "
+                                     "(VLANs 508 apart): choose another VLAN")
         for service in services:
             scheme = service_scheme(device, service.name)   # an imported fabric's firewall contexts
             with self.block("interface", f"Vlanif{service.vlan}"):
@@ -72,18 +79,16 @@ class Vlanifs(PartialGenerator):
                     yield "ip address", ip_with_mask(service.address)
                     if scheme.get("arp_proxy"):
                         yield "arp proxy enable"
-                else:   # on an M-LAG pair: this switch's own address is the main one (the firewall
-                    # peers with it), the shared one the M-LAG one; an imported layout follows too
-                    yield "ip address", ip_with_mask(main)
-                    if scheme.get("arp_proxy", True):
-                        yield "arp proxy enable"
-                    yield "mac-address", scheme.get("mac") or mlag_mac(service.address.ip)
-                    yield "m-lag ip address", ip_with_mask(service.address)
+                else:   # on an M-LAG pair, Huawei's BGP over M-LAG layout: the shared address is the main one
+                    # with a MAC from Huawei's range (an imported MAC is not kept), this switch's own the M-LAG one
+                    yield "ip address", ip_with_mask(service.address)
+                    yield "arp proxy enable"
+                    yield "mac-address", macs[service.vlan]
+                    yield "m-lag ip address", ip_with_mask(main)
                 if service.ipv6 is not None:
                     yield "ipv6 enable"
-                    if (main6 := dict(service.ipv6.leaf_addresses).get(device.name)) is None:
-                        yield "ipv6 address", v6_interface(service.ipv6.address)
-                    else:   # on an M-LAG pair: this switch's own address, the shared one without a length
-                        yield "ipv6 address", v6_interface(ipaddress.IPv6Interface(main6))
-                        yield "m-lag ipv6 address", v6(service.ipv6.address.ip)
+                    yield "ipv6 address", v6_interface(service.ipv6.address)
+                    if (main6 := dict(service.ipv6.leaf_addresses).get(device.name)) is not None:
+                        # on an M-LAG pair: this switch's own address, without a length
+                        yield "m-lag ipv6 address", v6(ipaddress.IPv6Interface(main6).ip)
                         yield "ipv6 nd proxy route enable"

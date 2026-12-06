@@ -808,8 +808,11 @@ def check_vpn(device: Any, vpn: str | None, what: str) -> None:
 
 # -- services on an M-LAG pair (the dual-active gateway is for services only) --
 
-def mlag_mac(address: ipaddress.IPv4Address) -> str:
-    """The MAC of a pair service's Vlanif, the same on both leaves: 02 01 + the M-LAG address (locally
-    administered; 02 00 + address is the NVE MAC). VRP format hhhh-hhhh-hhhh."""
-    digits = "0201" + address.packed.hex()
-    return "-".join(digits[i:i + 4] for i in range(0, 12, 4))
+def mlag_mac(vlan: int) -> str:
+    """The MAC of a pair service's Vlanif, the same on both switches, in Huawei's reserved range for BGP over
+    M-LAG: 0000-5e00-0101 to 01fe, then 0201 to 02fe (the ...00 and ...ff addresses are invalid on the
+    CE6881H). The VLAN modulo those 508 picks it. VRP format hhhh-hhhh-hhhh."""
+    n = vlan % 508
+    mac = 0x101 + n if n < 254 else 0x201 + n - 254
+    assert 0x101 <= mac <= 0x1fe or 0x201 <= mac <= 0x2fe
+    return f"0000-5e00-{mac:04x}"
