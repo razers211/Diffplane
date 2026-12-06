@@ -330,8 +330,8 @@ def subif_number(segment: PortSegment, device: Any = None) -> int:
 
 def service_scheme(device: Any, name: str) -> dict:
     """An imported fabric's own values for one service, adopted by its import: `rd`,
-    the Vlanif's `arp_proxy` (not on an M-LAG pair: VRRP), `mac` and `shared_main` (found on
-    import, no longer applied), and for the firewall's BGP session
+    the Vlanif's `mac` and `arp_proxy`, `shared_main` (the pair's shared address is the main
+    `ip address`, each switch's own the `m-lag ip address`), and for the firewall's BGP session
     `connect_interface` (its Vlanif) and `bfd` (false: none). Empty elsewhere: the derived values."""
     return dict((overrides(device).get("services") or {}).get(name) or {})
 
@@ -808,3 +808,11 @@ def check_vpn(device: Any, vpn: str | None, what: str) -> None:
 
 # -- services on an M-LAG pair (the dual-active gateway is for services only) --
 
+def mlag_mac(vlan: int) -> str:
+    """The MAC of a pair service's Vlanif, the same on both switches, in Huawei's reserved range for BGP over
+    M-LAG: 0000-5e00-0101 to 01fe, then 0201 to 02fe (the ...00 and ...ff addresses are invalid on the
+    CE6881H). The VLAN modulo those 508 picks it. VRP format hhhh-hhhh-hhhh."""
+    n = vlan % 508
+    mac = 0x101 + n if n < 254 else 0x201 + n - 254
+    assert 0x101 <= mac <= 0x1fe or 0x201 <= mac <= 0x2fe
+    return f"0000-5e00-{mac:04x}"

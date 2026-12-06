@@ -16,7 +16,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from generators.fabric import is_segment_vpn, segment_vpn, vlan_list
+from generators.fabric import is_segment_vpn, mlag_mac, segment_vpn, vlan_list
 from generators.fabric_links import FABRIC_MTU
 from orchestrator.import_parse import MANAGEMENT_VPN, PORT, Switch, tree, vlan_numbers
 
@@ -887,7 +887,8 @@ def _tenants(plan: ImportPlan, switches, chosen: bool = False, drop=()) -> None:
             plan.overrides["services"][name]["shared_main"] = True
     for service in plan.services.values():
         scheme = plan.overrides["services"][service.name]
-        scheme.pop("mac", None)   # no generator writes a service MAC since VRRP
+        if not service.addresses or scheme.get("mac") == mlag_mac(service.vlan):
+            scheme.pop("mac", None)
     for service in plan.services.values():
         if service.next_hop is None and service.address.network.prefixlen == 30 and not service.addresses:
             service.next_hop = str(other_host(service.address).ip)
