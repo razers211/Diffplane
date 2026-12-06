@@ -66,10 +66,10 @@ CATALOGUE = (
     Override("bd_arp", "segment", "Segments", "BridgeDomains", "off", "Layer-2 switches proxy ARP in this bridge domain."),
 
     Override("rd", "service", "Services", "TenantVrfs", "<LoopBack0>:<VLAN>", "One route distinguisher on every switch."),
-    Override("mac", "service", "Services", "Vlanifs", "each switch's own MAC", "Found on import: the pair's Vlanifs shared this MAC. No longer applied: on an M-LAG pair the shared address is VRRP's."),
-    Override("arp_proxy", "service", "Services", "Vlanifs", "off", "The Vlanif proxies ARP (not on an M-LAG pair: VRRP)."),
-    Override("shared_main", "service", "Services", "Vlanifs", "each switch's own main address", "Found on import: the shared address was the main one. No longer applied: on an M-LAG pair each switch's own address is the main one, the shared one VRRP's."),
-    Override("connect_interface", "service", "Services", "FirewallBgp", "none", "The firewall's BGP session is sourced from its Vlanif."),
+    Override("mac", "service", "Services", "Vlanifs", "derived from the service", "The Vlanif keeps its own MAC (not on an M-LAG pair: Huawei's range 0000-5e00-0101 to 01fe and 0201 to 02fe)."),
+    Override("arp_proxy", "service", "Services", "Vlanifs", "off (on an M-LAG pair: on)", "The Vlanif proxies ARP (always on an M-LAG pair)."),
+    Override("shared_main", "service", "Services", "Vlanifs", "the shared address as the main one", "Found on import: the shared address was the main one, as the platform writes it."),
+    Override("connect_interface", "service", "Services", "FirewallBgp", "none (on a pair: this switch's own address)", "The firewall's BGP session is sourced from its Vlanif."),
     Override("bfd", "service", "Services", "FirewallBgp", "BFD on", "The firewall's BGP session has no BFD."),
 )
 

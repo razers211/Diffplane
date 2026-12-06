@@ -70,6 +70,10 @@ interface *
     undo negotiation %order_reverse
     negotiation
     speed
+    # VRRP6's link-local virtual address goes last: V300 refuses it before the global ones
+    # ("The link-local address must be last deleted.").
+    undo vrrp6 vrid * virtual-ip */[0-9A-Fa-f:]+/$ %order_reverse
+    undo vrrp6 vrid * virtual-ip * link-local %order_reverse
 # Teardown, after the "interface *" blocks above (member ports leave their trunks,
 # interfaces leave OSPF). Order matters: each step removes what the next depends on.
 undo ospf */\d+/ %order_reverse %insert_to_end_group
