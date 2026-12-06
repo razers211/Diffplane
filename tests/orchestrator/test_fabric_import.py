@@ -437,16 +437,19 @@ def test_imported_segment_scheme_is_adopted():
 
 def imported_services(config):
     """example-central's FW service in an imported fabric's firewall contexts forms: RD N:N, the shared address as the
-    main one, `arp proxy enable`, its own MAC, iBGP over the Vlanif without BFD; and a VPN instance
+    main one (swapped at the first deploy), `arp proxy enable`, its own MAC, iBGP over the Vlanif without BFD; and a VPN instance
     bound to no interface."""
     import re
 
     config = re.sub(r"route-distinguisher \S+:3000\n", "route-distinguisher 3000:3000\n", config)
-    config = re.sub(r"(  arp proxy enable\n  mac-address )\S+\n", r"\g<1>0200-fc00-3000\n", config)
-    # the session sourced from the Vlanif, no address
-    config = re.sub(r"    peer 10.255.0.6 as-number 65100\n    peer 10.255.0.6 connect-interface Vlanif3000 \S+\n"
-                    r"    peer 10.255.0.6 bfd enable\n",
-                    "    peer 10.255.0.6 as-number 65002\n    peer 10.255.0.6 connect-interface Vlanif3000\n", config)
+    # as the fabric had it before the platform: the shared address as the main one, each switch's own as the M-LAG one
+    config = re.sub(r"  ip address (10.255.0.\d) 255.255.255.248\n  arp proxy enable\n  mac-address \S+\n"
+                    r"  m-lag ip address 10.255.0.3 255.255.255.248\n",
+                    r"  ip address 10.255.0.3 255.255.255.248\n  arp proxy enable\n  mac-address 0200-fc00-3000\n"
+                    r"  m-lag ip address \1 255.255.255.248\n", config)
+    # and the session sourced from the Vlanif, no address
+    config = config.replace("    peer 10.255.0.6 as-number 65100\n    peer 10.255.0.6 bfd enable\n",
+                            "    peer 10.255.0.6 as-number 65002\n    peer 10.255.0.6 connect-interface Vlanif3000\n")
     return config.replace("ip vpn-instance FW\n", "ip vpn-instance KEEP\nip vpn-instance FW\n")
 
 
@@ -458,10 +461,11 @@ def test_imported_service_forms_are_adopted():
         outputs["config"] = imported_services(outputs["config"])
     result = preview({"name": "example-central", "switches": switches})
     assert "error" not in result and result["plan"]["misfits"] == {}
-    # BGP over M-LAG: the first deploy only adds each switch's own source address
-    assert {n: [line.strip() for line in p.splitlines() if line.startswith("  ")]
+    # the first deploy makes each switch's own address the main one; BGP stays as found
+    assert {n: [line.strip() for line in p.splitlines() if line.startswith(" ")]
             for n, p in result["patches"].items() if p} == {
-        n: ["undo peer 10.255.0.6 connect-interface", f"peer 10.255.0.6 connect-interface Vlanif3000 10.255.0.{i}", "quit"]
+        n: ["undo m-lag ip address 10.255.0.%d 255.255.255.248" % i, "undo ip address 10.255.0.3 255.255.255.248",
+            "ip address 10.255.0.%d 255.255.255.248" % i, "m-lag ip address 10.255.0.3 255.255.255.248", "quit"]
         for i, n in ((1, "c-gw1"), (2, "c-gw2"))}
     plan = result["plan"]
     assert plan["overrides"]["services"] == {"FW": {"rd": "3000:3000", "arp_proxy": True, "mac": "0200-fc00-3000",

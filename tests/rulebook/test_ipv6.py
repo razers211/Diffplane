@@ -54,7 +54,7 @@ def test_centralized_gateway_on_and_off():
     assert on.index("ipv6-family") < on.index("ipv6 address FD12:3456:789B:1::1/64") < on.index(route)
     assert not any("vpn-target" in line for line in on)
     assert not any(line.endswith(("vpn-instance web-500", "vpn-instance db-600")) and "family" in line for line in on)
-    assert "m-lag ipv6 address FD00:255::1" in on   # FW on the gateway pair: this switch's own
+    assert "m-lag ipv6 address FD00:255::3" in on   # FW on the gateway pair: the shared address
     off = lines(patch(CENTRAL_AFTER, CENTRAL_BEFORE))
     assert off.index("undo " + route) < off.index("undo ipv6-family")
     assert not any(line.startswith("undo ipv6 address") for line in off)

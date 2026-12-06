@@ -72,17 +72,18 @@ class Vlanifs(PartialGenerator):
                     yield "ip address", ip_with_mask(service.address)
                     if scheme.get("arp_proxy"):
                         yield "arp proxy enable"
-                else:   # on an M-LAG pair, Huawei's BGP over M-LAG: the shared address is the main one,
-                    # this switch's own the M-LAG one; an imported service keeps its ARP proxy as found
-                    yield "ip address", ip_with_mask(service.address)
-                    if scheme.get("arp_proxy", not scheme.get("shared_main")):
+                else:   # on an M-LAG pair: this switch's own address is the main one (the firewall
+                    # peers with it), the shared one the M-LAG one; an imported layout follows too
+                    yield "ip address", ip_with_mask(main)
+                    if scheme.get("arp_proxy", True):
                         yield "arp proxy enable"
                     yield "mac-address", scheme.get("mac") or mlag_mac(service.address.ip)
-                    yield "m-lag ip address", ip_with_mask(main)
+                    yield "m-lag ip address", ip_with_mask(service.address)
                 if service.ipv6 is not None:
                     yield "ipv6 enable"
-                    yield "ipv6 address", v6_interface(service.ipv6.address)
-                    if (main6 := dict(service.ipv6.leaf_addresses).get(device.name)) is not None:
-                        # on an M-LAG pair: this switch's own address, without a length
-                        yield "m-lag ipv6 address", v6(ipaddress.IPv6Interface(main6).ip)
+                    if (main6 := dict(service.ipv6.leaf_addresses).get(device.name)) is None:
+                        yield "ipv6 address", v6_interface(service.ipv6.address)
+                    else:   # on an M-LAG pair: this switch's own address, the shared one without a length
+                        yield "ipv6 address", v6_interface(ipaddress.IPv6Interface(main6))
+                        yield "m-lag ipv6 address", v6(service.ipv6.address.ip)
                         yield "ipv6 nd proxy route enable"
