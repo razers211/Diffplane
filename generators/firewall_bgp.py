@@ -1,4 +1,3 @@
-import ipaddress
 from collections.abc import Iterator
 from typing import Any
 
@@ -8,7 +7,7 @@ from generators.bgp_evpn import fabric_asn
 from generators.bgp_peers import _eos_family
 from generators.fabric import (address, device_routing, firewall_hops, has_overlay, in_segment, is_segment_vpn,
                                local_services, owned,
-                               retired_firewalls, scheme_vpns, service_scheme, service_vpn, v6)
+                               retired_firewalls, scheme_vpns, service_scheme, service_vpn)
 
 FILTERS = (("import_policy", "route-policy", "import"), ("export_policy", "route-policy", "export"),
            ("import_prefix_list", "ip-prefix", "import"), ("export_prefix_list", "ip-prefix", "export"))
@@ -114,21 +113,13 @@ class FirewallBgp(PartialGenerator):
                 with self.block("vpn-instance", vrf):
                     for service in group:
                         scheme = service_scheme(device, service.name)   # an imported fabric's iBGP to its firewall contexts
-                        vlanif = f"Vlanif{service.vlan}"
-                        own = service.main_address(device.name)
                         yield "peer", service.next_hop, "as-number", service.asn
-                        if own is not None:   # BGP over M-LAG: sourced from this switch's own address
-                            yield "peer", service.next_hop, "connect-interface", vlanif, str(own.ip)
-                        elif scheme.get("connect_interface"):
-                            yield "peer", service.next_hop, "connect-interface", vlanif
+                        if scheme.get("connect_interface"):
+                            yield "peer", service.next_hop, "connect-interface", f"Vlanif{service.vlan}"
                         if scheme.get("bfd", True):
                             yield "peer", service.next_hop, "bfd enable"
                         if service.ipv6 is not None:
-                            own6 = dict(service.ipv6.leaf_addresses).get(device.name)
                             yield "peer", service.ipv6.next_hop, "as-number", service.asn
-                            if own6 is not None:
-                                yield ("peer", service.ipv6.next_hop, "connect-interface", vlanif,
-                                       v6(ipaddress.IPv6Interface(own6).ip))
                             yield "peer", service.ipv6.next_hop, "bfd enable"
             for vrf, group in sorted(by_vrf.items()):
                 with self.block("ipv4-family vpn-instance", vrf):
