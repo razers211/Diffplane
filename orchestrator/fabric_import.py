@@ -887,7 +887,7 @@ def _tenants(plan: ImportPlan, switches, chosen: bool = False, drop=()) -> None:
             plan.overrides["services"][name]["shared_main"] = True
     for service in plan.services.values():
         scheme = plan.overrides["services"][service.name]
-        if not service.addresses or scheme.get("mac") == mlag_mac(service.address.ip):
+        if not service.addresses or scheme.get("mac") == mlag_mac(service.vlan):
             scheme.pop("mac", None)
     for service in plan.services.values():
         if service.next_hop is None and service.address.network.prefixlen == 30 and not service.addresses:

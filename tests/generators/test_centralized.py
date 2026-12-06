@@ -126,7 +126,8 @@ def test_a_spine_pair_is_an_m_lag_gateway_pair_and_still_reflects_routes():
     for line in ("dfs-group 1\n", "interface Eth-Trunk0\n", "  peer-link 1\n", "  dfs-group 1 m-lag 1\n",
                  "interface LoopBack1\n", "interface Nve1\n", "  vni 10500 head-end peer-list protocol bgp\n",
                  "interface Vbdif500\n", "ip vpn-instance web-500\n", "interface Vlanif3000\n",
-                 "  m-lag ip address 10.255.0.3 255.255.255.248\n", "    peer 10.255.0.6 as-number 65100\n",
+                 "  ip address 10.255.0.3 255.255.255.248\n", "  m-lag ip address 10.255.0.1 255.255.255.248\n",
+                 "    peer 10.255.0.6 as-number 65100\n",
                  "reserved for vxlan bypass", "reflect-client"):
         assert line in spine, line
 
