@@ -243,6 +243,9 @@ def _interface(node: Node) -> Interface:
             iface.mac = c[1]
         elif c[:3] == ["m-lag", "ip", "address"]:
             iface.mlag_address = address(c[3], c[4])
+        elif c[0] == "vrrp" and c[3:4] == ["virtual-ip"] and iface.address is not None:
+            # a pair service's shared address as VRRP's: read as an M-LAG one
+            iface.mlag_address = ipaddress.IPv4Interface(f"{c[4]}/{iface.address.network.prefixlen}")
         elif row == "reserved for vxlan bypass":
             iface.bypass = True
         elif row == "vxlan anycast-gateway enable":

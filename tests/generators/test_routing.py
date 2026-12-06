@@ -238,11 +238,9 @@ def test_a_pair_service_is_the_dual_active_gateway_on_both_leaves():
         config = pair_firewall()[leaf]
         assert ("interface Vlanif3005\n"
                 "  ip binding vpn-instance FW\n"
-                "  ip address 10.100.105.3 255.255.255.248\n"
-                "  arp proxy enable\n"
-                "  mac-address 0000-5e00-02d4\n"
-                f"  m-lag ip address {main} 255.255.255.248\n") in config, leaf
-        assert f"    peer 10.100.105.6 connect-interface Vlanif3005 {main}\n" in config, leaf
+                f"  ip address {main} 255.255.255.248\n"
+                "  vrrp vrid 1 virtual-ip 10.100.105.3\n") in config, leaf
+        assert "connect-interface Vlanif" not in config   # its own address is the main one
         assert "  port link-type trunk\n  port trunk allow-pass vlan 3005\n" in config
         assert "ip vpn-instance FW\n" in config
 
@@ -251,7 +249,6 @@ def test_a_pair_service_routes_identically_on_both_leaves():
     def routing(config):
         return sorted(line.strip() for line in config.splitlines()
                       if line.startswith("ip route-static vpn-instance") or "peer 10.100.105.6" in line
-                      and "connect-interface" not in line   # each sourced from its own address
                       or line.strip() == "import-route static")
 
     leaf1, leaf2 = (routing(pair_firewall()[leaf]) for leaf in ("leaf1", "leaf2"))
@@ -376,10 +373,3 @@ def test_a_library_list_is_written_only_on_the_switch_that_uses_it():
     lines = [line.strip() for line in patch_to(config, library(False)["leaf1"]).splitlines()]
     assert "undo ip ip-prefix OWN index 10" in " ".join(lines), lines
 
-
-def test_a_pair_service_mac_is_in_huaweis_range():
-    from generators.fabric import mlag_mac
-
-    macs = {mlag_mac(vlan) for vlan in range(1, 4095)}
-    assert len(macs) == 508 and mlag_mac(802) == "0000-5e00-0229" and mlag_mac(254) == "0000-5e00-0201"
-    assert all(m.startswith(("0000-5e00-01", "0000-5e00-02")) and not m.endswith(("00", "ff")) for m in macs)
