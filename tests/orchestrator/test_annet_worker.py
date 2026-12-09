@@ -114,7 +114,7 @@ def test_a_failed_connection_is_tried_again_other_errors_are_not(tmp_path, monke
     def calls(replies):
         sent = []
 
-        async def call(argv, timeout):
+        async def call(argv, timeout, extra=None):
             sent.append(argv[0])
             return replies[len(sent) - 1]
         runner._call = call

@@ -55,7 +55,7 @@ class Mlag(PartialGenerator):
         if keyed and not password:
             raise MissingDfsPassword(f"{SECRET_ENV} is not set; it is required for M-LAG leaves")
         own = own_loopback(device)
-        peer = own_loopback(related(self.storage, [peer_name])[peer_name])
+        peer = own_loopback(related(self.storage, [peer_name], device)[peer_name])
         # imported fabrics: the heartbeat over MEth in _management_vpn_, adopted as the switches have it
         heartbeat = device_value(device, "heartbeat", None)
 

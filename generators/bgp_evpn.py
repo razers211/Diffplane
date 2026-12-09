@@ -3,7 +3,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import own_loopback, FABRIC_ROLES, centralized, has_vtep, MissingFabricSettings, device_value, fabric_links, fabric_value, fabric_settings, ipv4_regex, is_leaf, related
+from generators.fabric import own_loopback, FABRIC_ROLES, centralized, has_vtep, MissingFabricSettings, device_value, fabric_links, fabric_value, fabric_settings, ipv4_regex, is_leaf, related, evpn_peer_names
 
 
 def fabric_asn(device: Any) -> int:
@@ -17,8 +17,8 @@ def fabric_asn(device: Any) -> int:
 def evpn_peers(storage: Any, device: Any) -> list[tuple[str, str]]:
     """(name, LoopBack0) of the fabric devices across the device's fabric links: its EVPN peers.
     Imported fabrics: the peers its switches have (every leaf with both route reflectors)."""
-    names = sorted(device_value(device, "evpn_peers", None) or {link.peer_device for link in fabric_links(device)})
-    devices = related(storage, names)
+    names = evpn_peer_names(device)
+    devices = related(storage, names, device)
     peers = []
     for name in names:
         peer = devices.get(name)

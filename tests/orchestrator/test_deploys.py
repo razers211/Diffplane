@@ -14,7 +14,7 @@ import yaml
 from sqlalchemy import select
 
 from orchestrator import db, deploys
-from orchestrator.annet import AnnetError
+from orchestrator.annet import CHANGED, AnnetError
 from orchestrator.routing_import import ImportReport
 from orchestrator.routing_intent import RoutingStore
 from orchestrator.deploys import DeployError, DeployJobs, Verifier, VerifySettings, get_deploy, needs_weak_algorithms, rollout_waves
@@ -52,7 +52,12 @@ class FakeAnnet:
     async def patch(self, device, generators=None):
         return "" if device in self.deployed else self.patches.get(device, "")
 
-    async def deploy(self, device, generators=None):
+    async def patch_many(self, devices, generators=None):
+        return {d: await self.patch(d, generators) for d in devices}
+
+    async def deploy(self, device, generators=None, excluded=None, approved=None, masks=()):
+        if approved is not None and approved != await self.patch(device, generators):
+            raise AnnetError(CHANGED)   # as orchestrator/annet_worker.py's gate: nothing sent
         if device in self.deploy_error:
             raise AnnetError(self.deploy_error[device])
         self.deployed.append(device)
@@ -83,8 +88,8 @@ def make(database_url, annet=None, prometheus=None, nb=None):
     prometheus = prometheus or FakePrometheus()
     original = annet.deploy
 
-    async def deploy(device, generators=None):
-        result = await original(device, generators)
+    async def deploy(device, generators=None, **kwargs):
+        result = await original(device, generators, **kwargs)
         prometheus.deployed = True
         return result
 
@@ -175,9 +180,9 @@ def test_the_next_wave_does_not_wait_for_the_save_and_the_job_does(database_url)
     events = []
 
     class SlowSave(FakeAnnet):
-        async def deploy(self, device, generators=None):
+        async def deploy(self, device, generators=None, **kwargs):
             events.append(f"deploy {device}")
-            return await super().deploy(device, generators)
+            return await super().deploy(device, generators, **kwargs)
 
         async def commands(self, device, ip, steps):
             await asyncio.sleep(0.5)

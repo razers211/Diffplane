@@ -161,11 +161,23 @@ def mlag_peer_name(device: Any) -> str | None:
     return None
 
 
-def related(storage: Any, names: list[str]) -> dict[str, Any]:
-    """Other devices from NetBox, by name (Annet caches them per run)."""
+def related(storage: Any, names: list[str], device: Any = None) -> dict[str, Any]:
+    """Other devices from NetBox, by name (Annet caches them per run). Given the device asking,
+    its M-LAG peer and EVPN peers come in the same lookup: each lookup is about six NetBox
+    requests, and its generators would otherwise ask for them one after the other."""
     if not names:
         return {}
-    return {d.name: d for d in storage.make_devices(sorted(set(names)))}
+    wanted = set(names)
+    if device is not None:
+        wanted |= {name for name in [mlag_peer_name(device), *evpn_peer_names(device)] if name} - {device.name}
+    found = {d.name: d for d in storage.make_devices(sorted(wanted))}
+    return {name: found[name] for name in names if name in found}
+
+
+def evpn_peer_names(device: Any) -> list[str]:
+    """The devices a device has its EVPN sessions with: across its fabric links, or those it was
+    imported with."""
+    return sorted(device_value(device, "evpn_peers", None) or {link.peer_device for link in fabric_links(device)})
 
 
 def all_trunks(device: Any) -> list[Trunk]:

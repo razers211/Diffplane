@@ -8,8 +8,8 @@ runs it, its databases and its backups as you would the switches' own admin acce
 ## What protects the switches
 
 - **Never deploy without a diff.** Every change is generated, diffed and shown as the exact patch
-  before a person approves it. Each switch's patch is recomputed just before it is sent and must
-  equal the approved one; otherwise nothing is sent.
+  before a person approves it. Each switch's patch is recomputed from its running config by the
+  very run that sends it and must equal the approved one; otherwise nothing is sent.
 - **Deploys are off by default.** `DEPLOY_ALLOWED_SITES` is empty: no fabric receives a deploy
   until an admin turns deploys on for it (typing the fabric's name). Imported and new fabrics
   start diff-only.

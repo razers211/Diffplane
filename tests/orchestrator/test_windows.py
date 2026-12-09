@@ -139,8 +139,8 @@ def test_cancel_during_the_rollout_finishes_the_wave_and_starts_no_other(databas
     jobs, annet = scheduled(database_url)
     original = annet.deploy
 
-    async def deploy_and_cancel(device, generators=None):
-        result = await original(device, generators)
+    async def deploy_and_cancel(device, generators=None, **kwargs):
+        result = await original(device, generators, **kwargs)
         if device == "leaf1":
             jobs._cancelled[job_ids[0]] = "alice"   # as POST /cancel during the first wave
         return result
@@ -165,8 +165,8 @@ def test_no_wave_starts_after_the_window_end(database_url):
     jobs, annet = scheduled(database_url)
     original = annet.deploy
 
-    async def deploy_slowly(device, generators=None):
-        result = await original(device, generators)
+    async def deploy_slowly(device, generators=None, **kwargs):
+        result = await original(device, generators, **kwargs)
         jobs.clock.at = SAT[1]   # the first wave took until the window's end
         return result
 

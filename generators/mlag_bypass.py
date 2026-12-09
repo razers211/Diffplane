@@ -90,7 +90,7 @@ class MlagBypass(PartialGenerator):
         if not has_overlay(device) or peer_name is None or bypass is None:
             return
         vlan, own = bypass
-        peer_loopback = loopback(related(self.storage, [peer_name])[peer_name], pip_loopback(device))
+        peer_loopback = loopback(related(self.storage, [peer_name], device)[peer_name], pip_loopback(device))
 
         with self.block("vlan", vlan):
             if (name := fabric_value(device, "bypass_vlan_name", None)) is not None:

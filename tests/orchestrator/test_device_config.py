@@ -203,7 +203,7 @@ def test_runner_patch_and_deploy_arguments(tmp_path, monkeypatch):
 
     assert first(once(r, "patch", "leaf1", ["Snmp", "Ntp"])) == "args=patch --no-color --no-progress -g Snmp,Ntp leaf1"
     assert once(r, "deploy", "leaf1") is None
-    assert (tmp_path / "args").read_text() == "deploy --no-ask-deploy --no-progress --no-label --no-color leaf1"
+    assert (tmp_path / "args").read_text() == "deploy --no-ask-deploy --no-progress --no-label --no-color --no-check-diff leaf1"
 
 
 def test_runner_rejects_bad_generator_names(tmp_path):
@@ -335,3 +335,90 @@ def test_each_run_takes_the_platforms_current_settings(tmp_path, monkeypatch):
             await annet.close()
 
     assert asyncio.run(scenario()) == ("rack-1\n", "rack-2\n")
+
+
+BATCH_WORKER = """
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    args = request["argv"]
+    reply = {"code": 0, "items": [], "errors": [], "covered": [], "passed": []}
+    for device in [a for a in args if a.startswith("leaf") or a in ("unknown", "genfail")]:
+        if device == "genfail":
+            reply["items"].append(["genfail", "Traceback\\n", True])
+        if device != "unknown":
+            reply["covered"].append(device)
+        if device == "leaf1":
+            reply["items"].append(["leaf1.patch", "interface LoopBack0\\n  description x\\n", False])
+    approved = request.get("approved")
+    if approved and approved["patch"] == "ok\\n":
+        reply["passed"].append(approved["device"])
+    sys.stdout.write(json.dumps(reply) + "\\n")
+    sys.stdout.flush()
+"""
+
+
+def batch_runner(tmp_path) -> AnnetRunner:
+    script = tmp_path / "batch_worker.py"
+    script.write_text(BATCH_WORKER)
+    return AnnetRunner(command=[sys.executable, str(script)], cwd=tmp_path)
+
+
+def test_patch_many_tells_an_unchanged_switch_from_one_annet_did_not_find(tmp_path):
+    """One Annet run for several switches: Annet gives nothing for a switch without changes and
+    nothing for an unknown name, so the worker names each switch it covered; one it did not cover
+    is an error, never "no changes"."""
+    assert once(batch_runner(tmp_path), "patch_many", ["leaf1", "leaf2"]) == {
+        "leaf1": "interface LoopBack0\n  description x\n", "leaf2": ""}
+    with pytest.raises(AnnetError, match="did not cover unknown"):
+        once(batch_runner(tmp_path), "patch_many", ["leaf1", "unknown"])
+    with pytest.raises(AnnetError, match="failed for genfail"):   # Annet labels a failure with the bare name
+        once(batch_runner(tmp_path), "patch_many", ["leaf1", "genfail"])
+
+
+def test_a_deploy_the_gate_did_not_let_through_is_changed(tmp_path):
+    from orchestrator.annet import CHANGED
+
+    async def deploy(approved):
+        annet = batch_runner(tmp_path)
+        try:
+            return await annet.deploy("leaf2", approved=approved, masks=("k",))
+        finally:
+            await annet.close()
+
+    assert asyncio.run(deploy("ok\n")) is None
+    with pytest.raises(AnnetError, match=CHANGED):
+        asyncio.run(deploy("something else\n"))
+
+
+def test_the_worker_sends_only_the_approved_patch(monkeypatch):
+    """The patch the deploy computed, masked as the API masks it, must be the approved one, or the
+    worker answers Annet's last question before deploying with "n"."""
+    from annet import api
+    from annet.adapters.netbox.v42.storage import NetboxV42Adapter
+
+    from orchestrator import annet_worker
+
+    for name in ("patch", "_diff_and_patch", "_format_patch_blocks"):
+        monkeypatch.setattr(api, name, getattr(api, name))   # the hooks Annet has; put back after
+    monkeypatch.setattr(api.Deployer, "ask_deploy", api.Deployer.ask_deploy)
+    monkeypatch.setattr(NetboxV42Adapter, "list_interfaces_by_devices", NetboxV42Adapter.list_interfaces_by_devices)
+    monkeypatch.setattr(api, "_diff_and_patch", lambda device, *a, **k: ("diff", device.patch))
+    monkeypatch.setattr(api, "_format_patch_blocks", lambda tree, hw, indent: tree)
+    run: dict = {}
+    annet_worker._hooks(run)
+    leaf = type("Device", (), {"fqdn": "leaf1", "hw": None})
+
+    def asked(patch: str, approved: str, sending=("leaf1",)) -> tuple[str, list]:
+        run.update(covered=[], passed=[], computed={}, refused=False,
+                   approved={"device": "leaf1", "patch": approved, "masks": ["s3cret"]})
+        leaf.patch = patch
+        api._diff_and_patch(leaf)
+        deployer = type("D", (), {"deploy_cmds": {type("X", (), {"fqdn": d})(): 1 for d in sending}})()
+        return api.Deployer.ask_deploy(deployer), run["passed"]
+
+    assert asked("snmp-agent community read s3cret\n", "snmp-agent community read ******\n") == ("y", ["leaf1"])
+    assert asked("snmp-agent community read s3cret\n\n", "snmp-agent community read ******\n")[0] == "y"
+    assert asked("snmp-agent community read other\n", "snmp-agent community read ******\n") == ("n", [])
+    assert run["refused"]
+    assert asked("x\n", "x\n", sending=("leaf1", "leaf2")) == ("n", [])

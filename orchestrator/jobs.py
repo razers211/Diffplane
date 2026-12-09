@@ -7,6 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from orchestrator import timing
 from orchestrator.annet import AnnetError, AnnetRunner
 from orchestrator.db import DiffSnapshot, Job, now
 from orchestrator.netbox import NetBoxClient
@@ -70,7 +71,7 @@ class DiffJobs:
             session.add(job)
             await session.commit()
             job_id = job.id
-        task = asyncio.create_task(self._run(job_id, targets, kind))
+        task = asyncio.create_task(self._run(job_id, targets, kind), context=timing.job_context())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return job_id
@@ -84,11 +85,20 @@ class DiffJobs:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     async def _run(self, job_id: int, devices: list[str], kind: str = "diff") -> None:
+        async def one(device: str) -> None:
+            await self._diff_one(job_id, device)
+            if kind == "drift" and self.importer is not None:
+                await self.importer.run(device)   # best effort; never raises
+
         try:
-            for device in devices:  # one at a time: each diff opens an SSH session
-                await self._diff_one(job_id, device)
-                if kind == "drift" and self.importer is not None:
-                    await self.importer.run(device)   # best effort; never raises
+            # Every switch at once, as many connecting as the runner allows (PARALLEL): one at a time,
+            # a diff of seven switches took two minutes. The drift imports then read the same fabric:
+            # identical reads share one call.
+            with timing.own_reads():
+                results = await asyncio.gather(*(one(d) for d in devices), return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
             status, error = "done", None
         except Exception as exc:  # never leave a job "running"
             log.exception("diff job %s failed", job_id)

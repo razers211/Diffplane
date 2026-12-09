@@ -229,3 +229,62 @@ def test_a_device_delete_waits_longer_than_other_calls():
 
     asyncio.run(scenario())
     assert seen == {"/api/dcim/devices/1/": 60.0, "/api/dcim/cables/2/": 5.0}
+
+
+def test_a_shared_read_made_while_a_write_runs_is_not_kept():
+    """Saves check against the shared reads: a read that started after a write
+    began, and answered before NetBox applied it, must not serve the old answer afterwards."""
+    sent, gate = [], asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        if request.method == "PATCH":
+            await gate.wait()   # the read below starts and ends while this write is under way
+        return httpx.Response(200, json={"results": [], "next": None})
+
+    async def scenario():
+        nb = NetBoxClient("http://netbox", "t", transport=httpx.MockTransport(handler))
+        timing.shared.set(True)
+        write = asyncio.ensure_future(nb.update("dcim/devices", 1, {}))
+        await asyncio.sleep(0.01)
+        await nb.find("dcim/devices")
+        gate.set()
+        await write
+        await nb.find("dcim/devices")   # read again, not the answer from before the write
+        await nb.aclose()
+
+    asyncio.run(scenario())
+    assert sent.count("GET") == 2
+
+
+def test_a_job_started_by_a_request_reads_netbox_itself():
+    async def job():
+        return timing.shared.get()
+
+    async def run():
+        timing.shared.set(True)
+        inside = await asyncio.create_task(job(), context=timing.job_context())
+        return inside, timing.shared.get()
+
+    assert asyncio.run(run()) == (False, True)
+
+
+def test_a_job_shares_identical_reads_of_its_own_and_reads_again_after_a_write():
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        return httpx.Response(200, json={"results": [], "next": None})
+
+    async def scenario():
+        nb = NetBoxClient("http://netbox", "t", transport=httpx.MockTransport(handler))
+        timing.shared.set(False)   # a job
+        with timing.own_reads():
+            await asyncio.gather(nb.find("dcim/devices"), nb.find("dcim/devices"))
+            await nb.update("dcim/devices", 1, {})
+            await nb.find("dcim/devices")
+        await nb.find("dcim/devices")   # outside the block: NetBox itself again
+        await nb.aclose()
+
+    asyncio.run(scenario())
+    assert sent == ["GET", "PATCH", "GET", "GET"]

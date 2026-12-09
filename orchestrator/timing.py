@@ -12,6 +12,7 @@ by a request (a diff or deploy job) inherits the context variable, so the reques
 tally when it ends: a closed one neither counts nor caches.
 """
 
+import contextvars
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -42,9 +43,32 @@ class Tally:
 current: ContextVar[Tally | None] = ContextVar("timing", default=None)
 
 # reads made here may come from the NetBox client's cache shared across requests (at most
-# SHARED_SECONDS old, emptied by any write the orchestrator makes). Set for GET requests and the
-# read-only background loops; never for writes or jobs, which always read NetBox itself.
+# SHARED_SECONDS old, emptied by any write the orchestrator makes). Set for every request but an
+# approval (saves check against it too) and the read-only background loops; never for jobs
+# (job_context), which always read NetBox itself.
 shared: ContextVar[bool] = ContextVar("shared_reads", default=False)
+
+
+def job_context() -> contextvars.Context:
+    """The context for a job a request starts (a diff, a deploy): the request's own, with shared
+    reads off, so a job always reads NetBox itself."""
+    context = contextvars.copy_context()
+    context.run(shared.set, False)
+    return context
+
+
+@contextmanager
+def own_reads():
+    """For a job: identical NetBox reads made at once inside the block share one call, emptied by any
+    write; always NetBox itself, never the shared copy. A prepare's imports at once each read the
+    same fabric, and NetBox's answers then passed the client's timeout."""
+    tally = Tally()
+    token = current.set(tally)
+    try:
+        yield
+    finally:
+        tally.open = False
+        current.reset(token)
 
 
 def request_reads() -> dict | None:
