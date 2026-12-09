@@ -32,7 +32,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from generators import naming
 from generators.switch_login import NAME
-from orchestrator.annet import AnnetError, AnnetRunner
+from orchestrator import timing
+from orchestrator.annet import CHANGED, AnnetError, AnnetRunner
 from orchestrator.auth import audit
 from orchestrator.db import DeployStep, DiffSnapshot, Job, JobLog, now
 from orchestrator.netbox import NetBoxClient
@@ -275,7 +276,7 @@ class DeployJobs:
         await self._drain()
 
     def _spawn(self, coro) -> None:
-        task = asyncio.create_task(coro)
+        task = asyncio.create_task(coro, context=timing.job_context())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -649,8 +650,7 @@ class DeployJobs:
         """At a window's start, before any switch changes: every patch must still be the approved one
         (else an approver is asked, `_differing`), and the pre-deploy checks have no error. Returns why not."""
         await self._log(job.id, None, "info", "checking every switch against the approved patches")
-        current = await asyncio.gather(*(self.annet.patch(s.device, generators) for s in steps))
-        current = {s.device: redact(patch) for s, patch in zip(steps, current)}
+        current = {d: redact(p) for d, p in (await self.annet.patch_many([s.device for s in steps], generators)).items()}
         differ = [s.device for s in steps if current[s.device] != (s.patch or "")]
         if differ and not ask:
             return f"the patch of {', '.join(differ)} is not the one approved"
@@ -772,13 +772,9 @@ class DeployJobs:
                 # One import per intent target: a pair's import reads both leaves.
                 found = await asyncio.gather(*(self.importer.store.target_of(s.device) for s in job.steps))
                 once = {target or step.device: step.device for step, (_, target, _) in zip(job.steps, found)}
-                await asyncio.gather(*(self._import(job_id, device) for device in once.values()))
-            results = await asyncio.gather(*(self._patch_one(job_id, step, generators) for step in job.steps),
-                                           return_exceptions=True)
-            for result in results:
-                if isinstance(result, BaseException):
-                    raise result
-            changed = sum(results)
+                with timing.own_reads():   # the imports read the same fabric: identical reads share one call
+                    await asyncio.gather(*(self._import(job_id, device) for device in once.values()))
+            changed = await self._patch_all(job_id, job.steps, generators)
             status = "diffed" if changed else "unchanged"
             if changed:
                 await self._check(job_id, job.site, [s.device for s in job.steps])
@@ -796,16 +792,21 @@ class DeployJobs:
         if report.error:
             await self._log(job_id, device, "warn", f"routing import skipped: {report.error}")
 
-    async def _patch_one(self, job_id: int, step: DeployStep, generators: list[str] | None) -> bool:
-        await self._log(job_id, step.device, "info", "computing the patch")
+    async def _patch_all(self, job_id: int, steps: list[DeployStep], generators: list[str] | None) -> int:
+        """Every switch's patch, in one Annet run (AnnetRunner.patch_many); returns how many change."""
+        for step in steps:
+            await self._log(job_id, step.device, "info", "computing the patch")
         try:
-            patch = redact(await self.annet.patch(step.device, generators))
+            patches = await self.annet.patch_many([s.device for s in steps], generators)
         except AnnetError as exc:
-            await self._set_step(step.id, status="failed", error=redact(str(exc)), finished_at=now())
-            raise DeployError(f"{step.device}: cannot compute the patch") from exc
-        await self._set_step(step.id, status="diffed" if patch else "unchanged", patch=patch)
-        await self._log(job_id, step.device, "info", patch_note(patch))
-        return bool(patch)
+            for step in steps:
+                await self._set_step(step.id, status="failed", error=redact(str(exc)), finished_at=now())
+            raise DeployError(f"cannot compute the patches: {redact(str(exc)).partition(chr(10))[0]}") from exc
+        for step in steps:
+            patch = redact(patches[step.device])
+            await self._set_step(step.id, status="diffed" if patch else "unchanged", patch=patch)
+            await self._log(job_id, step.device, "info", patch_note(patch))
+        return sum(bool(redact(p)) for p in patches.values())
 
     async def _rollout(self, job_id: int) -> None:
         try:
@@ -888,19 +889,27 @@ class DeployJobs:
             await self._log(job_id, None, "warn", f"intent snapshot failed: {redact(str(exc))}")
 
     async def _deploy_one(self, job_id: int, step: DeployStep, generators: list[str] | None) -> None:
+        """The run that deploys computes the patch from the running config and sends it only if it
+        is the approved one (AnnetRunner.deploy `approved`), so no separate recheck run."""
         device = step.device
         await self._set_step(step.id, status="deploying", started_at=now())
-        current = redact(await self.annet.patch(device, generators))
-        if current != step.patch:
-            raise DeployError("the patch changed since it was approved; request a new deploy")
+        login = touches_login(step.patch)
+        if login:   # its deploy leaves the login generator out, so its patch is not the approved one
+            if redact(await self.annet.patch(device, generators)) != step.patch:
+                raise DeployError(CHANGED)
         links_before = await self.verifier.links_up(device)
-        await self._log(job_id, device, "info", f"deploying ({len(current.splitlines())} lines)")
+        await self._log(job_id, device, "info", f"deploying ({len(step.patch.splitlines())} lines)")
         if needs_weak_algorithms(step.patch):
             await self._weak_algorithms(job_id, device)
-        if touches_login(step.patch):
-            await self._deploy_login(job_id, device, generators)
-        else:
-            await self.annet.deploy(device, generators)
+        try:
+            if login:
+                await self._deploy_login(job_id, device, generators)
+            else:
+                await self.annet.deploy(device, generators, approved=step.patch, masks=tuple(EXTRA))
+        except AnnetError as exc:
+            if str(exc) == CHANGED:   # nothing was sent
+                raise DeployError(CHANGED) from exc
+            raise
         deployed_at = time.time()
         await self._set_step(step.id, status="verifying")
         await self._log(job_id, device, "info", "deployed; verifying (diff, collector, links)")

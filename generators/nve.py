@@ -52,7 +52,7 @@ class Nve(PartialGenerator):
             yield "source", str(vtep.ip)
             if peer_name is not None:   # M-LAG pair only
                 own = loopback(device, pip_loopback(device))
-                peer = loopback(related(self.storage, [peer_name])[peer_name], pip_loopback(device))
+                peer = loopback(related(self.storage, [peer_name], device)[peer_name], pip_loopback(device))
                 yield "pip-source", str(own.ip), "peer", str(peer.ip), "bypass"
                 yield "mac-address", device_value(device, "nve_mac", nve_mac(vtep.ip))
 

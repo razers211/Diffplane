@@ -205,7 +205,9 @@ async def request_timing(request: Request, call_next):
         return await call_next(request)
     tally = timing.Tally()
     token = timing.current.set(tally)
-    shared = timing.shared.set(request.method == "GET")
+    # Saves too: a routing save took seconds, nearly all of it checks reading NetBox again.
+    # Approvals, the gate before a switch changes, still read NetBox itself.
+    shared = timing.shared.set(not request.url.path.endswith("/approve"))
     start = time.perf_counter()
     try:
         response = await call_next(request)

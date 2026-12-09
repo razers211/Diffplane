@@ -114,7 +114,7 @@ between VPN instances, ...), and the job waits for an approver.
 
 Approved, it rolls out in **waves**: switches deployed at once, never both switches of an M-LAG
 pair, at most half of a fabric's active switches and half its spines. Each switch's patch is
-recomputed right before it is sent and must equal the approved one. After each switch:
+recomputed from its running config by the run that sends it and must equal the approved one. After each switch:
 empty diff, a fresh collector poll, no fabric link that was up is down; then `save` and a config
 backup. A failure starts no new wave and the job fails naming the switch.
 

@@ -169,15 +169,15 @@ class NetBoxClient:
         if method != "GET":
             self._writes += 1
             self._shared.clear()   # the platform is NetBox's only writer: nothing else goes stale
+            try:
+                return await self._write(method, path, **kwargs)
+            finally:   # a read made while the write ran may hold the old answer: drop it too
+                self._writes += 1
+                self._shared.clear()
         reads = request_reads()
         if reads is None:
-            if method == "GET" and timing.shared.get():
+            if timing.shared.get():
                 return await self._shared_read(path, copied, **kwargs)
-            return await self._send(method, path, **kwargs)
-        if method != "GET":
-            writes = reads.get(WRITES, 0) + 1
-            reads.clear()   # anything read before may have changed
-            reads[WRITES] = writes
             return await self._send(method, path, **kwargs)
         key = (path, json.dumps(kwargs.get("params"), sort_keys=True, default=str))
         pending = reads.get(key)
@@ -194,6 +194,21 @@ class NetBoxClient:
                 if reads.get(key) is pending and (failed or reads.get(WRITES, 0) != writes):
                     del reads[key]   # failed, or a write landed meanwhile: do not keep it
         return copy.deepcopy(await pending) if copied else await pending   # callers may change what they get
+
+    async def _write(self, method: str, path: str, **kwargs):
+        reads = request_reads()
+
+        def forget():   # anything read before, or while the write ran, may have changed
+            if reads is not None:
+                writes = reads.get(WRITES, 0) + 1
+                reads.clear()
+                reads[WRITES] = writes
+
+        forget()
+        try:
+            return await self._send(method, path, **kwargs)
+        finally:
+            forget()
 
     async def _shared_read(self, path: str, copied: bool = True, **kwargs):
         """A GET shared across requests and loops for SHARED_SECONDS (identical reads in flight

@@ -61,6 +61,8 @@ async def run() -> None:
     from orchestrator.prometheus import PrometheusClient
 
     settings = Settings.from_env()
+    from orchestrator import timing
+    timing.shared.set(True)   # reads only: one context load asked NetBox for the device list about 20 times
     nb = NetBoxClient(settings.netbox_url, settings.netbox_token, settings.netbox_timeout)
     prometheus = PrometheusClient(settings.prometheus_url)
     clickhouse = ClickHouse(os.environ.get("CLICKHOUSE_URL", "http://clickhouse:8123"),

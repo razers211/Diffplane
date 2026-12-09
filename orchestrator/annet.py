@@ -47,6 +47,9 @@ class AnnetError(Exception):
     pass
 
 
+CHANGED = "the patch changed since it was approved; request a new deploy"
+
+
 class AnnetRunner:
     def __init__(
         self, command: list[str] | None = None, cwd: Path | None = None, timeout: float = 120.0,
@@ -100,16 +103,45 @@ class AnnetRunner:
         output = await self._labelled("patch", device, ".patch", "--no-progress", *_gens(generators))
         return output.strip("\n") + "\n" if output.strip() else ""
 
-    async def deploy(self, device: str, generators: list[str] | None = None, excluded: str | None = None) -> None:
+    async def patch_many(self, devices: list[str], generators: list[str] | None = None) -> dict[str, str]:
+        """`annet patch` for several switches in one run: each run reads NetBox for seconds whatever
+        its size. Raises if the run failed for any of them; a switch the run did not cover (not
+        found) is an error, never "no changes"."""
+        if not devices:
+            return {}
+        await asyncio.gather(*(self._connecting(d) for d in devices))   # each host key pinned (as for one switch)
+        names = ", ".join(devices)
+        reply = await self._run("patch", "--no-color", "--no-progress", *_gens(generators), *devices)
+        _raise_on_annet_errors("patch", names, reply)
+        patches = {d: "" for d in devices}
+        for label, body, failed in reply["items"]:
+            device = label.removesuffix(".patch")
+            if failed or device not in patches or label == device:   # Annet labels a failure with the bare name
+                raise AnnetError(f"annet patch failed for {label}:\n{body.strip()[-2000:]}")
+            patches[device] += body
+        if missing := [d for d in devices if d not in reply.get("covered", [])]:
+            raise AnnetError(f"annet patch did not cover {', '.join(missing)} (not found in NetBox?)")
+        return {d: (p.strip("\n") + "\n" if p.strip() else "") for d, p in patches.items()}
+
+    async def deploy(self, device: str, generators: list[str] | None = None, excluded: str | None = None,
+                     approved: str | None = None, masks: tuple[str, ...] = ()) -> None:
         """`annet deploy` without its interactive confirmation: the approval happened in the GUI.
-        Annet checks the diff is empty afterwards; anything left is a failure."""
+        `approved`: the approved (masked) patch; the run computes the patch it sends from the running
+        config, masks it as the API does (the environment's secrets and `masks`), and sends nothing
+        unless it is that one (orchestrator/annet_worker.py). Annet's own diff after the commit is
+        left out: the verifier diffs the switch anyway (`--no-check-diff`)."""
         await self._connecting(device)
         started = time.time()
+        extra = {"approved": {"device": device, "patch": approved, "masks": list(masks)}} if approved is not None else {}
         try:
             reply = await self._run(
-                "deploy", "--no-ask-deploy", "--no-progress", "--no-label", "--no-color", *_gens(generators),
-                *(["-G", excluded] if excluded else []), device, timeout=self.deploy_timeout,
+                "deploy", "--no-ask-deploy", "--no-progress", "--no-label", "--no-color", "--no-check-diff",
+                *_gens(generators), *(["-G", excluded] if excluded else []), device,
+                timeout=self.deploy_timeout, extra=extra,
             )
+            # Refused, or no patch at all (the gate is asked only when there is one): nothing was sent.
+            if approved is not None and device not in reply.get("passed", []):
+                raise AnnetError(CHANGED)
             _raise_on_annet_errors("deploy", device, reply)
         except AnnetError as exc:
             # The device's error alone does not say which command it rejected.
@@ -155,12 +187,12 @@ class AnnetRunner:
                 raise AnnetError(f"annet {command} failed for {label}:\n{body.strip()[-2000:]}")
         return "".join(body for _, body, _ in reply["items"])
 
-    async def _run(self, *args: str, timeout: float | None = None) -> dict:
+    async def _run(self, *args: str, timeout: float | None = None, extra: dict | None = None) -> dict:
         if args[0] not in CONNECTING:
             return await self._call(list(args), timeout)
         for attempt in range(DIAL_RETRIES + 1):
             async with self._gnetcli:
-                reply = await self._call(list(args), timeout)
+                reply = await self._call(list(args), timeout, extra)
             if attempt == DIAL_RETRIES or not _dial_failed(reply):
                 return reply
             # A CE6866 refused new SSH connections for some seconds right after the commit that completed
@@ -170,13 +202,13 @@ class AnnetRunner:
             await asyncio.sleep(DIAL_RETRY_SECONDS)
         return reply
 
-    async def _call(self, argv: list[str], timeout: float | None) -> dict:
+    async def _call(self, argv: list[str], timeout: float | None, extra: dict | None = None) -> dict:
         """One command on a free worker: {"code", "items": [[label, text, failed]], "errors"}."""
         async with self._workers:
             worker = await self._take()
             # Exact host filter: "leaf1" must not also match "leaf10". The environment goes with
             # each run, so a setting changed in the platform applies to the next one.
-            request = {"argv": argv, "env": {**os.environ, "NETBOX_EXACT_HOST_FILTER": "true"}}
+            request = {"argv": argv, "env": {**os.environ, "NETBOX_EXACT_HOST_FILTER": "true"}, **(extra or {})}
             try:
                 with measure(f"annet-{argv[0]}"):
                     worker.process.stdin.write(json.dumps(request).encode() + b"\n")
