@@ -180,3 +180,44 @@ class PrometheusClient:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+
+class CollectorFirst:
+    """device_state read from the collector's own /metrics, so a deploy's verification sees a poll as soon
+    as it ends instead of after Prometheus' next scrape (up to 5 s later); Prometheus when the collector
+    cannot be read. Everything else goes to Prometheus."""
+
+    def __init__(self, url: str, prometheus: PrometheusClient, timeout: float = 3.0,
+                 transport: httpx.AsyncBaseTransport | None = None):
+        self._http = httpx.AsyncClient(timeout=timeout, transport=transport)
+        self.url, self.prometheus = url, prometheus
+
+    NAMES = ("fabric_collector_last_success_timestamp_seconds{", "fabric_collector_device_up{",
+             "fabric_interface_oper_up{")
+
+    def __getattr__(self, name):
+        return getattr(self.prometheus, name)
+
+    async def device_state(self, device: str) -> tuple[float | None, bool, dict[str, bool]]:
+        from prometheus_client.parser import text_string_to_metric_families
+        try:
+            response = await self._http.get(self.url)
+            response.raise_for_status()
+            # The whole page (hundreds of KB on a few switches) takes 0.2 s to parse: only this switch's lines.
+            mine = f'device="{device}"'
+            lines = [line for line in response.text.splitlines() if line.startswith(self.NAMES) and mine in line]
+            families = list(text_string_to_metric_families("\n".join(lines) + "\n"))
+        except (httpx.HTTPError, ValueError):
+            return await self.prometheus.device_state(device)
+        last, up, oper = None, False, {}
+        for family in families:
+            for sample in family.samples:
+                if sample.labels.get("device") != device:
+                    continue
+                if sample.name == "fabric_collector_last_success_timestamp_seconds":
+                    last = sample.value
+                elif sample.name == "fabric_collector_device_up":
+                    up = sample.value == 1
+                elif sample.name == "fabric_interface_oper_up":
+                    oper[sample.labels["interface"]] = sample.value == 1
+        return last, up, oper

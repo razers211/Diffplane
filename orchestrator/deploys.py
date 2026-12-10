@@ -109,8 +109,8 @@ def _slug(value) -> str | None:
 
 def rollout_waves(names: list[str], devices: list[dict]) -> list[list[str]]:
     """The switches of a rollout in waves deployed at once: never both switches of an
-    M-LAG pair in one wave, at most half of a fabric's active switches and half its spines (at least one
-    each); each switch goes into the first wave that takes it, in the job's order. `devices`: the active ones."""
+    M-LAG pair in one wave, at most half of a fabric's active switches, rounded up, and half its spines
+    (at least one); each switch goes into the first wave that takes it, in the job's order. `devices`: the active ones."""
     by_name = {d["name"]: d for d in devices}
     names_by_id = {d["id"]: d["name"] for d in devices}
 
@@ -131,7 +131,7 @@ def rollout_waves(names: list[str], devices: list[dict]) -> list[list[str]]:
         fabric = site(name)
         for wave in waves:
             here = [w for w in wave if site(w) == fabric]
-            if (peer(name) not in wave and len(here) < max(1, size[fabric] // 2)
+            if (peer(name) not in wave and len(here) < (size[fabric] + 1) // 2
                     and not (spine(name) and sum(map(spine, here)) >= max(1, spines[fabric] // 2))):
                 wave.append(name)
                 break
@@ -152,7 +152,7 @@ class VerificationFailed(Exception):
 class VerifySettings:
     # The collector polls every 5 s (counters) and 25 s (state); wait for a poll after the deploy.
     collector_timeout: float = 150.0
-    poll_interval: float = 5.0
+    poll_interval: float = 1.0   # the collector's own /metrics: a cheap local read
 
 
 def is_arista(device: dict | None) -> bool:

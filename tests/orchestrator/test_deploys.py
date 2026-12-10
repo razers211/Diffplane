@@ -252,7 +252,7 @@ def test_waves_keep_pairs_apart_and_take_half_the_fabric():
                 "custom_fields": {"mlag_peer": {"id": ids[peer[n]]} if n in peer else None}} for n in names]
 
     assert rollout_waves(names, devices) == [
-        ["gw-spine1", "rack1-leaf1", "rack2-leaf1"], ["gw-spine2", "rack1-leaf2", "rack2-leaf2"], ["sw-oob1"]]
+        ["gw-spine1", "rack1-leaf1", "rack2-leaf1", "sw-oob1"], ["gw-spine2", "rack1-leaf2", "rack2-leaf2"]]
     # two single spines never go together, whatever room the wave has
     singles = [dict(d, custom_fields={}) for d in devices]
     assert not any({"gw-spine1", "gw-spine2"} <= set(w) for w in rollout_waves(names, singles))
@@ -661,3 +661,31 @@ def test_checks_that_cannot_run_block_approval(database_url):
 def test_no_fabric_receives_deploys_until_one_is_allowed(monkeypatch):
     monkeypatch.delenv("DEPLOY_ALLOWED_SITES", raising=False)
     assert deploys.allowed_sites() == set()
+
+
+def test_verification_reads_the_collector_and_falls_back_to_prometheus():
+    import httpx
+    from orchestrator.prometheus import CollectorFirst
+
+    text = ('# TYPE fabric_collector_device_up gauge\nfabric_collector_device_up{device="a"} 1.0\n'
+            'fabric_collector_device_up{device="b"} 0.0\n'
+            '# TYPE fabric_collector_last_success_timestamp_seconds gauge\n'
+            'fabric_collector_last_success_timestamp_seconds{device="a"} 1234.5\n'
+            '# TYPE fabric_interface_oper_up gauge\n'
+            'fabric_interface_oper_up{device="a",interface="100GE1/0/1"} 1.0\n'
+            'fabric_interface_oper_up{device="b",interface="100GE1/0/1"} 0.0\n')
+
+    class Fallback:
+        async def device_state(self, device):
+            return 1.0, True, {"from": True}
+
+        async def query(self, expr):
+            return "prometheus"
+
+    up = CollectorFirst("http://collector/metrics", Fallback(),
+                        transport=httpx.MockTransport(lambda r: httpx.Response(200, text=text)))
+    down = CollectorFirst("http://collector/metrics", Fallback(),
+                          transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    assert asyncio.run(up.device_state("a")) == (1234.5, True, {"100GE1/0/1": True})
+    assert asyncio.run(down.device_state("a")) == (1.0, True, {"from": True})
+    assert asyncio.run(up.query("x")) == "prometheus"

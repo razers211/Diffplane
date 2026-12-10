@@ -25,7 +25,7 @@ from orchestrator.auth import Accounts, Throttle
 from orchestrator.config import Settings
 from orchestrator.migrate import upgrade
 from orchestrator.netbox import NetBoxClient, NetBoxError
-from orchestrator.prometheus import PrometheusClient
+from orchestrator.prometheus import CollectorFirst, PrometheusClient
 from orchestrator import intent_store, switch_inventory, timing
 from orchestrator.deps import COLLECTED_MAX_AGE, _drift_report, _intent_unfrozen
 
@@ -87,7 +87,10 @@ async def lifespan(app: FastAPI):
                   file=sys.stderr, flush=True)
         if problem := await alerting.apply(app.state.settings.env):   # Alertmanager's receiver from the settings
             print(f"alerts: {problem}", file=sys.stderr, flush=True)
-        verifier = deploys.Verifier(app.state.annet, app.state.prometheus, app.state.netbox)
+        # A deploy's checks read the collector itself (no scrape delay), Prometheus as the fallback.
+        state = app.state.prometheus and CollectorFirst(
+            os.environ.get("COLLECTOR_METRICS_URL", "http://collector:9108/metrics"), app.state.prometheus)
+        verifier = deploys.Verifier(app.state.annet, state, app.state.netbox)
         app.state.deploys = deploys.DeployJobs(sessions, app.state.annet, app.state.netbox, verifier)
         app.state.importer = routing_import.RoutingImporter(app.state.netbox, app.state.annet, sessions)
         app.state.jobs.importer = app.state.deploys.importer = app.state.importer
