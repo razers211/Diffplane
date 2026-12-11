@@ -4,6 +4,7 @@
 import json
 
 from flows.store import ClickHouse, replicated
+from syslogs.humanize import humanize
 
 TABLE = """CREATE TABLE IF NOT EXISTS syslog (
     time DateTime64(3), site LowCardinality(String), device LowCardinality(String), address IPv4,
@@ -40,4 +41,5 @@ async def messages(clickhouse: ClickHouse, device: str | None, severity: int = 7
         **({"site": site} if site else {"device": device}), severity=severity, hours=hours, text=text)
     for row in rows:
         row["severity_name"] = SEVERITIES[int(row["severity"])]
+        row.update(humanize(row["tag"], row["message"]))
     return rows

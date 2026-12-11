@@ -1,6 +1,7 @@
 """One syslog datagram as the switches send it: RFC 3164 or 5424 framing, `<PRI>` first.
 
-VRP's own message text starts with its module and severity (`%%01IFNET/4/LINK_STATE(l):...`);
+VRP's own message text starts with its module and severity (`%%01IFNET/4/LINK_STATE(l):...`, alarms
+`%%01IFNET/2/linkDown_clear(l):...`);
 that tag is kept apart for the Logs tab. The switch's own timestamp is not trusted (time zones,
 clock drift): the receive time is stored.
 """
@@ -12,7 +13,7 @@ PRI = re.compile(rb"^<(\d{1,3})>")
 RFC5424 = re.compile(r"^1 \S+ (?P<host>\S+) \S+ \S+ \S+ (?:-|(?:\[.*?\])+) ?(?P<msg>.*)$", re.S)
 # RFC 3164 and VRP: "Mmm dd [yyyy ]hh:mm:ss host message".
 RFC3164 = re.compile(r"^[A-Z][a-z]{2} +\d{1,2} (?:\d{4} )?\d{2}:\d{2}:\d{2}(?:\.\d+)?(?: [+-]\d{2}:\d{2})? (?P<host>\S+) (?P<msg>.*)$", re.S)
-VRP_TAG = re.compile(r"^%%\d*(?P<tag>[A-Z0-9_-]+/\d/[A-Z0-9_]+)(?:\([a-z]+\))?(?:\[\d+\])?:\s*(?P<msg>.*)$", re.S)
+VRP_TAG = re.compile(r"^%%\d*(?P<tag>[A-Z0-9_-]+/\d/[A-Za-z0-9_]+)(?:\([a-z]+\))?(?:\[\d+\])?:\s*(?P<msg>.*)$", re.S)
 MAX_TEXT = 4096
 
 

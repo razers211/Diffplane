@@ -221,7 +221,7 @@ function Board({ site }: { site: string }) {
                 <span className="faint num">{time(l.time)}</span>
                 <a className="mono" href={href.switchPage(l.device ?? "", "logs")}>{l.device}</a>
                 <span className={`sev ${l.severity <= 3 ? "e" : "w"}`} title={l.severity_name}>{l.severity <= 3 ? "ERR" : "WRN"}</span>
-                <span className="msg" title={`${l.tag} ${l.message}`}><b>{l.tag.split("/")[0]}</b> {l.message}</span>
+                <span className="msg" title={`${l.tag} ${l.message}`}><b>{l.module}</b> {l.summary}</span>
               </div>
             ))}
           </div>

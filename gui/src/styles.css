@@ -1593,3 +1593,12 @@ section.approval > header { border-bottom-color: var(--accent); }
 .import-report .pad { padding: 4px 16px 12px; }
 .import-report .pad ul { margin: 4px 0 10px; }
 
+
+/* Logs tab: one plain sentence per message, opened for its values and the raw text */
+.log-line > summary { cursor: pointer; }
+.log-line > summary .pill { margin-right: 6px; }
+.log-line dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 16px; margin: 8px 0 4px; }
+.log-line dl > div { min-width: 0; }
+.log-line dt { font-size: 11px; color: var(--muted); }
+.log-line dd { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.log-line p { margin: 4px 0 0; overflow-wrap: anywhere; }

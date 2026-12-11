@@ -953,8 +953,12 @@ export interface LogMessage {
   severity_name: string;
   facility: number;
   tag: string;           // VRP's module/severity/brief, e.g. IFNET/4/LINK_STATE
-  message: string;
+  message: string;       // as the switch sent it
   device?: string;       // the sending switch
+  module: string;        // in plain words (Interfaces, Spanning tree, ...) or VRP's own name
+  summary: string;       // what happened, in plain words
+  details: [string, string][];   // the message's values, internal indexes left out
+  state: "raised" | "cleared" | "";   // an alarm starting or ending
 }
 export const fetchDeviceLogs = (name: string, filters: { severity?: number; text?: string; hours?: number }) => {
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));

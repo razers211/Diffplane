@@ -36,7 +36,7 @@ export function Logs({ name }: { name: string }) {
             </select>
           </label>
           <label>Text
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="e.g. 10GE1/0/10 or IFNET" spellCheck={false} />
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="e.g. 10GE1/0/10 or linkDown" spellCheck={false} />
           </label>
           <button type="submit">Search</button>
           <button type="button" onClick={logs.reload}>Refresh</button>
@@ -48,14 +48,24 @@ export function Logs({ name }: { name: string }) {
         {logs.data && logs.data.length > 0 && (
           <div className="tablewrap">
             <table className="devices">
-              <thead><tr><th>Time</th><th>Severity</th><th>Module</th><th>Message</th></tr></thead>
+              <thead><tr><th>Time</th><th>Severity</th><th>Area</th><th>What happened</th></tr></thead>
               <tbody>
                 {logs.data.map((m, i) => (
                   <tr key={`${m.time}-${i}`}>
                     <td className="mono small">{m.time}</td>
                     <td><span className={severityTone(m.severity)}>{m.severity_name}</span></td>
-                    <td className="mono small">{m.tag}</td>
-                    <td className="mono small">{m.message}</td>
+                    <td className="small" title={m.tag}>{m.module}</td>
+                    <td>
+                      <details className="log-line">
+                        <summary>
+                          {m.state && <span className={m.state === "cleared" ? "pill good" : "pill"}>{m.state === "cleared" ? "alarm cleared" : "alarm"}</span>} {m.summary}
+                        </summary>
+                        {m.details.length > 0 && (
+                          <dl>{m.details.map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="mono">{v}</dd></div>)}</dl>
+                        )}
+                        <p className="mono small faint">{m.tag} {m.message}</p>
+                      </details>
+                    </td>
                   </tr>
                 ))}
               </tbody>
