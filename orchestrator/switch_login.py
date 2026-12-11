@@ -1,4 +1,5 @@
-"""People's logins to switches over RADIUS.
+"""People's logins to switches over RADIUS (Huawei: a domain of its own; Arista: local accounts first,
+then RADIUS, `generators/switch_login.py`).
 
 The intent is `fabric.switch_login` in the fabric context, off by default; the shared key is
 write-only and kept in the platform database (table `settings`, key `radius-key:<site>`), masked
@@ -166,8 +167,7 @@ def _checked(domain: str, servers: list[str], key: str | None) -> None:
 async def set_login(nb: NetBoxClient, sessions, site: str, enabled: bool, domain: str, servers: list[str],
                     key: str | None, user: str) -> dict:
     context, login = await _context(nb, site)
-    if enabled:
-        await refuse_on_arista(nb, site, "switch login")
+    if enabled:   # on Arista the domain is kept but unused: EOS has no login domains
         _checked(domain, servers, key)
         if login.get("enabled") and domain != login["domain"]:
             raise SegmentError("the domain changes only with switch login off and deployed")

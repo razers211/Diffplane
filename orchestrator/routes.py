@@ -55,7 +55,7 @@ DISPLAY = re.compile(r"display bgp( vpnv[46] vpn-instance [A-Za-z0-9_.-]+| ipv6)
                      r"( peer (\d+\.\d+\.\d+\.\d+|[0-9A-F:]+) (advertised-routes|accepted-routes))?)$")
 MAX_COMMANDS = 8   # per execute-command (huawei-cli)
 # The only show commands sent to an Arista switch: built here from checked values.
-EOS_SHOW = re.compile(r"show (snmp user|mac address-table|vxlan address-table|ipv6 neighbors vrf all|ip (arp vrf all|ospf interface|route vrf all|bgp (summary )?vrf [A-Za-z0-9_.-]+"
+EOS_SHOW = re.compile(r"show (version|snmp user|mac address-table|vxlan address-table|ipv6 neighbors vrf all|ip (arp vrf all|ospf interface|route vrf all|bgp (summary )?vrf [A-Za-z0-9_.-]+"
                       r"|bgp neighbors \d+\.\d+\.\d+\.\d+ (advertised-routes|routes) vrf [A-Za-z0-9_.-]+))$")
 MODULE_PARAM = re.compile(r"[?&]module=([^&]+)")   # a capability's YANG module (RFC 6020 hello)
 VPN = re.compile(r"[A-Za-z0-9_.-]{1,31}\Z")

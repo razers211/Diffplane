@@ -19,6 +19,10 @@ EXTRA: set[str] = set()   # secrets kept in the platform database, not the envir
 VRP_CIPHER = re.compile(r"(%[@^+$]%[#$]).+?\1")   # the rule; _mask_cipher applies it in one pass
 
 
+# EOS's reversible "type 7" cipher text (a RADIUS key, an OSPF key, a BGP password): `<keyword> 7 <cipher>`.
+EOS_CIPHER = re.compile(r"\b((?:key|password|secret|md5|sha1|sha256|sha384|sha512) 7 )\S+")
+
+
 def _mask_cipher(text: str) -> str:
     """VRP_CIPHER.sub(MASK, text) in linear time: each delimiter is closed by the nearest same one
     at least one character later on its line (the regex backtracks quadratically on a hostile line)."""
@@ -46,7 +50,7 @@ def _mask_cipher(text: str) -> str:
 
 
 def redact(text: str) -> str:
-    text = _mask_cipher(text)
+    text = EOS_CIPHER.sub(r"\g<1>" + MASK, _mask_cipher(text))
     for name in SECRET_ENV:
         if value := os.environ.get(name):
             text = text.replace(value, MASK)

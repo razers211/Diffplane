@@ -5,11 +5,11 @@ import { useFetch } from "./useFetch";
 
 // Switch login: people log in as name@domain over RADIUS. Off by default.
 // The platform's own accounts stay in the default domain; each switch tests the change under a
-// trial commit. The shared key is write-only.
+// trial commit. The shared key is write-only. Arista has no domains: local accounts first, then RADIUS.
 
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\d+: /, "");
 
-export function FabricSwitchLogin({ site, onSaved }: { site: string; onSaved: (text: string) => void }) {
+export function FabricSwitchLogin({ site, onSaved, arista = false }: { site: string; onSaved: (text: string) => void; arista?: boolean }) {
   const canOperate = useCan("operator");
   const login = useFetch(() => fetchSwitchLogin(site), [site]);
   const [servers, setServers] = useState<string | null>(null);
@@ -59,12 +59,13 @@ export function FabricSwitchLogin({ site, onSaved }: { site: string; onSaved: (t
 
   return (
     <>
-      <p>{l.enabled
-        ? <>On: people log in as <code>name@{l.domain}</code>, checked by {l.servers.join(" and ")}.</>
-        : "Off: people log in with accounts stored on each switch."}</p>
+      <p>{!l.enabled ? "Off: people log in with accounts stored on each switch."
+        : arista ? <>On: people log in with their own name, checked by {l.servers.join(" and ")}. A name the switch has as a local account stays local.</>
+        : <>On: people log in as <code>name@{l.domain}</code>, checked by {l.servers.join(" and ")}.</>}</p>
       <p className="muted">
-        The RADIUS answer sets what someone may do (Huawei-Exec-Privilege); with none they can only look. The platform's own
+        The RADIUS answer sets what someone may do ({arista ? <code>Cisco-AVPair = "shell:priv-lvl=15"</code> : "Huawei-Exec-Privilege"}); with none they can only look. The platform's own
         accounts are not affected. Each switch tests the change and takes it back by itself if the platform cannot log in again.
+        {arista && " Arista switches send no Message-Authenticator: the RADIUS server must accept requests without it from them."}
       </p>
       {canOperate && (
         <div className="form-row">
@@ -82,6 +83,7 @@ export function FabricSwitchLogin({ site, onSaved }: { site: string; onSaved: (t
           {l.enabled && <button type="button" disabled={busy} onClick={() => save(false)}>Turn off</button>}
         </div>
       )}
+      {arista ? <p className="muted">Local accounts made from here are not built for Arista yet.</p> : <>
       <h3>Local accounts</h3>
       <p className="muted">
         For when RADIUS cannot be reached. Accounts made here go on every active switch; the person changes the password at first
@@ -116,6 +118,7 @@ export function FabricSwitchLogin({ site, onSaved }: { site: string; onSaved: (t
             onClick={() => account(() => addSwitchAccount(site, name, level, password), `${name} added`)}>Add account</button>
         </div>
       )}
+      </>}
       {error && <p className="error">{error}</p>}
     </>
   );

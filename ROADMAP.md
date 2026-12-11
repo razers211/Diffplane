@@ -222,8 +222,7 @@ diff). Until then the API refuses the feature on an Arista fabric. Order, day-to
 single trunks and port settings; firewall and ISP services, routing intent and the route view;
 IPv6 segments; DHCP relay; SNMPv3; OSPF authentication; port protection; path trace and
 reachability; QoS; flow export as sFlow (GoFlow2 already decodes it); switch login over RADIUS
-(EOS has no login domains: `aaa authentication login default group radius local`, the platform's
-own accounts working through the local fallback, under a self-reverting commit timer); software
+(EOS has no login domains: local accounts first, then RADIUS, under a self-reverting commit timer); software
 upgrades; DC links; import of an existing fabric; switch detection; ZTP; microsegmentation (EOS's
 segment security depends on the hardware: researched first). Fans, power, temperatures and optics
 need a hardware Arista switch.
@@ -354,6 +353,25 @@ vendors. On vEOS-lab, pings between the two hosts were sampled on the MLAG Port-
 ICMP from segment db to segment web scaled by the rate, and shown by the flows API; turning it off
 left nothing behind. vEOS-lab samples few packets (none at all on some switches), so sampling under
 load is unverified.
+
+Switch login over RADIUS is done. EOS has no login domains, so an Arista fabric gets
+`radius-server host <server> vrf <management VRF> key <key>` per server, `ip radius vrf <management VRF>
+source-interface Management1` and `aaa authentication login default local group radius`, with
+authorization exec the same and accounting exec `start-stop group radius`. Local comes first because
+with `group radius local` EOS uses its local accounts only when no server answers: a server's reject
+is final, so the platform's own accounts would be locked out (seen on vEOS-lab). A name the switch has
+locally is checked locally and never sent to RADIUS; others go to the servers, and the privilege comes
+from `Cisco-AVPair = "shell:priv-lvl=<n>"`, else 1. EOS stores the key as `key 7 <cipher>`, a new
+cipher at every write, so a server is compared by address and VRF (rulebook) and type 7 cipher text
+is masked everywhere the API answers. The deploy has no `commit trial` on EOS: the patch goes into a
+configuration session committed with `commit timer`, the platform logs in again over SSH and gNMI,
+then confirms with `configure session <name> commit`, or rolls it back with `... abort`. EOS refuses a
+committed session's name again ("already completed"), so each trial has its own. vEOS-lab sends no
+Message-Authenticator: FreeRADIUS 3.2 drops its requests unless the client is allowed without one.
+Turned on and off on every lab switch, each verified with an empty diff: a RADIUS user logged in at
+privilege 15 or 1 by its attribute, a wrong password was refused, the platform's account was unaffected,
+and an aborted timed commit left nothing behind. Local accounts made from the GUI are not built for
+Arista.
 
 ## Ideas
 

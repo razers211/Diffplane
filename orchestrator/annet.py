@@ -159,15 +159,21 @@ class AnnetRunner:
             with measure("switch-cli"):
                 return await switch_cli.run(device, ip, steps, vendor=vendor)
 
-    async def trial(self, device: str, ip: str, patch: str, check, hide: tuple[str, ...]) -> None:
-        """The patch under `commit trial`: reverts by itself unless `check` finds both logins work.
-        The whole session holds a connection slot, so its `check` connects with switch_cli directly."""
+    async def trial(self, device: str, ip: str, patch: str, check, hide: tuple[str, ...], vendor: str = "huawei",
+                    session: str = "") -> None:
+        """The patch under `commit trial` (EOS: `commit timer`): reverts by itself unless `check` finds
+        both logins work. The whole session holds a connection slot, so its `check` connects with
+        switch_cli directly."""
         from orchestrator import switch_cli
 
+        if vendor == "arista":
+            steps, abort = switch_cli.eos_trial_steps(patch, check, hide, session), switch_cli.eos_abort(session)
+        else:
+            steps, abort = switch_cli.trial_steps(patch, check, hide), switch_cli.ABORT_TRIAL
         await self._connecting(device)
         async with self._gnetcli:
             with measure("switch-cli"):
-                await switch_cli.run(device, ip, switch_cli.trial_steps(patch, check, hide), abort=switch_cli.ABORT_TRIAL)
+                await switch_cli.run(device, ip, steps, abort=abort, vendor=vendor)
 
     def _check(self, device: str) -> None:
         if not DEVICE_NAME.fullmatch(device):

@@ -13,6 +13,10 @@ logging trap *                      %logic=annet.rulebook.common.default_instead
 # group are equal (rulebook.arista.snmp).
 snmp-server user ~                  %diff_logic=rulebook.arista.snmp.user_diff %logic=rulebook.arista.snmp.user_undo
 
+# EOS stores a RADIUS server's key encrypted, a new cipher each time: the same server when its address
+# and VRF are equal (rulebook.arista.radius).
+radius-server host ~                %diff_logic=rulebook.arista.radius.host_diff
+
 # `no monitor loop-protection` leaves the mode's empty header behind; `default` removes it (vEOS-lab 4.33).
 monitor loop-protection             %logic=annet.rulebook.common.default_instead_undo
 

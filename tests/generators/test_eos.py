@@ -163,7 +163,6 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "an aggregate's suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
         "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
-        "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
         "a DC link": dci.set_link(nb, "dc2", [side, {**side, "fabric": "elsewhere"}]),
     }
@@ -303,6 +302,35 @@ def test_ntp_snmp_and_syslog_go_through_the_management_vrf(monkeypatch):
                  "logging trap warnings", "logging vrf MGMT host 192.0.2.50 5514"):
         assert line in lines, line
     assert not [line for line in lines if line.startswith(("vrf instance MGMT", "no vrf", "interface Management"))]
+
+
+async def _login_on(nb):
+    from orchestrator import switch_login
+
+    switch_login.remember("example-eos", "DocRadiusKey1")
+    await switch_login.set_login(nb, None, "example-eos", True, "radius", ["192.0.2.20", "192.0.2.21"], None, "test")
+
+
+def test_switch_login_is_local_accounts_first_then_radius_through_the_management_vrf(monkeypatch):
+    """`group radius local` would lock the platform's own accounts out once a server answers (a reject
+    is final; local is used only when no server answers: vEOS-lab 4.33), so local comes first."""
+    from orchestrator import switch_login
+
+    monkeypatch.setenv("SNMP_COMMUNITY", "example-ro")
+    try:
+        device = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=_login_on)
+                      if d.hostname == "eos-leaf1")
+        lines = [line.strip() for line in patch_to(RUNNING, device).splitlines()]
+    finally:
+        switch_login.remember("example-eos", None)
+    for line in ("radius-server host 192.0.2.20 vrf MGMT key DocRadiusKey1",
+                 "radius-server host 192.0.2.21 vrf MGMT key DocRadiusKey1",
+                 "ip radius vrf MGMT source-interface Management1",
+                 "aaa authentication login default local group radius",
+                 "aaa authorization exec default local group radius",
+                 "aaa accounting exec default start-stop group radius"):
+        assert line in lines, line
+    assert not [line for line in lines if "group radius local" in line or line.startswith("username")]
 
 
 def test_an_arista_management_vrf_is_never_a_segment_vrf():

@@ -64,8 +64,11 @@ def patch_note(patch: str) -> str:
 
 
 def touches_login(patch: str) -> bool:
-    """Every patch of that generator names its template, its schemes or a local user."""
-    return NAME in patch or "local-user " in patch
+    """Every patch of that generator names its template, its schemes or a local user; on EOS a
+    RADIUS server or the login method lists."""
+    return NAME in patch or "local-user " in patch or any(
+        mark in patch for mark in ("radius-server host ", "ip radius vrf ", "aaa authentication login ",
+                                   "aaa authorization exec ", "aaa accounting exec "))
 
 
 ROLLOUT_KINDS = ("deploy", "upgrade", "snmp-password")   # the password job too (one rollout at a time)
@@ -936,22 +939,36 @@ class DeployJobs:
         if not ip:
             raise DeployError("no management address")
         trial_open = False
+        vendor = "arista" if is_arista(found) else "huawei"
+        transport = "gNMI" if vendor == "arista" else "NETCONF"
+        session = f"fabric-login-{job_id}-{int(time.time())}"   # EOS: a committed session's name is never reused
 
         async def logins() -> str | None:
             nonlocal trial_open
             trial_open = True
-            await self._log(job_id, device, "info", "under a trial commit; logging in again over SSH and NETCONF")
+            await self._log(job_id, device, "info", f"under a trial commit; logging in again over SSH and {transport}")
             try:
-                await switch_cli.run(device, ip, [switch_cli.DISPLAY_VERSION])
-                await self.reader.has_module(device, "huawei-aaa")
+                if vendor == "arista":
+                    await switch_cli.run(device, ip, [switch_cli.Step("show version")], vendor=vendor)
+                    if (await self.reader.eos(device, ["show version"])) == [None]:
+                        raise DeployError("gNMI: show version was refused")
+                else:
+                    await switch_cli.run(device, ip, [switch_cli.DISPLAY_VERSION])
+                    await self.reader.has_module(device, "huawei-aaa")
             except Exception as exc:
                 return f"the trial was taken back: the platform could not log in again ({redact(str(exc))[:300]})"
             return None
 
         try:
-            await self.annet.trial(device, ip, patch, logins, tuple(EXTRA))
+            await self.annet.trial(device, ip, patch, logins, tuple(EXTRA), vendor=vendor, session=session)
         except switch_cli.SwitchCliError as exc:
             if trial_open and "taken back" not in str(exc):
+                if vendor == "arista":   # EOS rolls a timed commit back from any session
+                    try:
+                        await switch_cli.run(device, ip, [switch_cli.eos_abort(session)], vendor=vendor)
+                        raise DeployError(f"the session was lost during a trial commit; it was rolled back: {exc}") from exc
+                    except switch_cli.SwitchCliError:
+                        pass
                 await asyncio.sleep(switch_cli.TRIAL_SECONDS + 15)
                 raise DeployError(f"the session was lost during a trial commit, the switch's timer ended it: {exc}") from exc
             raise DeployError(str(exc)) from exc

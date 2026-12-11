@@ -141,7 +141,7 @@ export function Fabric({ site }: { site: string }) {
         <section className="panel ntp-panel" aria-label="Switch login">
           <header><h2>Switch login</h2><span className="hint">RADIUS for people</span></header>
           <div className="pad">
-            <FabricSwitchLogin site={site} onSaved={(text) => { setNotice(text); fabric.reload(); }} />
+            <FabricSwitchLogin site={site} arista={f.settings.vendor === "arista"} onSaved={(text) => { setNotice(text); fabric.reload(); }} />
           </div>
         </section>
       )}

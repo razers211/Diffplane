@@ -246,3 +246,23 @@ def test_sflow_on_and_off():
     assert sorted(off) == sorted(["no sflow sample 1024", "no sflow vrf MGMT destination 192.0.2.50 2055",
                                   "no sflow vrf MGMT source-interface Management1", "no sflow interface disable default",
                                   "no sflow run", "default sflow enable", "default sflow enable"])
+
+
+LOGIN = """\
+radius-server host 192.0.2.20 vrf MGMT key DocRadiusKey1
+ip radius vrf MGMT source-interface Management1
+aaa authentication login default local group radius
+aaa authorization exec default local group radius
+aaa accounting exec default start-stop group radius
+"""
+
+
+def test_radius_servers_compare_by_address_and_vrf():
+    """EOS stores the key as `key 7 <cipher>`, a new cipher at every write: the same server, no diff.
+    Each line is removed with its full form (vEOS-lab 4.33)."""
+    stored = LOGIN.replace("key DocRadiusKey1", "key 7 0815445C060E04001312412F2F326979")
+    assert lines(stored, LOGIN) == []
+    moved = lines(stored, LOGIN.replace("192.0.2.20", "192.0.2.21"))
+    assert sorted(moved) == ["no radius-server host 192.0.2.20 vrf MGMT key 7 0815445C060E04001312412F2F326979",
+                             "radius-server host 192.0.2.21 vrf MGMT key DocRadiusKey1"]
+    assert sorted(lines(stored, "")) == sorted("no " + line for line in stored.splitlines())

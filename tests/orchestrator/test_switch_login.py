@@ -31,6 +31,26 @@ def test_trial_confirms_only_after_the_check():
     assert words == ["system-view", "aaa", "domain radius", "quit", "commit trial 300", "CHECK", "commit", "return"]
 
 
+def test_eos_trial_is_a_timed_session_confirmed_after_the_check():
+    """EOS has no `commit trial`: a session committed with `commit timer`, confirmed from privileged
+    mode (vEOS-lab 4.33: the CLI is back there after `commit timer`)."""
+    async def check():
+        return None
+    steps = switch_cli.eos_trial_steps("aaa authentication login default local group radius\n", check, ("k",), "fl-7-1")
+    words = [s.command if not callable(s) else "CHECK" for s in steps]
+    assert words == ["configure session fl-7-1", "aaa authentication login default local group radius",
+                     "commit timer 00:05:00", "CHECK", "configure session fl-7-1 commit"]
+    assert switch_cli.eos_abort("fl-7-1").command == "configure session fl-7-1 abort"
+
+
+def test_an_eos_login_patch_goes_through_the_trial():
+    from orchestrator.deploys import touches_login
+
+    assert touches_login("radius-server host 192.0.2.20 vrf MGMT key 7 0815\n")
+    assert touches_login("no aaa authentication login default local group radius\n")
+    assert not touches_login("interface Ethernet1\n   description srv\n")
+
+
 def test_the_generators_acl_never_names_a_default_or_another_account():
     from generators.switch_login import SwitchLogin
 

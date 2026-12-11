@@ -5,7 +5,7 @@ from typing import Any
 
 from annet.generators import PartialGenerator
 
-from generators.fabric import fabric_settings
+from generators.fabric import fabric_settings, management_vrf
 
 NAME = "fab-radius"   # the template and both schemes
 VPN = "_management_vpn_"   # referenced only, never changed
@@ -25,6 +25,14 @@ def switch_login(device: Any) -> dict:
 def local_accounts(device: Any) -> dict:
     """`fabric.local_accounts`: `site`, `accounts` {name: level}, `owned` [every name it ever had]."""
     return ((device.config_context or {}).get("fabric") or {}).get("local_accounts") or {}
+
+
+def _key(login: dict) -> str:
+    key = json.loads(os.environ.get("RADIUS_KEYS") or "{}").get(login["site"])
+    if not key:
+        raise MissingRadiusKey(f"the RADIUS key of {login['site']} is not in RADIUS_KEYS: "
+                               "only the orchestrator's runs have it")
+    return key
 
 
 class SwitchLogin(PartialGenerator):
@@ -56,16 +64,37 @@ class SwitchLogin(PartialGenerator):
         acl += [f"    local-user {name} ~" for name in accounts.get("owned", [])]
         return "\n".join(acl)
 
+    # EOS has no login domains: local accounts are tried first and only names the switch does not
+    # have go to RADIUS (`local group radius`). `group radius local` would use local accounts only
+    # while every server is unreachable: a server's reject locks the platform's own accounts out
+    # (vEOS-lab 4.33). The privilege comes from the RADIUS answer (`shell:priv-lvl`), else 1.
+    # The switch's RADIUS client is the platform's here: hand-made servers show as removals.
+    def acl_arista(self, device: Any) -> str:
+        if not switch_login(device):
+            return ""
+        return "\n".join(["radius-server host ~", "ip radius vrf * source-interface ~",
+                          "aaa authentication login default ~", "aaa authorization exec default ~",
+                          "aaa accounting exec default ~"])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        login = switch_login(device)
+        if not login.get("enabled"):
+            return
+        key, vrf = _key(login), management_vrf(device)
+        for server in login["servers"]:
+            yield "radius-server host", server, "vrf", vrf, "key", key   # stored as `key 7 <cipher>`
+        yield "ip radius vrf", vrf, "source-interface Management1"
+        yield "aaa authentication login default local group radius"
+        yield "aaa authorization exec default local group radius"
+        yield "aaa accounting exec default start-stop group radius"
+
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         login, accounts = switch_login(device), local_accounts(device)
         if not login.get("enabled") and not accounts.get("accounts"):
             return
         fabric_settings(device)   # fails on a missing fabric context, as every generator
         if login.get("enabled"):
-            key = json.loads(os.environ.get("RADIUS_KEYS") or "{}").get(login["site"])
-            if not key:
-                raise MissingRadiusKey(f"the RADIUS key of {login['site']} is not in RADIUS_KEYS: "
-                                       "only the orchestrator's runs have it")
+            key = _key(login)
             with self.block("radius-server template", NAME):
                 yield "radius-server user-name domain-included"   # VRP adds it (a test switch)
                 yield "radius-server shared-key cipher", key

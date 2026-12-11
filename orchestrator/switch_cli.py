@@ -131,6 +131,23 @@ def trial_steps(patch: str, check, hide: tuple[str, ...]) -> list:
             check, CONFIRM_TRIAL, RETURN]
 
 
+# EOS has no `commit trial`: a configuration session committed with `commit timer` reverts by
+# itself, and is confirmed or rolled back early from any session (vEOS-lab 4.33). After `commit
+# timer` the CLI is back in privileged mode. A session's name is refused once it was committed
+# ("already completed"), so each trial has its own.
+def eos_abort(session: str) -> Step:
+    return Step(f"configure session {session} abort", timeout=180.0, expect="rolling back configuration...done")
+
+
+def eos_trial_steps(patch: str, check, hide: tuple[str, ...], session: str) -> list:
+    """The patch in a configuration session, `commit timer`, `check` while it can still revert, then confirmed."""
+    minutes, seconds = divmod(TRIAL_SECONDS, 60)
+    lines = [Step(line.strip(), timeout=60.0, hide=hide) for line in patch.splitlines() if line.strip()]
+    return [Step(f"configure session {session}"), *lines,
+            Step(f"commit timer 00:{minutes:02d}:{seconds:02d}", timeout=180.0), check,
+            Step(f"configure session {session} commit", timeout=180.0)]
+
+
 # -- the upgrade's commands --------------------------------
 
 DISPLAY_VERSION = Step("display version")
