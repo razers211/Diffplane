@@ -1,6 +1,7 @@
 """The flows service: `python -m flows`.
 
-Runs GoFlow2 (built into the image) on UDP `FLOWS_PORT` (2055), reads the JSON record it prints
+Runs GoFlow2 (built into the image) on UDP `FLOWS_PORT` (2055) for NetFlow v9 (Huawei NetStream) and
+sFlow v5 (Arista), reads the JSON record it prints
 per flow, keeps those of switches the platform knows (by MEth address or in-band source), names their port and
 segments, scales them by the sampling rate and writes them to ClickHouse every 5 seconds. Its
 context (switches, ifIndexes, edge ports, segment subnets) is read again every minute. Nothing is
@@ -81,9 +82,10 @@ async def run() -> None:
             await asyncio.sleep(5)
     port = int(os.environ.get("FLOWS_PORT", 2055))
     goflow = await asyncio.create_subprocess_exec(
-        "goflow2", "-listen", f"netflow://:{port}", "-format", "json", "-transport", "file",
+        # flow:// tells NetFlow v9 (Huawei) from sFlow v5 (Arista) per datagram
+        "goflow2", "-listen", f"flow://:{port}", "-format", "json", "-transport", "file",
         stdout=asyncio.subprocess.PIPE, limit=1 << 20)
-    log.info("listening for NetFlow v9 on UDP %d", port)
+    log.info("listening for NetFlow v9 and sFlow on UDP %d", port)
     ctx, loaded, flushed, buffer = Context(), 0.0, time.monotonic(), []
     counts = {"stored": 0, "dropped": 0}
     while True:

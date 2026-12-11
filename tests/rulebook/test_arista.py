@@ -234,3 +234,15 @@ def test_qos_on_and_off_in_order():
                  "no policy-map type quality-of-service QOS-SEGMENTS"):
         assert off.index(gone) > last_interface_line
     assert off.count("no qos trust dscp") == 5   # Port-Channel1 and 10, Ethernet2-4 and "no service-profile QOS-FABRIC" in off
+
+
+def test_sflow_on_and_off():
+    """Off leaves nothing: `default sflow enable` on a port (`no` is stored as sampling forced off)."""
+    sampled = golden("example-eos-sflow/eos-leaf1.cfg")
+    plain = golden("example-eos-segments/eos-leaf1.cfg")
+    on = lines(plain, sampled)
+    assert "sflow vrf MGMT destination 192.0.2.50 2055" in on and "sflow run" in on and on.count("sflow enable") == 2
+    off = [line for line in lines(sampled, plain) if not line.startswith(("interface", "exit"))]
+    assert sorted(off) == sorted(["no sflow sample 1024", "no sflow vrf MGMT destination 192.0.2.50 2055",
+                                  "no sflow vrf MGMT source-interface Management1", "no sflow interface disable default",
+                                  "no sflow run", "default sflow enable", "default sflow enable"])

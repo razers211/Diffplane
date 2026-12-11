@@ -136,6 +136,14 @@ async def eos_protection(nb):
     await protection.set_port(nb, "eos-leaf1", "Ethernet2", "hypervisor")
 
 
+async def eos_sflow(nb):
+    """Flow export on the Arista example (sFlow): the segments' ports sampled, sent to a collector."""
+    from orchestrator import fabric_ntp
+
+    await eos_segments(nb)
+    await fabric_ntp.set_netstream(nb, "example-eos", True, "192.0.2.50", 2055)
+
+
 async def eos_qos(nb):
     """QoS on the Arista example: web marked storage (on Port-Channel1 of eos-leaf1/2 and eos-leaf3's
     Ethernet2), eos-leaf1's Ethernet2 (app) marked scavenger."""
@@ -517,6 +525,10 @@ CASES = [
 ] + [
     ("example-eos-qos", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_qos)
+    if device.hostname in ("eos-leaf1", "eos-spine1")
+] + [
+    ("example-eos-sflow", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_sflow)
     if device.hostname in ("eos-leaf1", "eos-spine1")
 ] + [
     ("example-eos-ospf-auth", device)

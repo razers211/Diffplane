@@ -105,10 +105,10 @@ export function Fabric({ site }: { site: string }) {
         </section>
       )}
       {f && site && (
-        <section className="panel ntp-panel" aria-label="NetStream" data-tour="netstream">
-          <header><h2>NetStream</h2><span className="hint">flow samples</span></header>
+        <section className="panel ntp-panel" aria-label="Flow export" data-tour="netstream">
+          <header><h2>{f.settings.vendor === "arista" ? "sFlow" : "NetStream"}</h2><span className="hint">flow samples</span></header>
           <div className="pad">
-            <FabricNetStream site={site} netstream={f.netstream} onSaved={(text) => { setNotice(text); fabric.reload(); }} />
+            <FabricNetStream site={site} netstream={f.netstream} arista={f.settings.vendor === "arista"} onSaved={(text) => { setNotice(text); fabric.reload(); }} />
           </div>
         </section>
       )}

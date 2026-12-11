@@ -344,6 +344,17 @@ vEOS-lab cannot match anything in a class-map, so a marked segment is written as
 that carries it) without being tried, and a deploy with one fails on vEOS-lab. Some Arista
 platforms also need `system profile qos` for VLAN matching; the platform does not set it.
 
+Flow export is done, as sFlow. The Fabric page's flow export setting (NetStream on Huawei) gives an
+Arista fabric `sflow sample 1024`, `sflow vrf <management VRF> destination <collector> <port>` and
+`source-interface Management1`, `sflow interface disable default` and `sflow run`, and `sflow enable`
+on the edge ports and Port-Channels only (uplinks would only show VXLAN outer headers). Removal sends
+`default sflow enable` on a port: `no` is stored as sampling forced off. The flows service's GoFlow2
+listens with `flow://`, which tells NetFlow v9 from sFlow v5 per datagram, so one port serves both
+vendors. On vEOS-lab, pings between the two hosts were sampled on the MLAG Port-Channels, stored as
+ICMP from segment db to segment web scaled by the rate, and shown by the flows API; turning it off
+left nothing behind. vEOS-lab samples few packets (none at all on some switches), so sampling under
+load is unverified.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

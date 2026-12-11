@@ -165,7 +165,6 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "switch login": switch_login.set_login(nb, None, site, True, "radius", ["192.0.2.1"], "k" * 16, "test"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
-        "NetStream": fabric_ntp.set_netstream(nb, site, True, "192.0.2.5", 2055),
         "a DC link": dci.set_link(nb, "dc2", [side, {**side, "fabric": "elsewhere"}]),
     }
     for what, call in refused.items():

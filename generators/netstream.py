@@ -6,7 +6,7 @@ from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
 from generators.fabric import (FRONT_PANEL_PORT, _interface, device_value, fabric_links, imported_vpns, ip_with_mask, is_leaf,
-                               loopback, netstream_vpn, port_segments, services)
+                               loopback, management_vrf, netstream_vpn, port_segments, services)
 
 RECORD = "FLOWS-VXLAN"
 RATE = 1024
@@ -112,6 +112,31 @@ class NetStream(PartialGenerator):
                                                 "        import-route direct", "        import-route static",
                                                 "        default-route imported", "        advertise l2vpn evpn")),
         ])
+
+    # EOS (vEOS-lab 4.33) has sFlow, not NetStream: sampled 1:1024 on the edge ports and their
+    # Port-Channels only (`sflow interface disable default`, then `sflow enable` per port), sent over
+    # the management VRF (only referenced) from Management1. The same collector decodes both
+    # (GoFlow2's flow:// listener). Uplinks are not sampled: an sFlow sample of a VXLAN packet is
+    # its outer header, and every flow is already seen at its edge port.
+    def acl_arista(self, device: Any) -> str:
+        return "\n".join([
+            "sflow ~",
+            "interface */(Ethernet|Port-Channel)\\d+(/\\d+)*/ %cant_delete=1",
+            "    sflow ~",
+        ])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        setting = netstream(device)
+        if setting is None:
+            return
+        yield "sflow sample", RATE
+        yield "sflow vrf", management_vrf(device), "destination", setting["host"], setting["port"]
+        yield "sflow vrf", management_vrf(device), "source-interface", "Management1"
+        yield "sflow interface disable default"
+        yield "sflow run"
+        for port in edge_ports(device):
+            with self.block("interface", port):
+                yield "sflow enable"
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         setting, source, vpn = netstream(device), management_address(device), MANAGEMENT_VPN

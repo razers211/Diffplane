@@ -276,8 +276,8 @@ async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | 
     `_management_vpn_`) or off; turning it off keeps the address for next time. `vpn` (with
     `switches`, and `pool` the first time) sends those switches' records in-band from their own
     LoopBack1023 in that VPN instance; an empty `vpn` puts them back on MEth."""
-    if enabled:
-        await refuse_on_arista(nb, site, "NetStream")
+    if vpn is not KEEP and vpn:   # Arista samples with sFlow over the management VRF only
+        await refuse_on_arista(nb, site, "NetStream in-band sources")
     current = (((await _context(nb, site)).get("data") or {}).get("fabric") or {}).get("netstream") or {}
     host = (host or "").strip() or current.get("host")
     port = port or current.get("port") or 2055

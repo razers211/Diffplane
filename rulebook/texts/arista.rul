@@ -21,6 +21,8 @@ interface *
     ip ospf neighbor bfd            %logic=annet.rulebook.common.default_instead_undo
     # EOS stores an OSPF key encrypted: the same key when its ID is equal (rulebook.arista.ospf_auth).
     ip ospf message-digest-key ~    %diff_logic=rulebook.arista.ospf_auth.key_diff %logic=rulebook.arista.ospf_auth.key_undo
+    # `no sflow enable` is stored as sampling forced off (ports sample by default); `default` removes it.
+    sflow enable                    %logic=annet.rulebook.common.default_instead_undo
 
 router bgp *
     # `no neighbor <ip> activate` and `no neighbor <ip> allowas-in` are stored as explicit

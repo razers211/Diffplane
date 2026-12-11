@@ -8,7 +8,8 @@ import { useCan } from "./role";
 // switches count NetStream records sent over MEth that never arrive).
 // Intent: it shows in the pending bar and is deployed as usual.
 
-export function FabricNetStream({ site, netstream, onSaved }: { site: string; netstream: NetStream; onSaved: (text: string) => void }) {
+export function FabricNetStream({ site, netstream, onSaved, arista = false }: { site: string; netstream: NetStream; onSaved: (text: string) => void; arista?: boolean }) {
+  const name = arista ? "sFlow" : "NetStream";
   const canOperate = useCan("operator");
   const [editing, setEditing] = useState(false);
   const [host, setHost] = useState("");
@@ -47,8 +48,8 @@ export function FabricNetStream({ site, netstream, onSaved }: { site: string; ne
         vni: inband && vni.trim() ? Number(vni) : null, route_target: inband ? rt.trim() || null : null } : {};
       const saved = await saveNetStream(site, { enabled, host: host.trim() || null, port: Number(port) || null, ...path });
       setEditing(false);
-      onSaved(enabled ? `NetStream on: switches will export to ${saved.host}:${saved.port} at their next deploy.`
-        : "NetStream off: switches stop exporting at their next deploy.");
+      onSaved(enabled ? `${name} on: switches will export to ${saved.host}:${saved.port} at their next deploy.`
+        : `${name} off: switches stop exporting at their next deploy.`);
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^\d+: /, "") : String(e));
     }
@@ -60,8 +61,8 @@ export function FabricNetStream({ site, netstream, onSaved }: { site: string; ne
       {!editing ? (
         <>
           <p>
-            NetStream:{" "}
-            <span className="mono">{netstream.enabled ? `on, to ${netstream.host}:${netstream.port} through _management_vpn_` : "off"}</span>{" "}
+            {name}:{" "}
+            <span className="mono">{netstream.enabled ? `on, to ${netstream.host}:${netstream.port} through ${arista ? "the management VRF" : "_management_vpn_"}` : "off"}</span>{" "}
             {canOperate && <button onClick={open}>{netstream.enabled ? "Change" : "Turn on"}</button>}
             {canOperate && netstream.enabled && <button onClick={() => save(false)}>Turn off</button>}
           </p>
@@ -83,11 +84,11 @@ export function FabricNetStream({ site, netstream, onSaved }: { site: string; ne
             UDP port
             <input id="ns-port" value={port} onChange={(e) => setPort(e.target.value)} inputMode="numeric" />
           </label>
-          <fieldset>
+          {!arista && <fieldset>
             <legend>Send records through</legend>
             <label><input type="radio" name="ns-path" checked={!inband} onChange={() => setInband(false)} /> MEth, the management network (every switch)</label>
             <label><input type="radio" name="ns-path" checked={inband} onChange={() => setInband(true)} /> A VPN instance, from the switches ticked below (the others keep MEth)</label>
-          </fieldset>
+          </fieldset>}
           {inband && (
             <>
               <label htmlFor="ns-vpn">
@@ -120,12 +121,16 @@ export function FabricNetStream({ site, netstream, onSaved }: { site: string; ne
           {error && <p className="error">{error}</p>}
         </div>
       )}
-      <p className="faint small">
+      {arista ? (
+        <p className="faint small">Edge ports and their Port-Channels sample 1 packet in 1024; never the management port. Off by default.</p>
+      ) : (
+        <p className="faint small">
         Edge ports and leaf uplinks sample 1 packet in 1024; never MEth. Off by default. Through a VPN instance, each ticked switch
         gets its own LoopBack1023 with a /32 from the pool; the network there must route those addresses back. A ticked
         switch without the instance gets it from the platform with that VNI and route target, and the switches that have it
         announce its static routes (the way to the collector) to them over EVPN.
-      </p>
+        </p>
+      )}
     </div>
   );
 }
