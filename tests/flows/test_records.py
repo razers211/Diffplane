@@ -58,3 +58,10 @@ def test_context_from_the_lab_model():
     assert ctx.exporters["172.24.0.11"] == ("leaf1", "example")
     assert {("leaf1", "Eth-Trunk1"), ("leaf1", "10GE1/0/1"), ("leaf1", "10GE1/0/2")} <= ctx.edge   # trunk and members
     assert ctx.ifnames == {("leaf1", 13): "10GE1/0/3"}
+
+
+def test_an_icmp_record_keeps_its_type_and_code_as_type_times_256_plus_code():
+    ping = dict(RECORD, proto="ICMP", src_port=0, dst_port=0, icmp_type=8, icmp_code=0)
+    assert row(ping, CTX)["dst_port"] == 8 * 256
+    assert row(dict(ping, dst_port=2048, icmp_type=None), CTX)["dst_port"] == 2048   # the exporter's own encoding
+    assert row(dict(RECORD, icmp_type=8), CTX)["dst_port"] == 443                     # TCP keeps its port

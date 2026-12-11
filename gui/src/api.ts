@@ -893,6 +893,9 @@ export interface Flows {
   conversations: (FlowSums & { src: string; dst: string; src_segment: string; dst_segment: string; proto: number; dst_port: number })[];
   segments: (FlowSums & { src_segment: string; dst_segment: string })[];
   ports: (FlowSums & { switch: string; interface: string })[];
+  /** Connections from outside: an address in no segment to a server in one, newest first (Unix seconds). */
+  inbound: (FlowSums & { src: string; dst: string; dst_segment: string; proto: number; dst_port: number;
+    switch: string; interface: string; first: number; last: number })[];
 }
 export const fetchFlows = (site: string, minutes: number, kind: FlowKind, device?: string) =>
   device ? get<Flows>("/devices/{name}/flows", { path: { name: device }, query: { minutes, kind } })

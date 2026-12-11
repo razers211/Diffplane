@@ -57,6 +57,7 @@ export const TOURS: Partial<Record<Route["page"], TourStep[]>> = {
   ],
   flows: [
     { selector: "[data-tour='flows-filters']", text: "Edge ports are the totals: traffic entering the fabric. Uplinks show overlay traffic again where it crosses leaves." },
+    { selector: "[data-tour='flows-inbound']", text: "Who reached a server from outside the fabric's segments, on which port or ICMP type, and when. Sampled: a short connection may not show." },
     { selector: "[data-tour='flows-talkers']", text: "The addresses sending the most, with their segment (from the gateway subnets)." },
     { selector: "[data-tour='flows-conversations']", text: "Who talks to whom on which service. Sampled 1 in 1024: small or short flows may not show." },
   ],

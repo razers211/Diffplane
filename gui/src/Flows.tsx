@@ -11,11 +11,21 @@ import { useFetch } from "./useFetch";
 const WINDOWS: [number, string][] = [[15, "15 min"], [60, "1 h"], [360, "6 h"], [1440, "24 h"]];
 const PROTOCOLS: Record<number, string> = { 1: "ICMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6", 132: "SCTP" };
 
-/** "TCP 443", "ICMP", "proto 89". */
+const ICMP_TYPES: Record<number, string> = { 0: "echo reply", 3: "unreachable", 8: "ping", 11: "time exceeded" };
+
+/** "TCP 443", "ICMP ping", "ICMP type 5 code 1", "proto 89". An ICMP flow's port is type * 256 + code. */
 export function protocolName(proto: number, port: number): string {
+  if (proto === 1 && port) {
+    const type = port >> 8, code = port & 255;
+    return code === 0 && ICMP_TYPES[type] ? `ICMP ${ICMP_TYPES[type]}` : `ICMP type ${type} code ${code}`;
+  }
   const name = PROTOCOLS[proto] ?? `proto ${proto}`;
   return port && (proto === 6 || proto === 17 || proto === 132) ? `${name} ${port}` : name;
 }
+
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const when = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 const segment = (name: string) => name || <span className="faint">outside segments</span>;
 
@@ -54,6 +64,33 @@ export function FlowsView({ site, device }: { site: string; device?: string }) {
           </p>
         )}
       </section>
+      {f && f.total.records > 0 && (
+        <section className="panel" data-tour="flows-inbound">
+          <header><h2>Connections from outside</h2><span className="hint">to servers in a segment, newest first · times in {zone}</span></header>
+          {f.inbound.length === 0 ? (
+            <p className="empty muted">No sampled connection from outside to a server in this window.</p>
+          ) : (
+            <div className="tablewrap">
+              <table className="devices">
+                <thead><tr><th>Last seen</th><th>First seen</th><th>From</th><th>To</th><th>Service</th><th>Came in on</th><th>Packets</th></tr></thead>
+                <tbody>
+                  {f.inbound.map((c) => (
+                    <tr key={`${c.src}>${c.dst}:${c.proto}/${c.dst_port}`}>
+                      <td className="num">{when(c.last)}</td>
+                      <td className="num faint">{when(c.first)}</td>
+                      <td className="mono">{c.src}</td>
+                      <td><span className="mono">{c.dst}</span> <span className="faint small">{c.dst_segment}</span></td>
+                      <td className="mono">{protocolName(c.proto, c.dst_port)}</td>
+                      <td className="mono small">{c.switch} {c.interface}</td>
+                      <td className="num">{c.packets.toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
       {f && f.total.records > 0 && (
         <div className="cols">
           <section className="panel" data-tour="flows-talkers">

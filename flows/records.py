@@ -33,6 +33,16 @@ def _protocol(value) -> int:
     return int(value or 0)
 
 
+def _dst_port(record: dict) -> int:
+    """The destination port; for ICMP its type and code as type * 256 + code, the NetFlow convention
+    (an exporter may put them there itself, or GoFlow2 gives `icmp_type` / `icmp_code`; which one
+    Huawei's NetStream does is unverified)."""
+    port = int(record.get("dst_port") or 0)
+    if not port and _protocol(record.get("proto")) == 1:
+        port = int(record.get("icmp_type") or 0) * 256 + int(record.get("icmp_code") or 0)
+    return port
+
+
 def row(record: dict, ctx: Context) -> dict | None:
     """A row for `flows_raw`, or None for a record from an unknown exporter or not IPv4."""
     known = ctx.exporters.get(str(record.get("sampler_address") or ""))
@@ -54,7 +64,7 @@ def row(record: dict, ctx: Context) -> dict | None:
         # those cannot see (both, totals from one).
         "kind": "edge" if (switch, port) in ctx.edge else "vxlan",
         "src": str(src), "dst": str(dst), "proto": _protocol(record.get("proto")),
-        "src_port": int(record.get("src_port") or 0), "dst_port": int(record.get("dst_port") or 0),
+        "src_port": int(record.get("src_port") or 0), "dst_port": _dst_port(record),
         "bytes": int(record.get("bytes") or 0) * rate, "packets": int(record.get("packets") or 0) * rate,
         "src_segment": ctx.segment(fabric, src), "dst_segment": ctx.segment(fabric, dst),
     }

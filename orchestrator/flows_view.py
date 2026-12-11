@@ -19,7 +19,7 @@ def _where(device: str | None) -> str:
 def _numbers(rows: list[dict], seconds: int) -> list[dict]:
     """ClickHouse quotes 64-bit integers in JSON; bits/s over the window for the page."""
     for r in rows:
-        for key in ("bytes", "packets", "records"):
+        for key in ("bytes", "packets", "records", "first", "last"):
             if key in r:
                 r[key] = int(r[key])
         if "bytes" in r:
@@ -45,6 +45,13 @@ async def view(clickhouse, site: str, minutes: int, kind: str = "edge", device: 
                     f"GROUP BY src_segment, dst_segment ORDER BY bytes DESC LIMIT {{limit:UInt32}}",
         "ports": f"SELECT exporter AS switch, interface, {sums} FROM flows_raw WHERE {where} "
                  f"GROUP BY exporter, interface ORDER BY bytes DESC LIMIT {{limit:UInt32}}",
+        # Connections from outside: an address in no segment reaching a server in one,
+        # newest first, with when it was first and last sampled (Unix seconds: the page shows its own zone).
+        "inbound": f"SELECT toString(src) AS src, toString(dst) AS dst, dst_segment, proto, "
+                   f"dst_port, any(exporter) AS switch, any(interface) AS interface, "
+                   f"toUnixTimestamp(min(time)) AS first, toUnixTimestamp(max(time)) AS last, {sums} FROM flows_raw "
+                   f"WHERE {where} AND src_segment = '' AND dst_segment != '' "
+                   f"GROUP BY src, dst, dst_segment, proto, dst_port ORDER BY last DESC LIMIT 100",
         "total": f"SELECT {sums} FROM flows_raw WHERE {where}",
     }
     result = {name: _numbers(await clickhouse.rows(sql, **params), seconds) for name, sql in queries.items()}
