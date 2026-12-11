@@ -330,7 +330,9 @@ def plan(current: dict, snapshot: dict, scope: Scope) -> dict:
         if cur_fab.get("netstream") != snap_fab.get("netstream"):
             ns = snap_fab.get("netstream") or {}
             ops.append(op("netstream", "NetStream " + (f"on, to {ns['host']}:{ns['port']}" if ns.get("enabled") else "off"),
-                          enabled=bool(ns.get("enabled")), host=ns.get("host"), port=ns.get("port")))
+                          enabled=bool(ns.get("enabled")), host=ns.get("host"), port=ns.get("port"),
+                          vpn=(ns.get("inband") or {}).get("vpn") or "", switches=sorted((ns.get("inband") or {}).get("sources") or {}),
+                          vni=(ns.get("inband") or {}).get("vni"), route_target=(ns.get("inband") or {}).get("route_target")))
         cur_sl, snap_sl = ({k: (f.get("syslog") or {}).get(k) for k in ("enabled", "host", "port")} for f in (cur_fab, snap_fab))
         if cur_sl != snap_sl:   # syslog (`owned` only grows: it is not restored)
             ops.append(op("syslog", "syslog " + (f"on, to {snap_sl['host']}:{snap_sl['port']}" if snap_sl["enabled"] else "off"),
@@ -484,7 +486,8 @@ async def execute(nb, fabric: str, planned: dict) -> dict:
 
             await ipv6.set_ipv6(nb, fabric, o["vni"], o["enabled"], o["hosts"], o["servers"])
         elif kind == "netstream":
-            await fabric_ntp.set_netstream(nb, fabric, o["enabled"], o["host"], o["port"])
+            await fabric_ntp.set_netstream(nb, fabric, o["enabled"], o["host"], o["port"],
+                                           o.get("vpn", ""), o.get("switches") or [], None, o.get("vni"), o.get("route_target"))
         elif kind == "syslog":
             await fabric_ntp.set_syslog(nb, fabric, o["enabled"], o["host"], o["port"])
         elif kind == "microseg":

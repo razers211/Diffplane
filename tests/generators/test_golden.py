@@ -227,6 +227,30 @@ async def example_netstream(nb):
     await set_netstream(nb, "example", True, "198.51.100.2", 2055)
 
 
+async def example_netstream_inband(nb):
+    """In-band NetStream: leaf1 sends from LoopBack1023 in FW's instance."""
+    from orchestrator.fabric_ntp import set_netstream
+
+    await example_netstream(nb)
+    await set_netstream(nb, "example", True, None, None, "FW", ["leaf1"], "10.250.198.0/24")
+
+
+async def central_netstream_created(nb):
+    """In-band NetStream on leaves without the instance: s-spine1 has MGMT from an import
+    (management), s-leaf1 gets it from the platform with its VNI and route target, and s-spine1
+    announces MGMT's static routes (its default route included) over EVPN."""
+    from orchestrator.fabric_ntp import set_netstream
+    from orchestrator.lifecycle import Lifecycle
+
+    site = "example-central-spines"
+    fabric = await nb.find_one("dcim/sites", slug=site)
+    await nb.create("extras/config-contexts", {"name": f"overrides-{site}", "sites": [fabric["id"]], "data": {"overrides": {
+        "devices": {"s-spine1": {"management": {"vpn_instances": ["MGMT"]}}}}}})
+    await Lifecycle(nb).activate("s-spine1", "172.24.3.1/24")
+    await Lifecycle(nb).activate("s-leaf1", "172.24.3.3/24")
+    await set_netstream(nb, site, True, "198.51.100.2", 2055, "MGMT", ["s-spine1", "s-leaf1"], "10.250.198.0/24",
+                        20900, "65003:20900")
+
 
 async def example_syslog(nb):
     """syslog on in the example fabric to the southbound VIP on a non-default port, leaf1 active
@@ -534,6 +558,14 @@ CASES = [
     ("example-netstream", device)
     for device in devices_from_fabric(ROOT / "tests" / "fixtures" / "example-small.yaml", prepare=example_netstream)
     if device.hostname == "leaf1"
+] + [
+    ("example-netstream-inband", device)
+    for device in devices_from_fabric(ROOT / "tests" / "fixtures" / "example-small.yaml", prepare=example_netstream_inband)
+    if device.hostname == "leaf1"
+] + [
+    ("example-central-spines-netstream", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-central-spines.yaml", prepare=central_netstream_created)
+    if device.hostname in ("s-spine1", "s-leaf1")
 ] + [
     ("example-syslog", device)
     for device in devices_from_fabric(ROOT / "tests" / "fixtures" / "example-small.yaml", prepare=example_syslog)

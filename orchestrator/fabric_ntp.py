@@ -116,20 +116,171 @@ async def get_settings(nb: NetBoxClient, site: str) -> dict:
 
 
 
+SOURCES = "netstream sources"        # the pool prefix's description: "<fabric name> netstream sources"
+SOURCE_MARK = "netstream source"     # the description of a platform LoopBack1023
+SOURCE_LOOPBACK = "LoopBack1023"     # generators.netstream.SOURCE_LOOPBACK
+KEEP = object()
+
+
 async def get_netstream(nb: NetBoxClient, site: str) -> dict:
     """NetStream of the fabric: off unless turned on from the Fabric page."""
     setting = (((await _context(nb, site)).get("data") or {}).get("fabric") or {}).get("netstream") or {}
-    return {"enabled": bool(setting.get("enabled")), "host": setting.get("host"), "port": setting.get("port")}
+    found = await _source_pool(nb, site)
+    return {"enabled": bool(setting.get("enabled")), "host": setting.get("host"), "port": setting.get("port"),
+            "inband": setting.get("inband"), "pool": found["prefix"] if found else None}
 
 
-async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | None, port: int | None) -> dict:
+async def _source_pool(nb: NetBoxClient, site: str) -> dict | None:
+    fabric, vrf = await asyncio.gather(nb.find_one("dcim/sites", slug=site), nb.find_one("ipam/vrfs", name=f"fabric-{site}"))
+    if fabric is None or vrf is None:
+        return None
+    return next((p for p in await nb.find("ipam/prefixes", vrf_id=vrf["id"])
+                 if p.get("description") == f"{fabric['name']} {SOURCES}"), None)
+
+
+async def _set_source_pool(nb: NetBoxClient, site: str, prefix: str, in_use: bool) -> dict:
+    """The fabric's pool of in-band NetStream sources, in its namespace (as the relay pool)."""
+    try:
+        network = ipaddress.IPv4Network(prefix.strip(), strict=True)
+    except ValueError as exc:
+        raise SegmentError(f"NetStream source pool: {exc}") from exc
+    if not 16 <= network.prefixlen <= 30:
+        raise SegmentError("NetStream source pool: a /16 to a /30")
+    fabric, vrf = await asyncio.gather(nb.find_one("dcim/sites", slug=site), nb.find_one("ipam/vrfs", name=f"fabric-{site}"))
+    if fabric is None or vrf is None:
+        raise SegmentError(f"no fabric {site!r}")
+    current = await _source_pool(nb, site)
+    if current is not None and ipaddress.ip_network(current["prefix"]) == network:
+        return current
+    if current is not None and in_use:
+        raise SegmentError("in-band sources use the current pool: send through MEth first")
+    from orchestrator.routing import GATEWAY_POOL
+
+    for other in await nb.find("ipam/prefixes", vrf_id=vrf["id"]):
+        net = ipaddress.ip_network(other["prefix"])
+        # Inside the gateway pool, as a segment's own network may be: a child prefix there is never
+        # handed to a segment.
+        if (other.get("description") or "").endswith(GATEWAY_POOL) and network.subnet_of(net):
+            continue
+        if other is not current and net.overlaps(network):
+            raise SegmentError(f"NetStream source pool {network} overlaps {other['prefix']} ({other.get('description') or 'a prefix'})")
+    fields = {"prefix": str(network), "vrf": vrf["id"], "status": "active", "description": f"{fabric['name']} {SOURCES}",
+              "scope_type": "dcim.site", "scope_id": fabric["id"]}
+    if current is None:
+        return await nb.create("ipam/prefixes", fields)
+    return await nb.update("ipam/prefixes", current["id"], fields)
+
+
+async def _vpns_on(nb: NetBoxClient, site: str, switch: str) -> set[str]:
+    """VPN instances a switch has: the platform's there, and those an import left alone on it
+    (its management or kept VPN instances)."""
+    from orchestrator.routing_intent import RoutingStore
+
+    context = await nb.find_one("extras/config-contexts", name=f"overrides-{site}")
+    mine = (((((context or {}).get("data") or {}).get("overrides") or {}).get("devices") or {}).get(switch) or {})
+    found = set((mine.get("management") or {}).get("vpn_instances") or ()) | set(mine.get("kept_vpns") or ())
+    return found | set(await RoutingStore(nb).vpns(site, switch))
+
+
+RT = re.compile(r"\d+(\.\d+){0,3}:\d+")
+
+
+async def _vnis_used(nb: NetBoxClient, site: str, switches: list[str]) -> set[int]:
+    """The fabric's segment VNIs with their L3 VNIs and bridge-domain IDs (a segment instance's RD is
+    <LoopBack0>:<bd_id>), and the VNIs an import kept on these switches."""
+    segments = await nb.find_one("extras/config-contexts", name=f"segments-{site}")
+    known = (((segments or {}).get("data") or {}).get("segments") or {})
+    used = {int(v) for v in known} | {int(v) + 1_000_000 for v in known} | {int(e["bd_id"]) for e in known.values() if e.get("bd_id")}
+    context = await nb.find_one("extras/config-contexts", name=f"overrides-{site}")
+    devices = ((((context or {}).get("data") or {}).get("overrides") or {}).get("devices") or {})
+    for name in switches:
+        used |= {int(v) for v in (devices.get(name) or {}).get("kept_vnis") or ()}
+    return used
+
+
+async def _sources(nb: NetBoxClient, site: str, vpn: str | None, switches: list[str], pool: str | None,
+                   current: dict | None, vni: int | None = None, route_target: str | None = None) -> dict | None:
+    """Make each chosen switch's LoopBack1023 in NetBox (its /32 from the pool, NetBox picking it),
+    delete the platform's on the others; the `inband` document, or None (MEth). A chosen switch
+    without the instance gets it from the platform (`created`) when its L3 VNI and route target are
+    given: the same as where it exists."""
+    vpn = (vpn or "").strip() or None
+    route_target = (route_target or "").strip() or None
+    if vpn is not None:
+        if vpn in ("_management_vpn_", "_public_"):
+            raise SegmentError(f"{vpn} is not for in-band sources: MEth is the management path")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,31}", vpn):
+            raise SegmentError(f"{vpn!r} is not a VPN instance name")
+        if not switches:
+            raise SegmentError("choose the switches that send through the VPN instance")
+    devices = {d["name"]: d for d in await nb.find("dcim/devices", site=site)}
+    for name in switches if vpn else ():
+        if name not in devices:
+            raise SegmentError(f"no switch {name!r} in {site}")
+        if (devices[name].get("status") or {}).get("value") != "active":
+            raise SegmentError(f"{name} is planned: only an active switch sends NetStream")
+    created = [name for name in (switches if vpn else ()) if vpn not in await _vpns_on(nb, site, name)]
+    created.sort()
+    if created:
+        if vni is None or route_target is None:
+            raise SegmentError(f"{', '.join(created)} {'has' if len(created) == 1 else 'have'} no VPN instance {vpn}: "
+                               "give its L3 VNI and route target so the platform creates it there")
+        if not 1 <= vni <= 65535:   # its RD is <LoopBack0>:<VNI>
+            raise SegmentError("L3 VNI: 1 to 65535")
+        if not RT.fullmatch(route_target):
+            raise SegmentError(f"{route_target!r} is not a route target (<ASN>:<n> or <IP>:<n>)")
+        if vni in await _vnis_used(nb, site, created):
+            raise SegmentError(f"VNI {vni} is already used in {site}")
+    wanted = set(switches) if vpn else set()
+    loopbacks = {i["device"]["name"]: i for i in await nb.find("dcim/interfaces", site=site, name=SOURCE_LOOPBACK)}
+    for name in wanted:
+        if name in loopbacks and loopbacks[name].get("description") != SOURCE_MARK:
+            raise SegmentError(f"{name} already has a {SOURCE_LOOPBACK} the platform did not make")
+    for name, iface in loopbacks.items():
+        if name not in wanted and iface.get("description") == SOURCE_MARK:
+            for ip in await nb.find("ipam/ip-addresses", interface_id=iface["id"]):
+                await nb.delete("ipam/ip-addresses", ip["id"])
+            await nb.delete("dcim/interfaces", iface["id"])
+    if not wanted:
+        return None
+    in_use = bool(set(loopbacks) - wanted) or bool((current or {}).get("sources"))
+    found = await _set_source_pool(nb, site, pool, in_use) if pool else await _source_pool(nb, site)
+    if found is None:
+        raise SegmentError("give the pool of NetStream source addresses (a /32 per switch)")
+    sources = {}
+    for name in sorted(wanted):
+        iface = loopbacks.get(name) or await nb.create("dcim/interfaces", {
+            "device": devices[name]["id"], "name": SOURCE_LOOPBACK, "type": "virtual", "description": SOURCE_MARK})
+        ips = await nb.find("ipam/ip-addresses", interface_id=iface["id"])
+        if ips and ipaddress.ip_interface(ips[0]["address"]) in ipaddress.ip_network(found["prefix"]):
+            sources[name] = ips[0]["address"]
+            continue
+        for ip in ips:   # from another pool
+            await nb.delete("ipam/ip-addresses", ip["id"])
+        ip = await nb.allocate_ip(found["id"], {"assigned_object_type": "dcim.interface", "assigned_object_id": iface["id"],
+                                                "status": "active", "description": f"{name} {SOURCE_MARK}"})
+        host = f"{ipaddress.ip_interface(ip['address']).ip}/32"
+        if ip["address"] != host:
+            await nb.update("ipam/ip-addresses", ip["id"], {"address": host})
+        sources[name] = host
+    inband = {"vpn": vpn, "sources": sources}
+    if created:
+        inband |= {"created": created, "vni": vni, "route_target": route_target}
+    return inband
+
+
+async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | None, port: int | None,
+                        vpn=KEEP, switches: list[str] | None = None, pool: str | None = None,
+                        vni: int | None = None, route_target: str | None = None) -> dict:
     """Turn NetStream on (the collector's IPv4 address and UDP port, reached over MEth in
-    `_management_vpn_`) or off; turning it off keeps the address for next time."""
+    `_management_vpn_`) or off; turning it off keeps the address for next time. `vpn` (with
+    `switches`, and `pool` the first time) sends those switches' records in-band from their own
+    LoopBack1023 in that VPN instance; an empty `vpn` puts them back on MEth."""
     if enabled:
         await refuse_on_arista(nb, site, "NetStream")
-    current = await get_netstream(nb, site)
-    host = (host or "").strip() or current["host"]
-    port = port or current["port"] or 2055
+    current = (((await _context(nb, site)).get("data") or {}).get("fabric") or {}).get("netstream") or {}
+    host = (host or "").strip() or current.get("host")
+    port = port or current.get("port") or 2055
     if host is not None:
         try:
             address = ipaddress.IPv4Address(host)
@@ -142,7 +293,17 @@ async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | 
         raise SegmentError("collector port: 1 to 65535")
     if enabled and host is None:
         raise SegmentError("give the collector's address to turn NetStream on")
+    inband = current.get("inband")
+    if vpn is not KEEP:   # after every other check: this writes NetBox
+        inband = await _sources(nb, site, vpn, list(dict.fromkeys(switches or ())), pool, inband, vni, route_target)
     setting = {"enabled": enabled, "host": host, "port": int(port)}
+    if inband:
+        setting["inband"] = inband
+    # Instances whose BGP sections the platform wrote where they already existed (the spines'):
+    # grows only, so those sections go when in-band stops (as syslog's `owned`).
+    owned = sorted(set(current.get("owned_vpns") or ()) | ({inband["vpn"]} if (inband or {}).get("created") else set()))
+    if owned:
+        setting["owned_vpns"] = owned
     await _update_fabric(nb, site, {"netstream": setting}, drop=("netstream",))
     return setting
 

@@ -890,6 +890,13 @@ by segment pair 13 months.
 - `FLOWS_BIND` is this host's address that the Fabric page names as the collector; localhost by default, which no switch can reach.
 - Is anything arriving? `sudo tcpdump -ni any udp port 2055 -c 5` on the host, and
   `sudo docker compose logs flows --since 10m` (stored and dropped counts every 5 s while flows come in).
+- **In-band sources.** Some switches count NetStream records sent over MEth that never arrive. Fabric ›
+  NetStream can then send chosen switches' records from their own `LoopBack1023` in a VPN instance that
+  reaches the collector, a /32 each from a `netstream sources` pool (inside the gateway pool is allowed).
+  A chosen switch without that instance gets it from the platform when its L3 VNI and route target are
+  given (the existing instance's); the switches that already have it then announce its static routes,
+  default route included (`default-route imported`), over EVPN. The collector's network must route the
+  pool back where something checks source addresses.
 
 ## Syslog
 

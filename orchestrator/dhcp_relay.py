@@ -5,7 +5,7 @@ service's, or in a peered segment's. Every leaf where the segment's gateway live
 own loopback in the segment's VPN instance (`dhcp relay giaddr source-interface`), so the
 server's reply comes back to that leaf; Option 82 link-selection tells the server the segment's
 subnet. Intent: the segment's custom field `dhcp_relay` = {"servers": [{"address", "service" or
-"segment"}], "loopback": n}, the number assigned once from 2 to 1023 and kept while relay is on.
+"segment"}], "loopback": n}, the number assigned once from 2 to 1022 and kept while relay is on.
 Derived and kept in step by `sync` (called by every segment publish): an interface `LoopBack<n>`
 on each gateway leaf with one /32 from the fabric's `relay loopbacks` pool.
 """
@@ -17,7 +17,7 @@ from generators import naming
 from orchestrator.segments import SegmentError, _cf, _ref_id, _vendor, display_name
 
 MAX_SERVERS = 8
-FIRST, LAST = 2, 1023          # LoopBack0 and 1 are the switch's own and its VTEP; V300 offers 0-1023
+FIRST, LAST = 2, 1022          # LoopBack0 and 1: own and VTEP; 1023: the NetStream source (V300 offers 0-1023)
 POOL = "relay loopbacks"        # the pool prefix's description: "<fabric name> relay loopbacks"
 MARK = "relay loopback of "     # the interface description that says a loopback is the platform's
 

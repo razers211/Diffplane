@@ -4131,6 +4131,19 @@ export interface components {
             host?: string | null;
             /** Port */
             port?: number | null;
+            /** Vpn */
+            vpn?: string | null;
+            /**
+             * Switches
+             * @default []
+             */
+            switches: string[];
+            /** Pool */
+            pool?: string | null;
+            /** Vni */
+            vni?: number | null;
+            /** Route Target */
+            route_target?: string | null;
         };
         /** NewFabric */
         NewFabric: {

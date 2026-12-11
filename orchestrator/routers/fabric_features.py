@@ -21,6 +21,14 @@ class NetStreamSettings(BaseModel):
     enabled: bool
     host: str | None = None   # the collector's IPv4 address, reached over MEth in _management_vpn_
     port: int | None = None   # UDP, 2055 by default
+    # In-band: these switches send from their own LoopBack1023 in this VPN instance, a /32 each
+    # from `pool` (given once); vpn "" puts them back on MEth; absent: unchanged.
+    vpn: str | None = None
+    switches: list[str] = []
+    pool: str | None = None
+    # where a chosen switch lacks the instance, the platform creates it with these
+    vni: int | None = None
+    route_target: str | None = None
 
 
 class OspfAuthSetting(BaseModel):
@@ -111,8 +119,12 @@ async def remove_switch_account(site: str, name: str, user: str = Depends(curren
 async def set_fabric_netstream(site: str, body: NetStreamSettings, user: str = Depends(current_user),
                                netbox: NetBoxClient = Depends(get_netbox), accounts: Accounts = Depends(get_accounts)) -> dict:
     """Sampled NetStream for every switch of the fabric: intent, deployed as usual."""
-    return await _segment_call(fabric_ntp.set_netstream(netbox, site, body.enabled, body.host, body.port), accounts, user,
-                               "fabric.netstream", f"{site} enabled={body.enabled} host={body.host} port={body.port}")
+    vpn = body.vpn if "vpn" in body.model_fields_set else fabric_ntp.KEEP
+    inband = (f" vpn={body.vpn} switches={','.join(body.switches)} pool={body.pool} vni={body.vni} rt={body.route_target}"
+              if vpn is not fabric_ntp.KEEP else "")
+    return await _segment_call(fabric_ntp.set_netstream(netbox, site, body.enabled, body.host, body.port, vpn, body.switches,
+                                                        body.pool, body.vni, body.route_target),
+                               accounts, user, "fabric.netstream", f"{site} enabled={body.enabled} host={body.host} port={body.port}{inband}")
 
 
 class SyslogSettings(BaseModel):

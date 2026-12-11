@@ -1,7 +1,7 @@
 """The flows service: `python -m flows`.
 
 Runs GoFlow2 (built into the image) on UDP `FLOWS_PORT` (2055), reads the JSON record it prints
-per flow, keeps those of switches the platform knows (by MEth address), names their port and
+per flow, keeps those of switches the platform knows (by MEth address or in-band source), names their port and
 segments, scales them by the sampling rate and writes them to ClickHouse every 5 seconds. Its
 context (switches, ifIndexes, edge ports, segment subnets) is read again every minute. Nothing is
 sent to any switch.
@@ -34,8 +34,12 @@ async def load_context(nb, prometheus) -> Context:
             ctx.exporters[address] = (d["name"], (d.get("site") or {}).get("slug"))
     store = RoutingStore(nb)
     for fabric in fabrics:
-        (services, segments), interfaces = await asyncio.gather(store.fabric_state(fabric),
-                                                                nb.find("dcim/interfaces", site=fabric))
+        (services, segments), interfaces, context = await asyncio.gather(
+            store.fabric_state(fabric), nb.find("dcim/interfaces", site=fabric),
+            nb.find_one("extras/config-contexts", name=f"fabric-{fabric}"))
+        inband = ((((context or {}).get("data") or {}).get("fabric") or {}).get("netstream") or {}).get("inband") or {}
+        for switch, address in (inband.get("sources") or {}).items():   # in-band sources
+            ctx.exporters[address.split("/")[0]] = (switch, fabric)
         for s in segments:
             for a in s.get("attachments") or []:
                 ctx.edge.add((a["device"], a["interface"]))

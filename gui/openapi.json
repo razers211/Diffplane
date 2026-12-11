@@ -15956,6 +15956,58 @@
               }
             ],
             "title": "Port"
+          },
+          "vpn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vpn"
+          },
+          "switches": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Switches",
+            "default": []
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pool"
+          },
+          "vni": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vni"
+          },
+          "route_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Target"
           }
         },
         "type": "object",

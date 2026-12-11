@@ -430,6 +430,20 @@ export interface NetStream {
   enabled: boolean;
   host: string | null; // the collector, reached over MEth in _management_vpn_
   port: number | null;
+  // In-band: these switches send from their own LoopBack1023 in this VPN instance.
+  // created: switches the platform gives the instance, with the existing one's L3 VNI and route target
+  inband?: { vpn: string; sources: Record<string, string>; created?: string[]; vni?: number; route_target?: string } | null;
+  pool?: string | null; // where their /32s come from
+}
+export interface NetStreamSave {
+  enabled: boolean;
+  host: string | null;
+  port: number | null;
+  vpn?: string; // "" back to MEth; left out: unchanged
+  switches?: string[];
+  pool?: string | null;
+  vni?: number | null; // for switches without the instance
+  route_target?: string | null;
 }
 export interface Syslog {
   enabled: boolean;
@@ -438,7 +452,7 @@ export interface Syslog {
 }
 export const saveSyslog = (site: string, s: Syslog) => put<Syslog>("/fabrics/{site}/syslog", { path: { site }, body: s });
 export const fetchArchitecture = (site: string) => get<FabricArchitecture>("/fabrics/{site}", { path: { site } });
-export const saveNetStream = (site: string, n: NetStream) => put<NetStream>("/fabrics/{site}/netstream", { path: { site }, body: n });
+export const saveNetStream = (site: string, n: NetStreamSave) => put<NetStream>("/fabrics/{site}/netstream", { path: { site }, body: n });
 export const saveNtp = (site: string, ntp: Ntp) => put<Ntp>("/fabrics/{site}/ntp", { path: { site }, body: ntp });
 // fabric settings set in the GUI, deploys allowed per fabric, deleting a fabric
 export const saveSnmp = (site: string, location: string, contact: string) => put<object>("/fabrics/{site}/snmp", { path: { site }, body: { location, contact } });

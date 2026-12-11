@@ -2,6 +2,7 @@
 fabric and keeps them afterwards; no servers means the platform manages no NTP."""
 
 import asyncio
+import ipaddress
 
 import pytest
 from fastapi.testclient import TestClient
@@ -93,7 +94,7 @@ def test_api_lists_the_fabrics():
 def test_netstream_is_off_until_turned_on_keeps_its_collector_and_survives_a_reseed():
     """per fabric from the Fabric page; off keeps the address for next time."""
     nb = example_netbox()
-    assert asyncio.run(fabric_ntp.get_netstream(nb, "example")) == {"enabled": False, "host": None, "port": None}
+    assert asyncio.run(fabric_ntp.get_netstream(nb, "example")) == {"enabled": False, "host": None, "port": None, "inband": None, "pool": None}
     assert asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None)) == {
         "enabled": True, "host": "198.51.100.2", "port": 2055}
     asyncio.run(seed(nb, load(EXAMPLE)))
@@ -158,3 +159,73 @@ def test_the_fabric_api_turns_syslog_on_without_showing_what_it_owns(monkeypatch
     finally:
         for dep in (get_netbox, app_module._intent_unfrozen, app_module.get_accounts):
             app.dependency_overrides.pop(dep, None)
+
+
+def test_in_band_netstream_gives_each_chosen_switch_a_loopback_from_the_pool_and_back_to_meth(monkeypatch):
+    """NetStream sent over MEth may never arrive, so chosen switches send from their own LoopBack1023 in a VPN instance that reaches the collector."""
+    nb = example_netbox()
+    monkeypatch.setattr(fabric_ntp, "_vpns_on", lambda nb, site, switch: asyncio.sleep(0, {"MGMT"}))
+    with pytest.raises(SegmentError, match="pool"):
+        asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "MGMT", ["leaf1"]))
+    with pytest.raises(SegmentError, match="management path"):
+        asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "_management_vpn_", ["leaf1"]))
+    with pytest.raises(SegmentError, match="planned"):
+        asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "MGMT", ["leaf2"], "10.250.198.0/24"))
+    with pytest.raises(SegmentError, match="no VPN instance OTHER"):
+        asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "OTHER", ["leaf1"], "10.250.198.0/24"))
+    setting = asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "MGMT", ["leaf1"], "10.250.198.0/24"))
+    assert setting == {"enabled": True, "host": "198.51.100.2", "port": 2055,
+                       "inband": {"vpn": "MGMT", "sources": {"leaf1": "10.250.198.1/32"}}}
+    # unchanged by a save that does not name it, kept when NetStream goes off, and by a reseed
+    asyncio.run(fabric_ntp.set_netstream(nb, "example", False, None, None))
+    asyncio.run(seed(nb, load(EXAMPLE)))
+    got = asyncio.run(fabric_ntp.get_netstream(nb, "example"))
+    assert got["inband"] == setting["inband"] and got["pool"] == "10.250.198.0/24"
+    # the same choice keeps the same address
+    assert asyncio.run(fabric_ntp.set_netstream(nb, "example", True, None, None, "MGMT", ["leaf1"]))["inband"] == setting["inband"]
+    back = asyncio.run(fabric_ntp.set_netstream(nb, "example", True, None, None, ""))
+    assert "inband" not in back
+    assert asyncio.run(nb.find("dcim/interfaces", site="example", name="LoopBack1023")) == []
+
+
+def test_a_switchs_vpn_instances_include_those_an_import_left_alone():
+    nb = example_netbox()
+    site = asyncio.run(nb.find_one("dcim/sites", slug="example"))
+    asyncio.run(nb.create("extras/config-contexts", {"name": "overrides-example", "sites": [site["id"]], "data": {"overrides": {
+        "devices": {"leaf1": {"management": {"vpn_instances": ["MGMT"]}, "kept_vpns": ["FIREWALL"]}}}}}))
+    found = asyncio.run(fabric_ntp._vpns_on(nb, "example", "leaf1"))
+    assert {"MGMT", "FIREWALL"} <= found and "MGMT" not in asyncio.run(fabric_ntp._vpns_on(nb, "example", "leaf2"))
+
+
+def test_in_band_on_a_switch_without_the_instance_needs_its_vni_and_route_target(monkeypatch):
+    """A switch without MGMT gets it from the platform with the existing instance's L3 VNI and route target, and owns the spines' BGP sections for it from then on."""
+    nb = example_netbox()
+    monkeypatch.setattr(fabric_ntp, "_vpns_on", lambda nb, site, switch: asyncio.sleep(0, set()))
+    args = ("example", True, "198.51.100.2", None, "MGMT", ["leaf1"], "10.250.198.0/24")
+    with pytest.raises(SegmentError, match="has no VPN instance MGMT: give its L3 VNI"):
+        asyncio.run(fabric_ntp.set_netstream(nb, *args))
+    with pytest.raises(SegmentError, match="1 to 65535"):
+        asyncio.run(fabric_ntp.set_netstream(nb, *args, 70000, "20110:20110"))
+    with pytest.raises(SegmentError, match="not a route target"):
+        asyncio.run(fabric_ntp.set_netstream(nb, *args, 20110, "nope"))
+    setting = asyncio.run(fabric_ntp.set_netstream(nb, *args, 20110, "20110:20110"))
+    assert setting["inband"] == {"vpn": "MGMT", "sources": {"leaf1": "10.250.198.1/32"}, "created": ["leaf1"],
+                                 "vni": 20110, "route_target": "20110:20110"}
+    assert setting["owned_vpns"] == ["MGMT"]
+    back = asyncio.run(fabric_ntp.set_netstream(nb, "example", True, None, None, ""))
+    assert "inband" not in back and back["owned_vpns"] == ["MGMT"]
+
+
+def test_the_source_pool_may_lie_in_the_gateway_pool_but_not_over_a_segments_subnet(monkeypatch):
+    """The pool may sit inside the gateway pool, never over another prefix."""
+    nb = example_netbox()
+    monkeypatch.setattr(fabric_ntp, "_vpns_on", lambda nb, site, switch: asyncio.sleep(0, {"MGMT"}))
+    vrf = asyncio.run(nb.find_one("ipam/vrfs", name="fabric-example"))
+    pool = next(p for p in asyncio.run(nb.find("ipam/prefixes", vrf_id=vrf["id"])) if p["description"].endswith("segment gateway subnets"))
+    inside = ipaddress.ip_network(pool["prefix"])
+    first, second = list(inside.subnets(new_prefix=24))[-2:]
+    asyncio.run(nb.create("ipam/prefixes", {"prefix": str(second), "vrf": vrf["id"], "description": "a segment"}))
+    with pytest.raises(SegmentError, match="overlaps"):
+        asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "MGMT", ["leaf1"], str(second)))
+    got = asyncio.run(fabric_ntp.set_netstream(nb, "example", True, "198.51.100.2", None, "MGMT", ["leaf1"], str(first)))
+    assert ipaddress.ip_interface(got["inband"]["sources"]["leaf1"]) in first

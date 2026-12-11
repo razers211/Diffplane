@@ -16,3 +16,13 @@ def test_imported_samples_its_vlan_trunks_and_skips_port_less_services_and_trunk
     device = SimpleNamespace(name="rack1-leaf1")
     assert netstream.edge_ports(device) == ["10GE1/0/3", "Eth-Trunk1"]
     assert netstream.uplinks(device) == ["100GE1/0/1"]
+
+
+def test_an_in_band_switch_sends_from_its_own_loopback_in_the_chosen_vpn_instance():
+    """In-band from LoopBack1023 in MGMT."""
+    def device(name):
+        inband = {"vpn": "MGMT", "sources": {"spine1": "10.250.198.1/32"}}
+        return SimpleNamespace(name=name, config_context={"fabric": {"netstream": {
+            "enabled": True, "host": "198.51.100.2", "port": 2055, "inband": inband}}})
+    assert netstream.inband_source(device("spine1")) == ("MGMT", "10.250.198.1/32")
+    assert netstream.inband_source(device("spine2")) is None

@@ -273,10 +273,24 @@ def not_management(device: Any, kind: str) -> str:
     return f"(?!({'|'.join(re.escape(str(n)) for n in names)})(?!\\S))" if names else ""
 
 
-def left_alone_vpns(device: Any) -> list[str]:
+def imported_vpns(device: Any) -> list[str]:
     """This switch's management VPN instances and those the import keeps as they are (`kept_vpns`:
     VPN instances bound to no interface)."""
     return management(device, "vpn_instances") + list(device_value(device, "kept_vpns", []) or [])
+
+
+def netstream_vpn(device: Any) -> str | None:
+    """The VPN instance the NetStream generator creates on this switch for its in-band source
+    (a leaf without the instance), owned by it and not by kind."""
+    setting = ((device.config_context or {}).get("fabric") or {}).get("netstream") or {}
+    inband = setting.get("inband") or {}
+    return inband.get("vpn") if setting.get("enabled") and device.name in (inband.get("created") or ()) else None
+
+
+def left_alone_vpns(device: Any) -> list[str]:
+    """VPN instances the by-kind owners (TenantVrfs, FirewallBgp) leave alone on this switch."""
+    created = netstream_vpn(device)
+    return imported_vpns(device) + ([created] if created else [])
 
 
 def managed_vpn(device: Any, base: str) -> str:

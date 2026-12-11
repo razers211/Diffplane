@@ -84,7 +84,7 @@ def test_the_api_names_the_architecture(nb):
         assert fabric == {
             "site": SITE, "architecture": "centralized", "gateway_pair": ["c-gw1", "c-gw2"],
             "ntp": {"servers": ["192.0.2.1", "192.0.2.2"], "vpn_instance": None},
-            "netstream": {"enabled": False, "host": None, "port": None},
+            "netstream": {"enabled": False, "host": None, "port": None, "inband": None, "pool": None},
             "syslog": {"enabled": False, "host": None, "port": None}, "relay_pool": None, "ipv6_pool": None}
         app.dependency_overrides[get_netbox] = example_netbox
         assert client.get("/fabrics/example").json()["architecture"] == "symmetric"
