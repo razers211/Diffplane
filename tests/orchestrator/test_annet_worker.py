@@ -128,3 +128,29 @@ def test_a_failed_connection_is_tried_again_other_errors_are_not(tmp_path, monke
     assert asyncio.run(runner._run("deploy", "leaf1")) == other and sent == ["deploy"]   # never a rejected patch
     sent = calls([dial, ok])
     assert asyncio.run(runner._run("gen", "leaf1")) == dial and sent == ["gen"]   # gen never connects
+
+
+def test_two_runs_never_share_a_worker_while_stale_ones_are_stopped(tmp_path, monkeypatch):
+    """Drift diffs every switch at once just as the idle workers have aged out: a run stopping a
+    stale worker must not hand out, or put back, a worker another run took meanwhile (exit -9)."""
+    import orchestrator.annet as annet_module
+
+    class Fake:
+        def __init__(self, name, code, used):
+            self.name, self.code, self.used = name, code, used
+            self.process = type("P", (), {"returncode": None})()
+
+        async def kill(self):
+            await asyncio.sleep(0.01)   # killpg then wait: the event loop runs others meanwhile
+            self.process.returncode = -9
+
+    monkeypatch.setattr(annet_module, "_code_version", lambda root: "now")
+    runner = AnnetRunner(cwd=tmp_path, timeout=60)
+    now = annet_module.time.monotonic()
+    runner._idle = [Fake("stale", "old", now), Fake("a", "now", now), Fake("b", "now", now)]
+
+    async def both():
+        return await asyncio.gather(runner._take(), runner._take())
+    first, second = asyncio.run(both())
+    assert {first.name, second.name} == {"a", "b"}
+    assert runner._idle == [] and first.process.returncode is None and second.process.returncode is None

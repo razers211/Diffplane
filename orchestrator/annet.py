@@ -240,15 +240,16 @@ class AnnetRunner:
     async def _take(self) -> "_Worker":
         """An idle worker on the current code, else a new one; stale and long-idle ones are stopped."""
         code, now = _code_version(self.cwd), time.monotonic()
-        keep = []
-        for worker in self._idle:
-            if worker.code == code and now - worker.used < IDLE_SECONDS and worker.process.returncode is None:
-                keep.append(worker)
-            else:
-                await worker.kill()
-        self._idle = keep
-        if self._idle:
-            return self._idle.pop()
+        # Sorted and taken with no await in between: other runs take and give back workers while a
+        # stale one is being killed (two runs once got one worker, killed under them: exit -9).
+        fresh = [w for w in self._idle if w.code == code and now - w.used < IDLE_SECONDS and w.process.returncode is None]
+        stale = [w for w in self._idle if w not in fresh]
+        self._idle = fresh
+        worker = self._idle.pop() if self._idle else None
+        for old in stale:
+            await old.kill()
+        if worker is not None:
+            return worker
         process = await asyncio.create_subprocess_exec(
             *self.command, cwd=self.cwd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,   # Annet's own log can quote configs: errors come in the reply
@@ -257,9 +258,9 @@ class AnnetRunner:
         return _Worker(process, code)
 
     async def close(self) -> None:
-        for worker in self._idle:
+        idle, self._idle = self._idle, []
+        for worker in idle:
             await worker.kill()
-        self._idle = []
 
 
 class _Worker:
