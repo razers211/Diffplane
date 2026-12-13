@@ -882,7 +882,7 @@ When an update changes the list of active services (`ha/agent.sh`), also run
 
 NetStream is turned on per fabric from the Fabric page (collector address and UDP port); the switches
 then export 1-in-1024 samples over MEth in `_management_vpn_`. The `flows` service (GoFlow2 inside)
-receives them and writes to the `clickhouse` service: raw rows 7 days, per minute 90 days, per hour
+receives them and writes to the `clickhouse` service: raw rows 30 days, per minute 90 days, per hour
 by segment pair 13 months.
 
 - `deploy/.env` needs `CLICKHOUSE_PASSWORD` (gen_env.py makes one for a new install; for an existing

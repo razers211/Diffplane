@@ -8,7 +8,7 @@ import { useFetch } from "./useFetch";
 // (servers, services) are the totals; uplinks (VXLAN inner) are a second view, because a flow between
 // two leaves is sampled at both. Overview › Flows for the fabric, a Flows tab per switch.
 
-const WINDOWS: [number, string][] = [[15, "15 min"], [60, "1 h"], [360, "6 h"], [1440, "24 h"], [10080, "7 d"]];
+const WINDOWS: [number, string][] = [[15, "15 min"], [60, "1 h"], [360, "6 h"], [1440, "24 h"], [10080, "7 d"], [43200, "30 d"]];
 const PROTOCOLS: Record<number, string> = { 1: "ICMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 58: "ICMPv6", 132: "SCTP" };
 
 const ICMP_TYPES: Record<number, string> = { 0: "echo reply", 3: "unreachable", 8: "ping", 11: "time exceeded" };

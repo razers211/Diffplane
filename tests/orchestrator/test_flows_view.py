@@ -65,7 +65,7 @@ def test_the_api():
     try:
         assert client.get("/fabrics/example/flows", params={"minutes": 1440}).json()["total"]["records"] == 40
         assert client.get("/fabrics/example/flows", params={"minutes": 7}).status_code == 400
-        assert client.get("/fabrics/example/flows", params={"minutes": 10080}).status_code == 200   # a week
+        assert client.get("/fabrics/example/flows", params={"minutes": 43200}).status_code == 200   # 30 days
         assert client.get("/fabrics/example/flows", params={"minutes": 5}).status_code == 200   # the NOC's window
         assert client.get("/devices/leaf1/flows").json()["device"] == "leaf1"
         assert client.get("/devices/nope/flows").status_code == 404

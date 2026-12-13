@@ -1,12 +1,12 @@
 """The flows pages: top talkers, conversations and segment pairs of a fabric or one switch,
-read from ClickHouse (written by the flows service). Windows up to a week read the raw rows
-(kept 7 days), which carry the segment names.
+read from ClickHouse (written by the flows service). Windows up to 30 days read the raw rows
+(kept 30 days), which carry the segment names.
 
 Edge records (server ports and service ports) are the totals; uplink records (VXLAN inner) are a
 second view, because a flow between two leaves is sampled at both.
 """
 
-WINDOWS = (5, 15, 60, 360, 1440, 10080)   # 5: the NOC's top flows; 10080: a week, as long as raw rows are kept
+WINDOWS = (5, 15, 60, 360, 1440, 10080, 43200)   # 5: the NOC's top flows; up to 30 days, as long as raw rows are kept
 KINDS = ("edge", "vxlan")
 LIMIT = 20
 

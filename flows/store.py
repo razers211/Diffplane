@@ -1,4 +1,4 @@
-"""Flows in ClickHouse: raw rows 7 days, per minute 90 days, per hour by
+"""Flows in ClickHouse: raw rows 30 days, per minute 90 days, per hour by
 segment pair 13 months. ClickHouse aggregates by itself (materialized views into SummingMergeTree
 tables), so the flows service only inserts raw rows. Spoken to over its HTTP interface."""
 
@@ -6,12 +6,15 @@ import httpx
 
 COLUMNS = ("site LowCardinality(String), exporter LowCardinality(String), kind LowCardinality(String)")
 
+RAW_DAYS = 30   # how long raw rows are kept (the flows pages' longest window)
+RAW_TTL = f"time + INTERVAL {RAW_DAYS} DAY"
+
 SCHEMA = [
     f"""CREATE TABLE IF NOT EXISTS flows_raw (
         time DateTime, {COLUMNS}, interface LowCardinality(String),
         src IPv4, dst IPv4, proto UInt8, src_port UInt16, dst_port UInt16, bytes UInt64, packets UInt64,
         src_segment LowCardinality(String), dst_segment LowCardinality(String)
-    ) ENGINE = MergeTree PARTITION BY toDate(time) ORDER BY (site, time) TTL time + INTERVAL 7 DAY""",
+    ) ENGINE = MergeTree PARTITION BY toDate(time) ORDER BY (site, time) TTL {RAW_TTL}""",
     # By host pair, protocol and destination port (source ports are mostly ephemeral).
     f"""CREATE TABLE IF NOT EXISTS flows_minute (
         minute DateTime, {COLUMNS}, src IPv4, dst IPv4, proto UInt8, dst_port UInt16,
@@ -61,6 +64,13 @@ class ClickHouse:
     async def create(self) -> None:
         for statement in SCHEMA:
             await self.execute(replicated(statement, self.cluster) if self.cluster else statement)
+        # A table made before the retention changed keeps its old TTL: change it once (ClickHouse
+        # then recomputes the TTL of the rows it holds, so none goes at the old age).
+        found = await self.rows("SELECT create_table_query AS q FROM system.tables WHERE database = {db:String}"
+                                " AND name = 'flows_raw'", db=self.database)
+        if found and f"TTL time + toIntervalDay({RAW_DAYS})" not in found[0]["q"]:   # as ClickHouse shows it
+            await self.execute(f"ALTER TABLE flows_raw{f' ON CLUSTER {self.cluster}' if self.cluster else ''}"
+                               f" MODIFY TTL {RAW_TTL}")
 
     async def insert(self, rows: list[dict]) -> None:
         import json
