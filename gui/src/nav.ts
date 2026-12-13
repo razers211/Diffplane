@@ -1,7 +1,7 @@
 // Hash routes: five menu entries, each with its own pages. The orchestrator
 // only serves static files, so every page is a hash. Addresses of older versions redirect.
 //
-//   #/overview                #/overview/health           #/overview/timeline     #/overview/capacity   #/overview/flows   #/overview/noc[/wall]
+//   #/overview                #/overview/health           #/overview/timeline     #/overview/capacity   #/overview/flows   #/overview/noc[/wall]   #/overview/ipam
 //   #/network                 #/network/routing           #/network/routing/<device or pair>   #/network/trace   #/network/security   #/network/qos   #/network/ports   #/network/protection
 //   #/switches                #/switches/inventory        #/switches/add        #/switches/software
 //   #/switches/<name>[/<tab>] tabs: ports (default), trunks, routing, control, hardware, flows, logs, history, config, settings
@@ -20,6 +20,7 @@ export type Route =
   | { page: "capacity" }
   | { page: "flows" }
   | { page: "noc"; wall: boolean }
+  | { page: "ipam" }
   | { page: "network" }
   | { page: "network-routing" }
   | { page: "trace" }
@@ -71,6 +72,7 @@ export function parse(hash: string): Route {
   if (a === "overview" && b === "capacity") return { page: "capacity" };
   if (a === "overview" && b === "flows") return { page: "flows" };
   if (a === "overview" && b === "noc") return { page: "noc", wall: c === "wall" };
+  if (a === "overview" && b === "ipam") return { page: "ipam" };
   if (a === "network") {
     if (b === "routing" && c) return { page: "routing-target", target: c };
     if (b === "trace") return { page: "trace" };

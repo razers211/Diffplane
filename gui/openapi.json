@@ -12520,6 +12520,189 @@
         }
       }
     },
+    "/fabrics/{site}/ipam": {
+      "get": {
+        "summary": "Fabric Ipam",
+        "description": "Each routed segment's addresses in use and stale, address conflicts and the fabric's pools;\nthe segments themselves are GET /segments.",
+        "operationId": "fabric_ipam_fabrics__site__ipam_get",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Site"
+            }
+          },
+          {
+            "name": "fabric_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fabric Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Fabric Ipam Fabrics  Site  Ipam Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/fabrics/{site}/ipam/{vni}": {
+      "get": {
+        "summary": "Fabric Ipam Segment",
+        "description": "A routed segment's hosts (each address with its MAC, switch, port, first and last seen) and\nhow many addresses were seen each day of the last 30.",
+        "operationId": "fabric_ipam_segment_fabrics__site__ipam__vni__get",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Site"
+            }
+          },
+          {
+            "name": "vni",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Vni"
+            }
+          },
+          {
+            "name": "fabric_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fabric Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Fabric Ipam Segment Fabrics  Site  Ipam  Vni  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/fabrics/{site}/ipam/read": {
+      "post": {
+        "summary": "Fabric Ipam Read",
+        "description": "Read every active switch's ARP, ND and MAC tables now and store them (viewers too: it changes\nnothing on the switches); the switches that could not be read.",
+        "operationId": "fabric_ipam_read_fabrics__site__ipam_read_post",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Site"
+            }
+          },
+          {
+            "name": "fabric_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fabric Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Fabric Ipam Read Fabrics  Site  Ipam Read Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/fabrics/{site}/trace": {
       "get": {
         "summary": "Path Trace",

@@ -23,6 +23,7 @@ import { ChangesPending, PendingBar, usePending } from "./Changes";
 import { DraftBar, useDraft } from "./Draft";
 import { Overview } from "./Overview";
 import { Noc } from "./Noc";
+import { IpamPage } from "./Ipam";
 import { CapacityPage } from "./Capacity";
 import { FlowsView } from "./Flows";
 import { HealthPage } from "./Health";
@@ -100,6 +101,7 @@ const SUBTABS: Partial<Record<Section, { label: string; href: string; pages: Rou
     { label: "Capacity", href: "#/overview/capacity", pages: ["capacity"] },
     { label: "Flows", href: "#/overview/flows", pages: ["flows"] },
     { label: "NOC", href: "#/overview/noc", pages: ["noc"] },
+    { label: "IPAM", href: "#/overview/ipam", pages: ["ipam"] },
   ],
   network: [
     { label: "Segments", href: "#/network", pages: ["network"] },
@@ -139,6 +141,7 @@ function title(route: Route): string {
     case "capacity": return "Overview / Capacity";
     case "flows": return "Overview / Flows";
     case "noc": return "Overview / NOC";
+    case "ipam": return "Overview / IPAM";
     case "add-switches": return "Switches / Add switches";
     case "inventory": return "Switches / Inventory";
     case "software": return "Switches / Software";
@@ -314,6 +317,7 @@ export function App() {
             {route.page === "capacity" && <CapacityPage site={site} />}
             {route.page === "flows" && <FlowsView site={site} />}
             {route.page === "noc" && <Noc site={site} wall={false} />}
+            {route.page === "ipam" && <IpamPage site={site} />}
             {route.page === "users" && <Users me={user.username} />}
             {route.page === "welcome" && <Welcome />}
             {route.page === "settings" && <Settings />}

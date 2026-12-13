@@ -4,7 +4,7 @@ import { TOURS, visibleSteps } from "./tours";
 
 describe("walk-throughs", () => {
   it("covers every page, with short steps", () => {
-    const pages = ["overview", "health", "timeline", "capacity", "flows", "noc", "network", "network-routing", "routing-target", "trace", "ports", "security", "qos", "protection", "switches", "inventory", "add-switches", "switch", "software", "upgrade",
+    const pages = ["overview", "health", "timeline", "capacity", "flows", "noc", "ipam", "network", "network-routing", "routing-target", "trace", "ports", "security", "qos", "protection", "switches", "inventory", "add-switches", "switch", "software", "upgrade",
       "changes", "history", "audit", "deploy", "check", "fabric", "new-fabric", "import-fabric", "dci", "users", "welcome", "settings", "directory"];
     expect(Object.keys(TOURS).sort()).toEqual([...pages].sort());
     for (const [page, steps] of Object.entries(TOURS)) {

@@ -10,7 +10,7 @@ const REFRESH_MS = 30_000;
 const KINDS: [string, string][] = [
   ["", "everything"], ["link", "links"], ["bgp", "BGP"], ["ospf", "OSPF"], ["mlag", "M-LAG"], ["hardware", "hardware"],
   ["optic", "optics"], ["polling", "polling"], ["alert", "alerts"], ["drift", "drift"], ["health", "health"],
-  ["change", "deploys and intent"], ["window", "change windows"],
+  ["change", "deploys and intent"], ["window", "change windows"], ["ipam", "address conflicts"],
 ];
 const SPANS: [string, number][] = [["last hour", 1], ["last 24 hours", 24], ["last 7 days", 168], ["last 90 days", 2160]];
 const TONE = { problem: "bad", recovered: "good", change: "info" } as const;
@@ -18,6 +18,7 @@ const TONE = { problem: "bad", recovered: "good", change: "info" } as const;
 export function eventTitle(e: TimelineEvent): string {
   if (e.kind === "change") return e.subject.replace(".", " ");
   if (e.kind === "alert") return `${e.subject} ${e.state}`;
+  if (e.kind === "ipam") return `${e.subject} answered by two MACs`;
   if (e.kind === "health") return `${e.device ? "health" : "fabric health"} ${e.previous ?? "?"} → ${e.state}`;
   return `${e.subject}: ${e.previous ? `${e.previous} → ` : ""}${e.state}`;
 }

@@ -41,7 +41,8 @@ def replicated(statement: str, cluster: str) -> str:
 
     statement = re.sub(r"^(CREATE (?:TABLE|MATERIALIZED VIEW) IF NOT EXISTS \w+)", rf"\1 ON CLUSTER {cluster}", statement)
     return statement.replace("ENGINE = MergeTree", "ENGINE = ReplicatedMergeTree").replace(
-        "ENGINE = SummingMergeTree(", "ENGINE = ReplicatedSummingMergeTree(")
+        "ENGINE = SummingMergeTree(", "ENGINE = ReplicatedSummingMergeTree(").replace(
+        "ENGINE = AggregatingMergeTree", "ENGINE = ReplicatedAggregatingMergeTree")
 
 
 class ClickHouse:

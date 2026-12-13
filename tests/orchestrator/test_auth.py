@@ -185,7 +185,8 @@ def test_every_write_route_needs_operator_or_approver():
     from orchestrator.app import ADMIN, APPROVE, OPERATE, api_routes
 
     writes = [r for r in api_routes() if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
-              and not r.path.startswith("/auth/") and r.path != "/setup"]   # /setup: its one-time code
+              and not r.path.startswith("/auth/") and r.path != "/setup"   # /setup: its one-time code
+              and r.path != "/fabrics/{site}/ipam/read"]   # reads switch tables only; viewers too
     assert len(writes) > 10
     for route in writes:
         checks = {d.dependency for d in route.dependencies}

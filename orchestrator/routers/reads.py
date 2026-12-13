@@ -1,7 +1,10 @@
 """Live reads: flows, logs, path trace, reachability, routing tables and BGP."""
 
+import asyncio
+import time
+
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from orchestrator import segments as segs
 from orchestrator import routes as rv
@@ -72,6 +75,57 @@ async def fabric_logs(site: str, severity: int = 4, text: str = "", hours: int =
     from syslogs import store
 
     return await _flows_call(store.messages(clickhouse, None, severity, text.strip(), hours, limit, site=site))
+
+
+@router.get("/fabrics/{site}/ipam", dependencies=[LOGIN])
+async def fabric_ipam(site: str, request: Request, netbox: NetBoxClient = Depends(get_netbox),
+                      clickhouse=Depends(get_clickhouse)) -> dict:
+    """Each routed segment's addresses in use and stale, address conflicts and the fabric's pools;
+    the segments themselves are GET /segments."""
+    from orchestrator import ipam
+
+    async def summary():
+        await ipam.create(clickhouse)
+        segments, rows = await asyncio.gather(ipam.fabric_segments(netbox, site), ipam.hosts(clickhouse, site))
+        return ipam.summarize(segments, rows, time.time())
+    try:
+        found, pools = await asyncio.gather(_flows_call(summary()), ipam.pools(netbox, site))
+    except NetBoxError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    sweep = getattr(request.app.state, "ipam", None)
+    return {**found, "pools": pools, "interval": sweep and sweep.interval}
+
+
+@router.get("/fabrics/{site}/ipam/{vni}", dependencies=[LOGIN])
+async def fabric_ipam_segment(site: str, vni: int, netbox: NetBoxClient = Depends(get_netbox),
+                              clickhouse=Depends(get_clickhouse)) -> dict:
+    """A routed segment's hosts (each address with its MAC, switch, port, first and last seen) and
+    how many addresses were seen each day of the last 30."""
+    from orchestrator import ipam
+
+    try:
+        segment = next((s for s in await ipam.fabric_segments(netbox, site) if s["vni"] == vni), None)
+    except NetBoxError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    if segment is None:
+        raise HTTPException(status_code=404, detail=f"no routed segment with VNI {vni} in {site}")
+    networks = [str(n) for n in ipam.segment_networks(segment) if n]
+
+    async def read():
+        await ipam.create(clickhouse)
+        return await asyncio.gather(ipam.hosts(clickhouse, site, networks), ipam.history(clickhouse, site, networks))
+    rows, days = await _flows_call(read())
+    return {"vni": vni, "hosts": ipam.detail(segment, rows, time.time()), "history": days}
+
+
+@router.post("/fabrics/{site}/ipam/read", dependencies=[LOGIN])
+async def fabric_ipam_read(site: str, request: Request, clickhouse=Depends(get_clickhouse)) -> dict:
+    """Read every active switch's ARP, ND and MAC tables now and store them (viewers too: it changes
+    nothing on the switches); the switches that could not be read."""
+    sweep = getattr(request.app.state, "ipam", None)
+    if sweep is None:
+        raise HTTPException(status_code=503, detail="the platform database is not configured")
+    return {"unread": await _flows_call(sweep.read(site))}
 
 
 @router.get("/fabrics/{site}/trace", dependencies=[LOGIN])

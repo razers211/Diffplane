@@ -48,6 +48,13 @@ export const TOURS: Partial<Record<Route["page"], TourStep[]>> = {
     { selector: "[data-tour='security-matrix']", text: "The same contracts as a table: rows reach columns. The reply traffic is always allowed with them." },
     { selector: "[data-tour='security-counters']", text: "Pick a switch and read its counters now: packets each contract matched and dropped there." },
   ],
+  ipam: [
+    { selector: "[data-tour='ipam-tiles']", text: "Addresses across the fabric: how many hosts use the routed subnets, the fullest subnet, addresses answered by two MACs, and hosts seen for the first time this week." },
+    { selector: "[data-tour='ipam-segments']", text: "Every segment with its subnet and how full it is (blue in use, grey stale: not seen for 7 days). Click a routed segment to see its addresses." },
+    { selector: "[data-tour='ipam-read']", text: "The platform reads the switches' ARP, ND and MAC tables every 5 minutes; Read now does it at once. Nothing is changed on the switches." },
+    { selector: "[data-tour='ipam-segment']", text: "One square per address: point at one to see which MAC, switch and port have it. The hosts list says when each was first and last seen (kept 13 months)." },
+    { selector: "[data-tour='ipam-pools']", text: "The fabric's address pools and how much of each is allocated in NetBox." },
+  ],
   noc: [
     { selector: "[data-tour='noc-health']", text: "The fabric's health: its worst switch or link sets the score, with the reasons." },
     { selector: "[data-tour='noc-alerts']", text: "Alerts firing now, critical first." },

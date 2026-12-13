@@ -137,6 +137,9 @@ async def lifespan(app: FastAPI):
             app.state.anomalies.start()
         app.state.inventory_sweep = switch_inventory.Sweep(sessions, app.state.netbox)
         app.state.inventory_sweep.start()
+        from orchestrator import ipam   # hosts in the segments, read every 5 minutes
+        app.state.ipam = ipam.Sweep(app.state.netbox, app.state.clickhouse, app.state.events)
+        app.state.ipam.start()
     app.state.setup = FirstSetup()
     app.state.throttle = Throttle()   # failed sign-ins per client address
     await app.state.setup.start(app.state.accounts)   # no account yet: a setup code in the log
@@ -148,6 +151,8 @@ async def lifespan(app: FastAPI):
     if app.state.ztp is not None:
         await app.state.ztp.stop()
         await app.state.inventory_sweep.stop()
+    if getattr(app.state, "ipam", None) is not None:
+        await app.state.ipam.stop()
     if app.state.drift is not None:
         await app.state.drift.stop()
     if getattr(app.state, "windows", None) is not None:
@@ -171,7 +176,8 @@ async def lifespan(app: FastAPI):
 
 
 # Requests that act on the live platform even in draft mode: sign-in, jobs and change sets.
-LIVE_IN_DRAFT_MODE = ("/auth", "/deploy-jobs", "/upgrade-jobs", "/snmp-password-jobs", "/diff-jobs", "/fabrics/{site}/change-sets")
+LIVE_IN_DRAFT_MODE = ("/auth", "/deploy-jobs", "/upgrade-jobs", "/snmp-password-jobs", "/diff-jobs", "/fabrics/{site}/change-sets",
+                      "/fabrics/{site}/ipam/read")   # reads the switches' tables: no intent
 
 
 async def _draft_scope(request: Request) -> None:

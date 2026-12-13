@@ -3087,6 +3087,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fabrics/{site}/ipam": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fabric Ipam
+         * @description Each routed segment's addresses in use and stale, address conflicts and the fabric's pools;
+         *     the segments themselves are GET /segments.
+         */
+        get: operations["fabric_ipam_fabrics__site__ipam_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fabrics/{site}/ipam/{vni}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fabric Ipam Segment
+         * @description A routed segment's hosts (each address with its MAC, switch, port, first and last seen) and
+         *     how many addresses were seen each day of the last 30.
+         */
+        get: operations["fabric_ipam_segment_fabrics__site__ipam__vni__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fabrics/{site}/ipam/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fabric Ipam Read
+         * @description Read every active switch's ARP, ND and MAC tables now and store them (viewers too: it changes
+         *     nothing on the switches); the switches that could not be read.
+         */
+        post: operations["fabric_ipam_read_fabrics__site__ipam_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fabrics/{site}/trace": {
         parameters: {
             query?: never;
@@ -12016,6 +12079,112 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fabric_ipam_fabrics__site__ipam_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: {
+                fabric_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fabric_ipam_segment_fabrics__site__ipam__vni__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+                vni: number;
+            };
+            cookie?: {
+                fabric_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fabric_ipam_read_fabrics__site__ipam_read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site: string;
+            };
+            cookie?: {
+                fabric_session?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

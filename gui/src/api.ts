@@ -898,6 +898,20 @@ export const fetchReach = (site: string, source: string, destination: string, pr
   get<Reach>("/fabrics/{site}/reach", { path: { site }, query: { from: source, to: destination, proto: proto || undefined, port: port || undefined } });
 export const fetchKnownHosts = (site: string) => get<{ hosts: KnownHost[]; unread: string[] }>("/fabrics/{site}/reach/hosts", { path: { site } });
 
+// IPAM: addresses in use per routed segment, read from the switches every 5 minutes.
+export interface IpamSegment { vni: number; in_use: number; stale: number; conflicts: number; in_use6: number; size: number }
+export interface IpamPool { name: string; prefix: string; allocated: number; unit: string; share: number }
+export interface Ipam {
+  segments: IpamSegment[]; in_use: number; size: number; new_this_week: number;
+  conflicts: { ip: string; macs: string[] }[]; read_at: number | null; pools: IpamPool[]; interval: number | null;
+}
+export type IpamState = "in use" | "stale" | "conflict";
+export interface IpamHost { ip: string; mac: string; switch: string; interface: string; first: number; last: number; state: IpamState }
+export const fetchIpam = (site: string) => get<Ipam>("/fabrics/{site}/ipam", { path: { site } });
+export const fetchIpamSegment = (site: string, vni: number) =>
+  get<{ vni: number; hosts: IpamHost[]; history: { day: string; hosts: number }[] }>("/fabrics/{site}/ipam/{vni}", { path: { site, vni } });
+export const readIpam = (site: string) => post<{ unread: string[] }>("/fabrics/{site}/ipam/read", { path: { site } });
+
 // -- flows ---------------------------------------------------------------------------------
 export type FlowKind = "edge" | "vxlan";
 interface FlowSums { bytes: number; packets: number; records: number; bps: number }
