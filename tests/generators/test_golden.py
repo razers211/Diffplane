@@ -389,6 +389,33 @@ async def example_dci(nb):
     await dci.set_segment(nb, "example-pip", "web", {"example": 10500, "example-pip": 10500})
 
 
+EOS_DCI_SIDES = [
+    {"fabric": "example-eos", "pair": ["eos-border1", "eos-border2"],
+     "uplinks": {"eos-border1": [{"port": "Ethernet4", "address": "10.255.20.1/30", "neighbour": "10.255.20.2", "asn": 65001}],
+                 "eos-border2": [{"port": "Ethernet4", "address": "10.255.20.5/30", "neighbour": "10.255.20.6", "asn": 65001}]}},
+    {"fabric": "example", "pair": ["leaf1", "leaf2"],
+     "uplinks": {"leaf1": [{"port": "100GE1/0/3", "address": "10.255.20.2/30", "neighbour": "10.255.20.1", "asn": 65020}],
+                 "leaf2": [{"port": "100GE1/0/3", "address": "10.255.20.6/30", "neighbour": "10.255.20.5", "asn": 65020}]}},
+]
+
+
+async def eos_dci(nb):
+    """the Arista example's border pair linked to the (Huawei) example's leaf1/leaf2, segment db
+    stretched: VNI 10501 in example-eos, 10600 in example, so the DCI VNI is EOS's 10501."""
+    from orchestrator import dci
+    from orchestrator.fabric_ntp import set_gateway_mac
+    from seed.model import load
+
+    await seed(nb, load(ROOT / "tests" / "fixtures" / "example-small.yaml"))
+    await eos_segments(nb)
+    await example_segments(nb)
+    await set_gateway_mac(nb, "example", "0200-0000-0160")   # linked fabrics share it; EOS refuses example's
+    await dci.set_link(nb, "example-eos", EOS_DCI_SIDES)
+    for switch in ("eos-border1", "eos-border2", "leaf1", "leaf2"):
+        await dci.verified(nb, switch)
+    await dci.set_segment(nb, "example-eos", "db", {"example-eos": 10501, "example": 10600})
+
+
 def dci_devices(slug: str):
     import asyncio
 
@@ -618,6 +645,10 @@ CASES = [
     if device.hostname == "leaf1"
 ] + [
     ("example-dci", device) for device in dci_devices("example") if device.hostname in ("leaf1", "spine1")
+] + [
+    ("example-eos-dci", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_dci)
+    if device.hostname in ("eos-border1", "eos-border2")
 ] + [
     ("example-pip-dci", device) for device in dci_devices("example-pip") if device.hostname == "p-leaf1"
 ] + [

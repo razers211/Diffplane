@@ -41,6 +41,16 @@ def stretched(device: Any) -> dict[int, tuple[int, str]]:
     return found
 
 
+def remote_targets(device: Any) -> dict[int, str]:
+    """{local L2 VNI: the other side's L2 route target} of the segments stretched over this switch's
+    links: an EOS gateway imports and exports it in the remote domain."""
+    found = {}
+    for link, local, remote in links(device):
+        for segment in link.get("segments") or ():
+            found[int(segment["vnis"][local["fabric"]])] = f"{remote['asn']}:{segment['vnis'][remote['fabric']]}"
+    return found
+
+
 def _retired(device: Any) -> dict:
     return (document(device).get("retired") or {}).get(device.name) or {}
 
@@ -137,3 +147,61 @@ class Dci(PartialGenerator):
                     yield "peer", address, "import reoriginate"
                     yield "peer", address, "advertise route-reoriginated evpn mac-ip"
                     yield "peer", address, "advertise route-reoriginated evpn mac"
+
+    # EOS (forms committed under a commit timer on vEOS-lab 4.33, stored as typed except
+    # `ebgp-multihop 255`, EOS's default, stored bare): the border pair is an EOS multi-domain EVPN
+    # gateway. Uplinks are routed ports with eBGP IPv4 advertising this switch's Loopback0 and the
+    # pair's VTEP; the remote borders are multihop eBGP EVPN peers in the remote domain (`domain
+    # remote`), so EOS re-originates MAC and MAC/IP routes between the domains itself (no split
+    # group or re-origination lines). A stretched segment's VLAN (RD and remote route target) is
+    # BridgeDomains'. Owns its peers and uplink ports by address and name, retired ones too.
+    def acl_arista(self, device: Any) -> str:
+        if device.role.slug not in FABRIC_ROLES:
+            return ""
+        retired = _retired(device)
+        peers = sorted({u["neighbour"] for u in uplinks(device)}
+                       | {a for _, _, remote in links(device) for a in remote["loopbacks"].values()}
+                       | set(retired.get("peers") or ()))
+        ports = sorted(uplink_ports(device) | set(retired.get("ports") or ()))
+        rows = ["router bgp */\\d+/ %cant_delete=1",
+                *(f"    neighbor {p} ~" for p in peers),
+                "    address-family evpn %cant_delete=1",
+                *(f"        neighbor {p} ~" for p in peers),
+                "    address-family ipv4 %cant_delete=1",
+                *(f"        neighbor {p} ~" for p in peers),
+                *(f"        network {a}/32" for a in self._advertised(device))]
+        for port in ports:
+            rows += [f"interface {port} %cant_delete=1", "    description ~", "    mtu *", "    no switchport",
+                     "    ip address ~"]
+        return "\n".join(rows)
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        found = links(device)
+        if not found:
+            return
+        own = uplinks(device)
+        for link, local, _ in found:
+            for u in local["uplinks"].get(device.name, ()):
+                with self.block("interface", u["port"]):
+                    yield "description", f"DCI {link['name']} to {u['neighbour']}"
+                    yield "mtu 9216"
+                    yield "no switchport"
+                    yield "ip address", u["address"]
+        remotes = [(remote, address) for _, _, remote in found for address in remote["loopbacks"].values()]
+        with self.block("router bgp", fabric_asn(device)):
+            for u in own:
+                yield "neighbor", u["neighbour"], "remote-as", u["asn"]
+            for remote, address in remotes:
+                yield "neighbor", address, "remote-as", remote["asn"]
+                yield "neighbor", address, "update-source Loopback0"
+                yield "neighbor", address, "ebgp-multihop"
+                yield "neighbor", address, "send-community extended"
+            with self.block("address-family evpn"):
+                for _, address in remotes:
+                    yield "neighbor", address, "activate"
+                    yield "neighbor", address, "domain remote"
+            with self.block("address-family ipv4"):
+                for u in own:
+                    yield "neighbor", u["neighbour"], "activate"
+                for address in self._advertised(device):
+                    yield "network", f"{address}/32"

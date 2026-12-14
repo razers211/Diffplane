@@ -389,6 +389,23 @@ release under a test name (601 MB downloaded through the management VRF, digest 
 verified with an empty diff, the collector and links) and back with the copy already on flash (only
 its digest checked).
 
+DC links are done. An Arista border pair is an EOS multi-domain EVPN gateway: each DCI uplink is a
+routed port (`no switchport`, its /30 or /31, MTU 9216) with eBGP IPv4 to its neighbour, advertising
+the switch's Loopback0 and the pair's VTEP (`network <address>/32`); the other DC's borders are
+multihop eBGP EVPN peers from Loopback0 in the remote domain (`neighbor <address> domain remote`), so
+EOS re-originates MAC and MAC/IP routes between the domains itself, with no split group or
+re-origination lines. A stretched segment's VLAN on the border takes `rd evpn domain all
+<Loopback0>:<VLAN>` and the other side's route target with `route-target import export evpn domain
+remote`. EOS maps a VLAN to one VNI only, so towards an Arista side the DCI VNI is that side's own
+segment VNI rather than one the platform picks: the other fabric must not use it already, and two
+Arista sides need the same segment VNI. EOS stores `ebgp-multihop 255`, its default, as bare
+`ebgp-multihop`. On vEOS-lab, against a modelled Huawei fabric (all planned), the link, a stretched
+segment, stopping the stretch and deleting the link were each deployed on the border pair and
+verified with an empty diff, the fabric's own EVPN sessions stayed up, and nothing was left behind.
+Traffic between DCs, re-origination in action and gateway redundancy within the pair are unverified
+(no second DC); EOS's ethernet-segment forms for two gateways sharing a VTEP were not found on
+vEOS-lab.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

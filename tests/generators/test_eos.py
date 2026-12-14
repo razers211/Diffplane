@@ -147,7 +147,7 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
 
     import pytest
 
-    from orchestrator import dci, fabric_ntp, microseg, qos, switch_login
+    from orchestrator import fabric_ntp, microseg, qos, switch_login
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
     nb = _seeded_eos()
@@ -157,14 +157,12 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
                                              "aggregates": [{"prefix": "10.0.0.0/8", "suppress_policy": "S"}]})
     area = DeviceRouting.model_validate({"ospf": [{"process": 2, "router_id": "10.0.0.1", "vpn": "web-500",
                                                    "areas": ["0.0.0.0"]}]})
-    side = {"fabric": site, "pair": ["eos-leaf1", "eos-leaf2"], "uplinks": {}}
     refused = {
         "IPv6 routing": RoutingStore(nb).set_device(site, "eos-leaf1", six),
         "an aggregate's suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
         "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
         "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
-        "a DC link": dci.set_link(nb, "dc2", [side, {**side, "fabric": "elsewhere"}]),
     }
     for what, call in refused.items():
         with pytest.raises(SegmentError, match=f"{what} is not built for Arista"):

@@ -7,6 +7,7 @@ export interface DciSide {
   pair: string[];
   uplinks: Record<string, DciUplink[]>;
   asn?: number; loopbacks?: Record<string, string>; vtep?: string;   // derived by the orchestrator
+  vendor?: string;   // "arista": an EOS gateway, whose segment VNI is the DCI VNI
 }
 export interface DciSegment { name: string; vnis: Record<string, number>; dci_vni: number }
 export interface DciLink { name: string; split_group: string; sides: DciSide[]; segments: DciSegment[] }

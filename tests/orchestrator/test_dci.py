@@ -144,3 +144,28 @@ def test_a_rollback_brings_links_back_and_their_segments_only_where_the_borders_
     run(dci.restore(nb, "example", then))
     doc = run(dci.get(nb))
     assert doc["links"][0]["segments"] == [] and doc["ready"] == [] and doc["retired"] == {}
+
+
+def eos_linked():
+    from seed.model import load
+    from tests.generators.test_golden import eos_dci
+    from tests.helpers import seed
+    from tests.seed.fake_netbox import FakeNetBox
+
+    nb = FakeNetBox()
+    run(seed(nb, load(ROOT / "seed" / "fabrics" / "example-eos.yaml")))
+    run(eos_dci(nb))
+    return nb
+
+
+def test_an_arista_side_is_a_gateway_whose_segment_vni_is_the_dci_vni():
+    """EOS maps a VLAN to one VNI, so a stretch towards an Arista side uses that side's own VNI."""
+    nb = eos_linked()
+    link = run(dci.get(nb))["links"][0]
+    eos = link["sides"][0]
+    assert eos["vendor"] == "arista" and "vendor" not in link["sides"][1]
+    assert eos["loopbacks"] == {"eos-border1": "10.60.0.7", "eos-border2": "10.60.0.8"} and eos["vtep"] == "10.60.1.3"
+    assert link["segments"] == [{"name": "db", "vnis": {"example-eos": 10501, "example": 10600}, "dci_vni": 10501}]
+    # web is 10500 on both sides: the Huawei side would carry its own VNI as the DCI VNI too
+    with pytest.raises(SegmentError, match="example uses it already"):
+        run(dci.set_segment(nb, "example-eos", "web", {"example-eos": 10500, "example": 10500}))

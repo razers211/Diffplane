@@ -23,14 +23,18 @@ Each side is an M-LAG pair of its fabric (chosen per DC link). An uplink carries
 other DC's border (dark fibre) or to a provider PE (L3 VPN) and only the borders' loopbacks and VTEP.
 Linked fabrics must share the gateway MAC. What a link no longer has stays retired, so the
 generator keeps owning it, until a verified deploy of that switch has removed it (as services are).
+
+An Arista side (`"vendor": "arista"`) is an EOS multi-domain EVPN gateway: EOS maps a VLAN to one
+VNI only, so a stretch's DCI VNI is that side's own segment VNI (two Arista sides need the same).
 """
 
 import ipaddress
 import re
 
+from generators import naming
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context
-from orchestrator.segments import L3_VNI_OFFSET, SegmentError, Segments, _cf, _ref_id, context_name, refuse_on_arista
+from orchestrator.segments import L3_VNI_OFFSET, SegmentError, Segments, _cf, _ref_id, _vendor, context_name
 
 CONTEXT = "dci"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,30}")
@@ -113,7 +117,7 @@ async def _loopback(nb, device_id: int, interface: str) -> str | None:
 async def _side(nb, side: dict) -> dict:
     fabric = side.get("fabric")
     settings = await _fabric(nb, fabric)
-    await refuse_on_arista(nb, fabric, "a DC link")
+    vendor = _vendor(await documents.find(nb, f"fabric-{fabric}"))
     pair = list(side.get("pair") or ())
     if len(pair) != 2 or not all(pair):
         raise SegmentError(f"{fabric}: choose both switches of the border pair (an M-LAG pair)")
@@ -130,11 +134,11 @@ async def _side(nb, side: dict) -> dict:
         raise SegmentError(f"{pair[0]} and {pair[1]} are not an M-LAG pair")
     loopbacks = {}
     for name, device in devices.items():
-        address = await _loopback(nb, device["id"], "LoopBack0")
+        address = await _loopback(nb, device["id"], naming.loopback(vendor, 0))
         if address is None:
             raise SegmentError(f"{name} has no LoopBack0 address yet: seed its fabric first")
         loopbacks[name] = address
-    on = "LoopBack2" if settings.get("pip_prefix") else "LoopBack1"   # the PIP layout (generators/fabric.py)
+    on = naming.loopback(vendor, 2 if settings.get("pip_prefix") else 1)   # the PIP layout (generators/fabric.py)
     vtep = await _loopback(nb, devices[pair[0]]["id"], on)
     if vtep is None:
         raise SegmentError(f"{pair[0]} has no shared VTEP ({on}) yet")
@@ -148,8 +152,9 @@ async def _side(nb, side: dict) -> dict:
         ports = [u["port"] for u in uplinks[switch]]
         if len(set(ports)) != len(ports):
             raise SegmentError(f"{switch}: a port is listed twice")
-    return {"fabric": fabric, "pair": pair, "uplinks": {s: u for s, u in uplinks.items() if u},
-            "asn": int(settings["asn"]), "loopbacks": loopbacks, "vtep": vtep}
+    built = {"fabric": fabric, "pair": pair, "uplinks": {s: u for s, u in uplinks.items() if u},
+             "asn": int(settings["asn"]), "loopbacks": loopbacks, "vtep": vtep}
+    return {**built, "vendor": vendor} if vendor != naming.HUAWEI else built
 
 
 async def _uplink(nb, device: dict, item: dict, services) -> dict:
@@ -158,7 +163,7 @@ async def _uplink(nb, device: dict, item: dict, services) -> dict:
     if iface is None:
         raise SegmentError(f"{name} has no interface {port!r}")
     kind = (iface.get("type") or {}).get("value")
-    if kind in ("lag", "virtual") or port.startswith("MEth") or "." in port or iface.get("lag"):
+    if kind in ("lag", "virtual") or naming.is_management(port) or "." in port or iface.get("lag"):
         raise SegmentError(f"{name} {port}: a DCI uplink is a free physical port (not a trunk, member, sub-interface or MEth)")
     if await nb.find("ipam/ip-addresses", interface_id=iface["id"]):
         raise SegmentError(f"{name} {port} already has an address (a fabric link?)")
@@ -246,13 +251,14 @@ async def _segments(nb, fabric: str) -> dict[int, dict]:
 
 async def set_segment(nb, link_name: str, name: str, vnis: dict[str, int]) -> dict:
     """Stretch a segment over a DC link: the segment `name` of each fabric (each its own VNI),
-    carried between the borders with a DCI VNI the platform picks once and keeps: the lowest free from 60000, which neither fabric uses as a segment or L3 VNI."""
+    carried between the borders with a DCI VNI the platform picks once and keeps: the lowest free from 60000, which neither fabric uses as a segment or L3 VNI.
+    Towards an Arista side the DCI VNI is that side's own segment VNI (EOS maps a VLAN to one VNI)."""
     doc = await document(nb)
     link = _link(doc, link_name)
     fabrics = [s["fabric"] for s in link["sides"]]
     if set(vnis) != set(fabrics):
         raise SegmentError(f"give the segment's VNI in each of {' and '.join(fabrics)}")
-    gateways, used = {}, set()
+    gateways, used, own = {}, set(), {}
     for fabric in fabrics:
         known = await _segments(nb, fabric)
         vni = int(vnis[fabric])
@@ -262,16 +268,18 @@ async def set_segment(nb, link_name: str, name: str, vnis: dict[str, int]) -> di
             raise SegmentError(f"segment {vni} of {fabric} is {known[vni]['name']!r}: a stretched segment has the same "
                                f"name on both sides ({name!r})")
         gateways[fabric] = _gateway(known[vni])
-        used |= set(known) | {v + L3_VNI_OFFSET for v in known}
+        own[fabric] = set(known) | {v + L3_VNI_OFFSET for v in known}
+        used |= own[fabric]
     a, b = (gateways[f] for f in fabrics)
     if a is not None and b is not None and a != b:
         # shortcut: IPv6 gateways of a stretched segment are not aligned; add it when one is stretched with IPv6.
         raise SegmentError(f"{name} is routed with {a} in {fabrics[0]} and {b} in {fabrics[1]}: a stretched segment has "
                            "one gateway subnet (); make one side not routed, it takes the other's when routed again")
+    stretches = set()
     for other in doc["links"]:
         for s in other["segments"]:
             if not (other["name"] == link_name and s["name"] == name):
-                used.add(int(s["dci_vni"]))
+                stretches.add(int(s["dci_vni"]))
             if other["name"] != link_name and any(int(s["vnis"].get(f, -1)) == int(vnis[f]) for f in fabrics):
                 raise SegmentError(f"{name} is already stretched over DC link {other['name']}")
     borders = [s for side in link["sides"] for s in side["pair"]]
@@ -282,15 +290,36 @@ async def set_segment(nb, link_name: str, name: str, vnis: dict[str, int]) -> di
         raise SegmentError(f"deploy DC link {link_name} first: {', '.join(waiting)} not verified with it yet "
                            "(a bridge domain's split group needs the link's BGP peers on the switch)")
     current = next((s for s in link["segments"] if s["name"] == name), None)
+    four_byte = any(int(side["asn"]) > 65535 for side in link["sides"])
+    arista = sorted({int(vnis[s["fabric"]]) for s in link["sides"] if s.get("vendor") == naming.ARISTA})
     if current is not None and current["vnis"] == {f: int(vnis[f]) for f in fabrics}:
         dci_vni = int(current["dci_vni"])   # kept: never renumbered
+    elif arista:
+        theirs = set().union(*(own[s["fabric"]] for s in link["sides"] if s.get("vendor") != naming.ARISTA))
+        dci_vni = _arista_vni(link, name, arista, theirs | stretches, 65535 if four_byte else LAST_VNI)
     else:
-        four_byte = any(int(side["asn"]) > 65535 for side in link["sides"])
-        dci_vni = _free_vni(used, 65535 if four_byte else LAST_VNI)
+        dci_vni = _free_vni(used | stretches, 65535 if four_byte else LAST_VNI)
     entry = {"name": name, "vnis": {f: int(vnis[f]) for f in fabrics}, "dci_vni": dci_vni}
     link["segments"] = sorted([s for s in link["segments"] if s["name"] != name] + [entry], key=lambda s: s["name"])
     await _save(nb, doc)
     return entry
+
+
+def _arista_vni(link: dict, name: str, arista: list[int], used: set[int], last: int) -> int:
+    """An Arista side's own segment VNI is the DCI VNI (EOS maps a VLAN to one VNI): one for
+    both sides, free in the other fabric and in other stretches, within the route targets' range."""
+    if len(arista) > 1:
+        raise SegmentError(f"{name} has VNIs {arista[0]} and {arista[1]}: over a DC link between two Arista fabrics "
+                           "a stretched segment has the same VNI on both sides (EOS maps a VLAN to one VNI)")
+    vni = arista[0]
+    others = [s for s in link["sides"] if s.get("vendor") != naming.ARISTA]
+    if vni in used:
+        where = others[0]["fabric"] if others else "another stretch"
+        raise SegmentError(f"{name}: VNI {vni} is the DCI VNI, and {where} uses it already (a segment, an L3 VNI "
+                           f"or another stretch): give {name} another VNI in one of the fabrics")
+    if vni > last:
+        raise SegmentError(f"{name}: VNI {vni} is above {last}, the last a DCI VNI can be with a 4-byte ASN")
+    return vni
 
 
 def _free_vni(used: set[int], last: int) -> int:

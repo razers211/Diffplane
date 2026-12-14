@@ -4,9 +4,9 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.dci import stretched
+from generators.dci import remote_targets, stretched
 from generators.fabric import (centralized, device_value, gateway_segments, has_vtep, is_gateway, local_services,
-                               not_management, port_segments, routed_segments, segment_scheme)
+                               not_management, own_loopback, port_segments, routed_segments, segment_scheme)
 from generators.nve import NVE
 from generators.qos import bridge_domain_marks, policy
 
@@ -94,7 +94,10 @@ class BridgeDomains(PartialGenerator):
         if not has_vtep(device):
             return
         known = (device.config_context or {}).get("segments") or {}
-        segments = sorted({(s.bd_id, s.vni) for s in port_segments(device)})
+        # a DC link's border has every segment it stretches (its VNI is the DCI VNI: dci.py)
+        remote = remote_targets(device)
+        segments = sorted({(s.bd_id, s.vni) for s in port_segments(device)}
+                          | {(known[str(v)]["bd_id"], v) for v in remote if str(v) in known})
         # a service's VLAN is never a segment's (the API refuses it): every VLAN once
         names = {bd_id: known[str(vni)]["name"] for bd_id, vni in segments}
         names.update({s.vlan: s.name for s in local_services(device)})
@@ -110,6 +113,11 @@ class BridgeDomains(PartialGenerator):
         with self.block("router bgp", asn):
             for bd_id, vni in segments:
                 with self.block("vlan", bd_id):
-                    yield "rd auto"
+                    if vni in remote:   # a multi-domain gateway's VLAN: one RD for both domains
+                        yield "rd evpn domain all", f"{own_loopback(device).ip}:{bd_id}"
+                    else:
+                        yield "rd auto"
                     yield "route-target both", f"{asn}:{vni}"
+                    if vni in remote:
+                        yield "route-target import export evpn domain remote", remote[vni]
                     yield "redistribute learned"

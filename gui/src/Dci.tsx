@@ -56,7 +56,7 @@ function SideFields({ label, form, onChange, fabrics, devices }: {
       {[form.a, form.b].filter(Boolean).map((sw) => (
         <div className="form-row" key={sw}>
           <span className="mono small">{sw} uplink</span>
-          <input aria-label={`${sw} port`} placeholder="100GE1/0/3" value={row(sw).port} onChange={(ev) => setRow(sw, { ...row(sw), port: ev.target.value })} spellCheck={false} />
+          <input aria-label={`${sw} port`} placeholder="100GE1/0/3 or Ethernet4" value={row(sw).port} onChange={(ev) => setRow(sw, { ...row(sw), port: ev.target.value })} spellCheck={false} />
           <input aria-label={`${sw} address`} placeholder="10.255.10.1/30" value={row(sw).address} onChange={(ev) => setRow(sw, { ...row(sw), address: ev.target.value })} spellCheck={false} />
           <input aria-label={`${sw} neighbour`} placeholder="neighbour 10.255.10.2" value={row(sw).neighbour} onChange={(ev) => setRow(sw, { ...row(sw), neighbour: ev.target.value })} spellCheck={false} />
           <input aria-label={`${sw} neighbour ASN`} placeholder="its ASN" value={row(sw).asn} onChange={(ev) => setRow(sw, { ...row(sw), asn: ev.target.value })} inputMode="numeric" />
@@ -76,6 +76,7 @@ function Stretch({ link, waitingFor, onDone, act }: {
   const offered = commonSegments(a.data ?? [], b.data ?? []).filter((s) => !link.segments.some((x) => x.name === s.name));
   const picked = offered.find((s) => s.name === choice);
   const blocked = waitingFor.length > 0;
+  const eos = link.sides.find((s) => s.vendor === "arista");
   return (
     <div className="form-row">
       <label>Stretch a segment
@@ -87,7 +88,9 @@ function Stretch({ link, waitingFor, onDone, act }: {
       <button className="primary" disabled={blocked || !picked}
         onClick={async () => picked && (await act(() => setDciSegment(link.name, picked.name, { [fa]: picked.a, [fb]: picked.b }),
                                                    `${picked.name} stretched over ${link.name}.`)) && onDone()}>Stretch</button>
-      {!blocked && <span className="hint">The DCI VNI is picked for you: the lowest free from 60000.</span>}
+      {!blocked && <span className="hint">{eos
+        ? `The DCI VNI is ${eos.fabric}'s own VNI for the segment (Arista switches map a VLAN to one VNI).`
+        : "The DCI VNI is picked for you: the lowest free from 60000."}</span>}
       {blocked && <span className="hint">Deploy the link first: {waitingFor.join(", ")} not verified with it yet.</span>}
     </div>
   );
