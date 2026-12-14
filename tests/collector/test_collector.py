@@ -208,6 +208,28 @@ def test_a_failed_poll_drops_the_session_and_starts_over_with_state():
     assert 'fabric_collector_polls_total{device="leaf1",poll="state"} 2.0' in text
 
 
+def test_refused_counters_keep_the_session_and_wait_for_the_state_slot():
+    """An rpc-error on counters is the switch's answer, not a lost session."""
+    from ncclient.operations.rpc import RPCError
+    from lxml import etree
+
+    from collector.state import COUNTERS_FILTER, STATE_FILTER
+
+    refused = RPCError(etree.fromstring(
+        '<rpc-error xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><error-type>application</error-type>'
+        '<error-tag>operation-failed</error-tag><error-severity>error</error-severity>'
+        '<error-message>Query response process error</error-message></rpc-error>'))
+    session = FakeSession([parse(FIXTURE), parse(FIXTURE), refused])
+    metrics = run_polls(session, 5)
+
+    # state, counters, counters refused, then straight to the next state slot and on with counters
+    assert session.filters == [STATE_FILTER, COUNTERS_FILTER, COUNTERS_FILTER, STATE_FILTER, COUNTERS_FILTER]
+    assert session.dropped == 0
+    snapshot = metrics.snapshots["leaf1"]
+    assert snapshot.ok and snapshot.failures == 1
+    assert 'fabric_collector_device_up{device="leaf1"} 1.0' in exposition(metrics)
+
+
 def test_only_physical_ports_keep_counters():
     from collector.state import DeviceState
 

@@ -190,7 +190,18 @@ async def poll_device(name: str, session: Session, metrics: FabricCollector, cou
                 parts = await asyncio.to_thread(session.get_hardware, group)
                 metrics.record_hardware(name, group, parts, time.monotonic() - hardware_started)
                 refused = _log_refused(name, refused, hardware.GROUPS[group], parts.missing)
-        except Exception as exc:   # any transport or RPC failure marks the device down
+        except Exception as exc:   # any transport or RPC failure marks the device down, but:
+            if kind == FAST and isinstance(exc, RPCError):
+                # The switch answered, refusing counters (Huawei switches have answered "Query response
+                # process error" for minutes at a time): the session is fine, so the switch stays polled
+                # and counters are tried again at its next state slot.
+                log.warning("%s: counters refused: %s", name, exc)
+                metrics.record_refused(name)
+                skip = state_every - tick % state_every
+                tick += skip
+                next_at = max(next_at + skip * counter_interval, time.monotonic())
+                await asyncio.sleep(max(0.0, next_at - time.monotonic()))
+                continue
             log.warning("%s: %s poll failed: %s: %s", name, kind, type(exc).__name__, exc)
             await asyncio.to_thread(session.drop)
             metrics.record_failure(name, str(exc))

@@ -105,6 +105,11 @@ class FabricCollector(Collector):
             polls=dict(previous.polls) if previous else {},
         )
 
+    def record_refused(self, device: str) -> None:
+        """A counters poll the switch refused: a failed poll, the switch still polled."""
+        if device in self.snapshots:
+            self.snapshots[device].failures += 1
+
     def record_reconnect(self, device: str) -> None:
         if device in self.snapshots:
             self.snapshots[device].reconnects += 1
