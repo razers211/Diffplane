@@ -5,7 +5,8 @@ are given directly. The pinned key is checked before logging in, and only the co
 `ALLOWED` are ever sent; nothing is configured. Outputs hold secrets (`display
 current-configuration`): callers keep them in memory only.
 
-`read_switch` uses NETCONF when it answers and SSH when NETCONF is off.
+`read_switch` uses NETCONF when it answers and SSH when NETCONF is off. An Arista switch (EOS's
+prompt) is sent EOS's own read-only commands for the same three outputs (`EOS`), over SSH only.
 The importer's parsers read the CLI text, which no YANG module gives, so NETCONF carries the same
 `display` commands through huawei-cli `execute-command` (same text as SSH on a test switch).
 """
@@ -27,11 +28,20 @@ ALLOWED = (
     "display version",
     "display lldp neighbor brief",
     "display current-configuration",
+    "enable",                             # EOS: privileged mode for this session (show running-config needs
+                                          # it); the configuration is untouched
+    "terminal length 0",                  # EOS: no paging, for this session only
+    "show version",
+    "show lldp neighbors",
+    "show running-config",
 )
+# The VRP commands' EOS counterparts (same outputs, parsed by orchestrator/import_eos.py).
+EOS = {"display version": "show version", "display lldp neighbor brief": "show lldp neighbors",
+       "display current-configuration": "show running-config"}
 SSH_PORT = 22
 
-# VRP's user-view prompt: <sysname>
-PROMPT = re.compile(r"(?:^|\n)\r?<([^<>\s]+)>\s*$")
+# VRP's user-view prompt <sysname>; EOS's <hostname>> or <hostname># (enable)
+PROMPT = re.compile(r"(?:^|\n)\r?(?:<([^<>\s]+)>|([A-Za-z0-9][^<>\s#()]*)[>#])\s*$")
 MORE = "---- More ----"
 
 
@@ -67,6 +77,7 @@ class Shell:
     def __init__(self, channel, timeout: float):
         self.channel = channel
         self.timeout = timeout
+        self.eos = False
 
     def _read_until_prompt(self) -> str:
         buffer, deadline = "", time.monotonic() + self.timeout
@@ -86,8 +97,10 @@ class Shell:
         raise SshReadError(f"no prompt within {self.timeout:.0f} s")
 
     def start(self) -> str:
-        """Wait for the first prompt; returns the sysname it shows."""
-        return PROMPT.search(self._read_until_prompt()).group(1)
+        """Wait for the first prompt; returns the sysname it shows (and knows an EOS one)."""
+        match = PROMPT.search(self._read_until_prompt())
+        self.eos = match.group(1) is None
+        return match.group(1) or match.group(2)
 
     def run(self, command: str) -> str:
         check_commands([command])
@@ -117,6 +130,10 @@ def read(host: str, keys: list[str], login: str, password: str, commands: list[s
         channel.invoke_shell()
         shell = Shell(channel, timeout)
         sysname = shell.start()
+        if shell.eos:
+            shell.run("enable")
+            shell.run("terminal length 0")
+            return sysname, [shell.run(EOS[c]) for c in commands]
         shell.run("screen-length 0 temporary")
         return sysname, [shell.run(c) for c in commands]
     except paramiko.SSHException as exc:

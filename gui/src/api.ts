@@ -716,6 +716,7 @@ export interface ImportChoices {
   gateway_pair: string[] | null;
 }
 export interface ImportPlan {
+  vendor?: string;      // "arista" or "huawei", from the switches' own version text
   asn: number | null;
   architecture: string;
   gateway_pair: string[] | null;

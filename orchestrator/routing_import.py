@@ -722,11 +722,12 @@ class RoutingImporter:
         vlan = ((((context or {}).get("data") or {}).get("fabric") or {}).get("mlag") or {}).get("bypass_vlan")
         if vlan is None or _vendor(context) != "arista":
             return set()
-        name = naming.svi(naming.ARISTA, vlan)
-        for ip in await self.nb.find("ipam/ip-addresses", device=device):
-            if (ip.get("assigned_object") or {}).get("name") == name:
-                own = ipaddress.ip_interface(ip["address"])
-                return {str(h) for h in own.network.hosts() if h != own.ip}
+        found = await self.nb.find_one("dcim/devices", name=device)
+        svi = await self.nb.find_one("dcim/interfaces", device_id=found["id"],
+                                     name=naming.svi(naming.ARISTA, vlan)) if found else None
+        for ip in await self.nb.find("ipam/ip-addresses", interface_id=svi["id"]) if svi else ():
+            own = ipaddress.ip_interface(ip["address"])
+            return {str(h) for h in own.network.hosts() if h != own.ip}
         return set()
 
     async def _dci_peers(self, device: str) -> set[str]:

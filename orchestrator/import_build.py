@@ -12,6 +12,7 @@ import_preview.py) and, later, the real fabric.
 import ipaddress
 import re
 
+from generators import naming
 from orchestrator import documents
 from orchestrator import fabric_new
 from orchestrator.fabric_import import ImportError_, ImportPlan
@@ -76,7 +77,9 @@ def builder_input(plan: ImportPlan, name: str, pools: dict[str, str] | None = No
     """(settings, switches batch, addresses, prefixes) for fabric_new.create, from the plan and the
     operator's choices (fabric name, pools, gateway MAC)."""
     pools = {**plan.pools, **{k: v for k, v in (pools or {}).items() if v}}
+    vendor = getattr(plan, "vendor", naming.HUAWEI)   # an Arista plan (orchestrator/import_eos.py) says so
     settings = {
+        "vendor": vendor, "management_vrf": getattr(plan, "management_vrf", None),
         "name": name, "asn": plan.asn, "architecture": plan.architecture,
         "prefixes": pools, "bypass_vlan": plan.bypass_vlan, "gateway_mac": gateway_mac or plan.gateway_mac,
         "ntp_servers": list(plan.ntp_servers), "ntp_vpn_instance": plan.ntp_vpn,
@@ -124,14 +127,14 @@ def builder_input(plan: ImportPlan, name: str, pools: dict[str, str] | None = No
             a, b = pair.devices
             prefixes[bypass_label(a, b)] = str(pair.bypass[a].network)
             for device, address in pair.bypass.items():
-                addresses[(device, f"Vlanif{plan.bypass_vlan}")] = str(address)
+                addresses[(device, naming.svi(vendor, plan.bypass_vlan))] = str(address)
     for device in plan.devices.values():
         if device.loopback is not None:
-            addresses[(device.name, "LoopBack0")] = f"{device.loopback.ip}/32"
+            addresses[(device.name, naming.loopback(vendor, 0))] = f"{device.loopback.ip}/32"
         if device.pip is not None:
-            addresses[(device.name, "LoopBack1")] = f"{device.pip.ip}/32"
+            addresses[(device.name, naming.loopback(vendor, 1))] = f"{device.pip.ip}/32"
         if device.vtep is not None:
-            addresses[(device.name, "LoopBack2" if device.pip else "LoopBack1")] = f"{device.vtep.ip}/32"
+            addresses[(device.name, naming.loopback(vendor, 2 if device.pip else 1))] = f"{device.vtep.ip}/32"
     return settings, batch, addresses, prefixes
 
 
@@ -156,9 +159,24 @@ async def build(netbox, plan: ImportPlan, name: str, pools: dict[str, str] | Non
         await documents.create(netbox, f"{OVERRIDES}-{slug}",
                                {OVERRIDES: plan.overrides, "misfits": plan.misfits}, [site["id"]])
     await tenants(nb, plan, slug)
+    if getattr(plan, "mlag_vlans", None):
+        await peering_vlans(netbox, plan, slug)
     if configs:
         await routing_intent(netbox, plan, slug, configs)
     return result
+
+
+async def peering_vlans(netbox, plan: ImportPlan, slug: str) -> None:
+    """An Arista pair's per-VRF peering VLANs as the switches number them, in place of those the
+    platform chose while the tenants were written (every later publish keeps them)."""
+    from orchestrator import mlag_vrfs
+    from orchestrator.segments import context_name
+
+    context = await documents.find(netbox, context_name(slug))
+    peering = ((context or {}).get("data") or {}).get(mlag_vrfs.KEY)
+    if peering:
+        peering["vlans"].update({v: n for v, n in plan.mlag_vlans.items() if v in peering["vlans"]})
+        await documents.save(netbox, context, context["data"])
 
 
 async def tenants(nb: GivenAddresses, plan: ImportPlan, slug: str) -> None:
@@ -195,7 +213,7 @@ async def tenants(nb: GivenAddresses, plan: ImportPlan, slug: str) -> None:
     done = set()
     for device, port, vni, vid in plan.attachments:
         pair = next((p.devices for p in plan.pairs if device in p.devices), (device,))
-        key = (pair if port.startswith("Eth-Trunk") else (device,), port, vni)
+        key = (pair if naming.is_trunk(port) else (device,), port, vni)
         if key in done:
             continue   # an M-LAG trunk's attachment is the pair's: written on both leaves at once
         done.add(key)
@@ -277,7 +295,8 @@ async def routing_intent(netbox, plan: ImportPlan, slug: str, configs: dict[str,
         pair = next((p.devices for p in plan.pairs if device in p.devices), None)
         targets.setdefault("+".join(pair) if pair else device, []).append(device)
     for target, devices in sorted(targets.items()):
-        results = [routing_objects(configs[d], await importer.exclusions(slug, d)) for d in devices]
+        results = [routing_objects(configs[d], await importer.exclusions(slug, d), getattr(plan, "vendor", "huawei"))
+                   for d in devices]
         found, differs = common([r.routing for r in results])
         found, dropped = drop_dangling(found, DeviceRouting())
         for text in sorted({u for r in results for u in r.unmanaged}) + differs + dropped:

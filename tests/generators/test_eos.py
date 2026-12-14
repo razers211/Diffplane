@@ -408,6 +408,31 @@ def test_mlag_vrf_peering_vlans_are_kept_and_count_down():
         asyncio.run(segments.create("example-eos", "app", 10600, 4091))
 
 
+def test_attaching_a_routed_segment_gives_the_pair_its_vrf_peering():
+    """A routed segment's first port on a pair brings its VRF there, so the pair peers in it at once;
+    its last port leaving takes the peering away."""
+    import asyncio
+
+    from orchestrator import documents
+    from orchestrator.routing import Routing
+    from orchestrator.segments import Segments
+
+    nb = _seeded_eos()
+
+    def pairs():
+        context = asyncio.run(documents.find(nb, "segments-example-eos"))
+        return (context["data"].get("mlag_vrfs") or {}).get("pairs", {})
+
+    segments = Segments(nb)
+    asyncio.run(segments.create("example-eos", "web", 10500, 500))
+    asyncio.run(Routing(nb).set_routing("example-eos", 10500, True, firewall=None))
+    assert "eos-leaf1+eos-leaf2" not in pairs()
+    asyncio.run(segments.attach("example-eos", "eos-leaf1", "Port-Channel1", 10500, 500))
+    assert pairs()["eos-leaf1+eos-leaf2"] == ["web-500"]
+    asyncio.run(segments.detach("example-eos", "eos-leaf1", "Port-Channel1", 10500))
+    assert "eos-leaf1+eos-leaf2" not in pairs()
+
+
 def test_arista_port_protection_has_no_watch():
     """EOS has no log-only BPDU guard or loop protection: Off and On only."""
     import asyncio

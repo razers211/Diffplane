@@ -406,6 +406,24 @@ Traffic between DCs, re-origination in action and gateway redundancy within the 
 (no second DC); EOS's ethernet-segment forms for two gateways sharing a VTEP were not found on
 vEOS-lab.
 
+Importing an existing fabric is done. The importer tells an Arista switch by its prompt and its
+`show version`, logs in over SSH with the approved host key and sends only `enable` (privileged mode
+for this session: `show running-config` needs it), `terminal length 0`, `show version`, `show lldp
+neighbors` and `show running-config`. It reads the platform's own EOS design: routed fabric links
+found by LLDP, a shared subnet or their description, MLAG pairs from `mlag configuration` (peer
+VLAN, peer-link, `mlag <n>` trunks), segments from their VLAN's VNI or a routed segment's VRF
+(`<name>-<VLAN>`, L3 VNI and route targets, the anycast `ip address virtual`, peering from imported
+route targets, the firewall from the VRF's default route), services from a VRF with one VLAN
+interface on one port (a pair's with `ip virtual-router address`; an ISP's next hop, on no switch,
+is the subnet's last free host), port attachments from the trunk VLANs, and each pair's per-VRF
+peering VLANs as the switches number them. The EOS generators adopt only descriptions, so a link,
+peer-link or server trunk description that differs is kept and any other difference is a misfit;
+the preview's patch shows the rest. The switches of one import are one vendor. On vEOS-lab the
+preview of the whole lab fabric (two spines, three MLAG pairs, routed and peered segments, a firewall
+and an ISP service) gave an empty patch on every switch. Attaching or detaching a port now republishes
+an Arista fabric's segments, so a pair's VRF peering follows a routed segment's first and last port
+there.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

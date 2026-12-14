@@ -18,11 +18,34 @@ import ipaddress
 import json
 import sys
 
-from orchestrator import import_build
+from generators import naming
+from orchestrator import import_build, import_eos, import_parse
 from orchestrator.fabric_import import ImportError_, ImportPlan, assemble
-from orchestrator.import_parse import ImportParseError, parse_switch
+from orchestrator.import_parse import ImportParseError
 from orchestrator.memory_netbox import FakeNetBox
 from orchestrator.segments import SegmentError
+
+
+def vendor_of(outputs: dict) -> str:
+    """Arista's `show version` starts with "Arista"; anything else is a Huawei switch's."""
+    return naming.ARISTA if (outputs.get("version") or "").lstrip().startswith("Arista") else naming.HUAWEI
+
+
+def parsed(read: dict[str, dict]) -> tuple[dict, dict, object]:
+    """{address: outputs} -> (switches by sysname, configs by sysname, the vendor's assemble)."""
+    vendors = {vendor_of(o) for o in read.values()}
+    if len(vendors) > 1:
+        raise ImportError_("the switches are of different vendors: a fabric is one vendor")
+    eos = vendors == {naming.ARISTA}
+    parse = import_eos.parse_switch if eos else import_parse.parse_switch
+    switches, configs = {}, {}
+    for address, outputs in sorted(read.items()):
+        switch = parse(outputs["config"], outputs.get("version", ""), outputs.get("lldp", ""))
+        if switch.name in switches:
+            raise ImportError_(f"{address} and {switches[switch.name][1]} both have sysname {switch.name}")
+        switches[switch.name] = (switch, address)
+        configs[switch.name] = outputs["config"]
+    return switches, configs, (import_eos.assemble if eos else assemble)
 
 
 def summary(plan: ImportPlan) -> dict:
@@ -30,8 +53,13 @@ def summary(plan: ImportPlan) -> dict:
     def text(value):
         return None if value is None else str(value)
 
+    vendor = getattr(plan, "vendor", naming.HUAWEI)
+
+    def trunk(number: int) -> str:
+        return naming.trunk(vendor, number)
+
     return {
-        "asn": plan.asn, "architecture": plan.architecture,
+        "vendor": vendor, "asn": plan.asn, "architecture": plan.architecture,
         "gateway_pair": list(plan.gateway_pair) if plan.gateway_pair else None,
         "bypass_vlan": plan.bypass_vlan, "gateway_mac": plan.gateway_mac,
         "ntp_servers": list(plan.ntp_servers), "ntp_vpn_instance": plan.ntp_vpn,
@@ -39,9 +67,9 @@ def summary(plan: ImportPlan) -> dict:
         "devices": [{"name": d.name, "model": d.model, "role": d.role, "management": d.management,
                      "planned": d.planned, "loopback": text(d.loopback), "vtep": text(d.vtep), "pip": text(d.pip)}
                     for d in sorted(plan.devices.values(), key=lambda d: d.name)],
-        "pairs": [{"devices": list(p.devices), "peer_link": f"Eth-Trunk{p.peer_link_trunk}",
+        "pairs": [{"devices": list(p.devices), "peer_link": trunk(p.peer_link_trunk),
                    "peer_link_members": list(p.peer_link_members),
-                   "mlag_trunks": {f"Eth-Trunk{n}": list(m) for n, m in sorted(p.mlag_trunks.items())}}
+                   "mlag_trunks": {trunk(n): list(m) for n, m in sorted(p.mlag_trunks.items())}}
                   for p in plan.pairs],
         "links": [{"spine": l.spine, "spine_port": l.spine_port, "leaf": l.leaf, "leaf_port": l.leaf_port,
                    "network": text(l.network), "unnumbered": l.unnumbered, "found_by": l.found_by}
@@ -53,7 +81,7 @@ def summary(plan: ImportPlan) -> dict:
         "services": [{"name": s.name, "devices": list(s.devices), "port": s.port, "vlan": s.vlan,
                       "address": str(s.address), "next_hop": s.next_hop, "asn": s.asn, "kind": s.kind}
                      for s in sorted(plan.services.values(), key=lambda s: s.name)],
-        "trunks": [{"device": d, "name": f"Eth-Trunk{n}", "members": list(m)} for d, n, m in plan.trunks],
+        "trunks": [{"device": d, "name": trunk(n), "members": list(m)} for d, n, m in plan.trunks],
         "pools": plan.pools, "overrides": plan.overrides, "misfits": plan.misfits,
     }
 
@@ -71,15 +99,9 @@ async def _build_and_render(plan: ImportPlan, request: dict, read: dict[str, str
 def preview(request: dict) -> dict:
     """{"name", "pools"?, "gateway_mac"?, "roles"?, "switches": {address: {config, version, lldp}}}
     -> {"plan", "patches"} or {"error"}."""
-    switches, read = {}, {}
     try:
-        for address, outputs in sorted(request["switches"].items()):
-            switch = parse_switch(outputs["config"], outputs.get("version", ""), outputs.get("lldp", ""))
-            if switch.name in switches:
-                raise ImportError_(f"{address} and {switches[switch.name][1]} both have sysname {switch.name}")
-            switches[switch.name] = (switch, address)
-            read[switch.name] = outputs["config"]
-        plan = assemble(switches, request.get("roles"), request.get("architecture"), request.get("gateway_pair"),
+        switches, read, assemble_ = parsed(request["switches"])
+        plan = assemble_(switches, request.get("roles"), request.get("architecture"), request.get("gateway_pair"),
                         request.get("drop"))
     except (ImportParseError, ImportError_, ipaddress.AddressValueError, ValueError) as exc:
         return {"error": str(exc)}

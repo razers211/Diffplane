@@ -13402,7 +13402,7 @@
     "/imports/{import_id}/read": {
       "post": {
         "summary": "Read Import",
-        "description": "Read every approved switch over SSH (display commands only).",
+        "description": "Read every approved switch over SSH (read-only display or show commands only).",
         "operationId": "read_import_imports__import_id__read_post",
         "parameters": [
           {

@@ -11,7 +11,7 @@ import { POOL_LABELS } from "./newFabric";
 import { useCan } from "./role";
 
 // Import an existing fabric: the switches' management addresses, their
-// host keys compared and approved, each switch read over SSH (display commands only), then a
+// host keys compared and approved, each switch read over SSH (read-only commands only), then a
 // preview of the fabric they make and of the patch each would get. Nothing is written before
 // Import; deploys stay off for the new fabric until an admin turns them on.
 
@@ -175,7 +175,7 @@ export function ImportFabric({ onCreated }: { onCreated: (site: string) => void 
         <h1>Import fabric</h1>
       </div>
       <p className="muted">
-        Bring a running fabric under the platform. Each switch is read over SSH with <code>display</code> commands only,
+        Bring a running fabric under the platform. Each switch is read over SSH with read-only commands only (<code>display</code> on Huawei, <code>show</code> on Arista),
         after an approver has compared its host key with its console. The preview shows the fabric the switches make and
         the patch each would get; an empty patch means the platform reproduces the switch exactly. Nothing is written
         before <b>Import</b>, and deploys stay off for the new fabric until an admin turns them on.
@@ -198,8 +198,8 @@ export function ImportFabric({ onCreated }: { onCreated: (site: string) => void 
         ) : (
           <>
             <p className="muted small">
-              Compare each fingerprint with the switch's own display (<code>display rsa local-key-pair public</code>)
-              before approving. A switch whose keys are not approved is never logged into.
+              Compare each fingerprint with the one the switch shows on its console (on Huawei,{" "}
+              <code>display rsa local-key-pair public</code>) before approving. A switch whose keys are not approved is never logged into.
             </p>
             <div className="tablewrap">
             <table className="devices">
@@ -274,7 +274,7 @@ export function ImportFabric({ onCreated }: { onCreated: (site: string) => void 
               </p>
               <div className="tablewrap">
               <table className="devices">
-                <thead><tr><th>Switch</th><th>Role</th><th>Model</th><th>Management</th><th>LoopBack0</th><th>VTEP</th></tr></thead>
+                <thead><tr><th>Switch</th><th>Role</th><th>Model</th><th>Management</th><th>{plan.vendor === "arista" ? "Loopback0" : "LoopBack0"}</th><th>VTEP</th></tr></thead>
                 <tbody>
                   {plan.devices.map((d) => (
                     <tr key={d.name}>

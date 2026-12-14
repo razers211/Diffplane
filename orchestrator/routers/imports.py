@@ -74,7 +74,7 @@ async def approve_import_keys(import_id: str, body: ImportApproval, user: str = 
 
 @router.post("/imports/{import_id}/read", dependencies=[LOGIN, OPERATE])
 async def read_import(import_id: str, imports: imp.Imports = Depends(get_imports)) -> dict:
-    """Read every approved switch over SSH (display commands only)."""
+    """Read every approved switch over SSH (read-only display or show commands only)."""
     return await _import_call(imports.read(import_id))
 
 

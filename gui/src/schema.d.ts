@@ -3341,7 +3341,7 @@ export interface paths {
         put?: never;
         /**
          * Read Import
-         * @description Read every approved switch over SSH (display commands only).
+         * @description Read every approved switch over SSH (read-only display or show commands only).
          */
         post: operations["read_import_imports__import_id__read_post"];
         delete?: never;

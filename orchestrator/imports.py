@@ -29,8 +29,9 @@ import sys
 import uuid
 
 from orchestrator import hostkeys, import_build, ssh_read, switch_inventory
-from orchestrator.fabric_import import ImportError_, assemble
-from orchestrator.import_parse import ImportParseError, parse_switch
+from orchestrator.fabric_import import ImportError_
+from orchestrator.import_parse import ImportParseError
+from orchestrator.import_preview import parsed
 from orchestrator.segments import SegmentError
 
 COMMANDS = ["display version", "display lldp neighbor brief", "display current-configuration"]
@@ -207,14 +208,8 @@ class Imports:
         request = self._request(session, choices)
         if known := [a for a, s in session["switches"].items() if s.get("in_netbox")]:
             raise SegmentError(f"already a management address in NetBox: {', '.join(known)} (preview only)")
-        switches, configs = {}, {}
         try:
-            for address, outputs in sorted(request["switches"].items()):
-                switch = parse_switch(outputs["config"], outputs.get("version", ""), outputs.get("lldp", ""))
-                if switch.name in switches:
-                    raise ImportError_(f"{address} and {switches[switch.name][1]} both have sysname {switch.name}")
-                switches[switch.name] = (switch, address)
-                configs[switch.name] = outputs["config"]
+            switches, configs, assemble = parsed(request["switches"])
             plan = assemble(switches, choices.get("roles"), choices.get("architecture"), choices.get("gateway_pair"),
                             choices.get("drop"))
         except (ImportParseError, ImportError_, ValueError) as exc:

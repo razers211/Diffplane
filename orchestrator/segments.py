@@ -564,8 +564,10 @@ class Segments:
                                               f"{', '.join(' '.join(r) for r in sorted(removed))}", detached)
         for _, port, entries in planned:
             await self._write(port, entries)
-        # a first or last port moves a relaying segment's gateway, and with it its relay loopback.
-        if any(_cf(l, "dhcp_relay") for l in await self._l2vpns(await self._site(fabric))):
+        # a first or last port moves a relaying segment's gateway, and with it its relay loopback; on
+        # Arista it also gives or takes a pair's VRF peering (orchestrator/mlag_vrfs.py).
+        if _vendor(await documents.find(self.nb, f"fabric-{fabric}")) == "arista" \
+                or any(_cf(l, "dhcp_relay") for l in await self._l2vpns(await self._site(fabric))):
             await self.publish(fabric)
         else:
             from orchestrator import dhcp_relay
