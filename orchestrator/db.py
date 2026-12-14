@@ -258,9 +258,10 @@ class SoftwareImage(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)   # the file name, kept on the switch's flash too
     kind: Mapped[str] = mapped_column(String(10))                 # system, patch
-    release: Mapped[str] = mapped_column(String(40), index=True)  # from Huawei's file name
+    release: Mapped[str] = mapped_column(String(40), index=True)  # from Huawei's file name, or an EOS image's version file
     size: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64))               # computed at upload
+    sha512: Mapped[str | None] = mapped_column(String(128), nullable=True)   # too (EOS checks SHA-512); none before 0018
     sha256_typed: Mapped[bool] = mapped_column(Boolean, default=False)   # Huawei's was typed and matched
     uploaded_by: Mapped[str] = mapped_column(String(100))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

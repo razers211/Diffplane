@@ -96,8 +96,7 @@ and every Huawei golden unchanged:
    limited to it, a port layout for vEOS-lab; Annet takes a model named `Arista ...` as EOS.
    *Built:* `fabric.vendor` in the fabric YAML and New fabric (absent means Huawei), the
    manufacturer of each model's NetBox device type follows it (Annet's breed comes from it), a
-   fabric refuses another vendor's models, vEOS-lab's ports assumed `Ethernet1-8` until read, and
-   upgrades of Arista switches refused (deploys: step 5).
+   fabric refuses another vendor's models, and vEOS-lab's ports assumed `Ethernet1-8` until read.
 3. **Arista generators and goldens** for the first-version scope: underlay, EVPN with spines as
    route reflectors, MLAG pairs with a shared VTEP, segments (VLAN-to-VNI) on ports and
    port-channels, anycast gateways in one VRF per routed segment, NTP, SNMP, syslog.
@@ -179,7 +178,7 @@ and every Huawei golden unchanged:
 5. **Deploys:** EOS config sessions; verification as today (empty diff, a fresh poll, links up).
    *Built:* Annet's EOS deploy (`configure session`, `commit`,
    `write memory`) on approval as for Huawei, verified the same way since step 6; the
-   `write memory` is its save. Upgrades stay Huawei only. On the vEOS-lab fabric a deploy from the
+   `write memory` is its save. On the vEOS-lab fabric a deploy from the
    platform rolled out in pair-safe waves and verified every switch (its links then read over SSH,
    before the collector); each had saved its config (running equal to startup) and no
    configuration session was left open.
@@ -372,6 +371,23 @@ Turned on and off on every lab switch, each verified with an empty diff: a RADIU
 privilege 15 or 1 by its attribute, a wrong password was refused, the platform's account was unaffected,
 and an aborted timed commit left nothing behind. Local accounts made from the GUI are not built for
 Arista.
+
+Software upgrades are done. An EOS image (`.swi`) is uploaded like Huawei's; its release comes from
+the image's own `version` file (`SWI_VERSION`), and the store keeps its SHA-512 next to the SHA-256
+because EOS verifies only SHA-512 and MD5. EOS has no patches. The switch downloads the image with
+`copy sftp:<one-time login>@<server>:<port>/<file> vrf <management VRF> flash:<file>` (the password
+answered to its question, never on the command line), `verify /sha512` must give the store's digest,
+then `boot system`, `write memory` and `reload now`, one switch at a time with the MLAG peer healthy,
+verified as Huawei's. EOS pins SSH host keys for port 22 only (`known-hosts` in the management VRF),
+and an unknown server is trusted silently, so on Arista the image's digest is what is trusted: a fake
+server could catch the one-time password, never get a wrong image booted. An interrupted `copy` left a
+truncated file under the destination name on vEOS-lab, so a file of the wrong size is deleted and
+fetched again. Nothing else is deleted from an Arista switch's flash (EOS does not say which file it
+booted from): with too little space the job refuses. `copy` prints nothing until done, so each switch
+command waits for output as long as its own timeout. On vEOS-lab a switch was moved to the same
+release under a test name (601 MB downloaded through the management VRF, digest matched, rebooted,
+verified with an empty diff, the collector and links) and back with the copy already on flash (only
+its digest checked).
 
 ## Ideas
 

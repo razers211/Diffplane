@@ -60,8 +60,9 @@ CATALOGUE: list[Spec] = [
     Spec("ZTP_SERVER_ADDRESS", "This server's address on it", "Zero-touch provisioning", kind="address",
          help="Where new switches download their first-boot config."),
     Spec("SFTP_ADDRESS", "Image server address", "Switch software", kind="address",
-         help="Where the switches reach this platform's image server over MEth (the southbound VIP in HA). "
-              "Every switch is given the server's key for it at its next deploy. Empty: upgrades stay off."),
+         help="Where the switches reach this platform's image server over their management network (the southbound "
+              "VIP in HA). Every Huawei switch is given the server's key for it at its next deploy; Arista switches "
+              "rely on the image's SHA-512. Empty: upgrades stay off."),
     Spec("DRIFT_INTERVAL_SECONDS", "Check switches against intent every (seconds)", "Platform", kind="int", low=60, high=86400),
     Spec("SESSION_TTL_HOURS", "Sign-in lasts (hours)", "Platform", kind="int", low=1, high=720),
     Spec("TLS_HOSTNAMES", "Names and addresses in the HTTPS certificate", "Platform", kind="hostnames",

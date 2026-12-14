@@ -82,3 +82,28 @@ def test_only_admins_upload_and_delete(store, database_url):
     finally:
         app.dependency_overrides.pop(get_accounts, None)
         app.dependency_overrides.pop(get_images, None)
+
+
+def swi(version: str = "SWI_ARCH=x86_64\nSWI_VERSION=4.33.1.1F\nSWI_RELEASE=40155285.43311F\n") -> bytes:
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("version", version)
+        z.writestr("rootfs-i386.sqsh", b"x" * 1000)
+    return out.getvalue()
+
+
+def test_an_eos_image_takes_its_release_from_its_version_file_and_keeps_sha512(store, tmp_path):
+    body = swi()
+    assert kind_and_release("EOS-4.33.1.1F.swi") == ("system", None)
+    with pytest.raises(ImageError, match="not the typed"):   # a SHA-512 typed: compared with the SHA-512
+        asyncio.run(store.add("EOS-4.33.1.1F.swi", chunks(body), "0" * 128, "root"))
+    image = asyncio.run(store.add("EOS-4.33.1.1F.swi", chunks(body), hashlib.sha512(body).hexdigest(), "root"))
+    assert image["release"] == "4.33.1.1F" and image["kind"] == "system" and image["vendor"] == "arista"
+    assert image["sha512"] == hashlib.sha512(body).hexdigest() and image["sha256_typed"]
+    for bad in (b"not a zip", swi("SWI_ARCH=x86_64\n")):   # nothing kept when the file is no EOS image
+        with pytest.raises(ImageError):
+            asyncio.run(store.add("other.swi", chunks(bad), None, "root"))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["EOS-4.33.1.1F.swi"]

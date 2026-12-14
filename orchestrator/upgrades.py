@@ -13,9 +13,14 @@ startup); each image downloaded from the platform's image server with a one-time
 right after) and digest-checked; next startup set and confirmed; the M-LAG peer up and healthy;
 reboot; back on SSH; verified (the release and patch asked, empty diff, collector polling, links
 back). An upgrade rolls out like a deploy: intent is frozen and deploys queue meanwhile.
+
+Arista EOS: one .swi (no patches), downloaded with `copy sftp:` through the fabric's management VRF
+and checked with `verify /sha512`, then `boot system`, `write memory`, `reload now`. Nothing is
+deleted from its flash (EOS does not say which file it booted from): too little space is refused.
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -24,11 +29,12 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from orchestrator import switch_cli
+from generators import naming
+from orchestrator import documents, switch_cli
 from orchestrator.auth import audit
 from orchestrator.db import DeployStep, Job, now
-from orchestrator.deploys import ACTIVE, DeployError, DeployJobs, VerificationFailed, rolling_out, window_problem
-from orchestrator.images import ImageStore
+from orchestrator.deploys import ACTIVE, DeployError, DeployJobs, VerificationFailed, is_arista, rolling_out, window_problem
+from orchestrator.images import ImageStore, vendor
 from orchestrator.redact import redact
 from orchestrator.routing_intent import status_of
 from orchestrator.segments import _cf, _ref_id
@@ -80,10 +86,19 @@ class Plan:
     startups: list[tuple[str, str]]     # (kind, name)
     free_after: int
     total_free: int
+    vendor: str = "huawei"
+    vrf: str = ""   # EOS: the management VRF the download goes through
 
     def commands(self) -> list[str]:
         """What is approved and compared before the rollout (the free space moves with logs: not in it)."""
         host, port = server()
+        if self.vendor == "arista":   # checks and downloads carry the SHA-512 here
+            return ([self.verify(n, h).command for n, h in self.checks]
+                    + [switch_cli.eos_delete(n).command for n, _ in self.deletes]
+                    + [line for n, _, h in self.downloads for line in (
+                        f"copy sftp:<one-time>@{host}:{port}/{n} vrf {self.vrf} flash:{n}", self.verify(n, h).command)]
+                    + [s.command for _, n in self.startups for s in switch_cli.eos_boot(n)]
+                    + [switch_cli.EOS_SAVE.command, switch_cli.EOS_RELOAD.command])
         sized = not switch_cli.has_digest(self.release)   # R023: the exact size before its package check
         return ([self.verify(n, h).command for n, h in self.checks]
                 + [f"delete /unreserved flash:/{n}" for n, _ in self.deletes]
@@ -96,13 +111,18 @@ class Plan:
                 + ["reboot (save the configuration: Y, reboot: Y)"])
 
     def verify(self, name: str, sha256: str) -> switch_cli.Step:
+        if self.vendor == "arista":
+            return switch_cli.eos_verify(name, sha256)
         kind = next(k for k, n in self.startups if n == name)
         return switch_cli.verify(name, sha256, kind, self.release)
 
     def text(self) -> str:
-        sizes = {n: s for n, s in self.deletes} | {n: s for n, s, _ in self.downloads}
-        lines = [f"{c}   # {_mb(sizes[n])}" if (n := c.rsplit("flash:/", 1)[-1]) in sizes and
-                 c.startswith(("delete", "sftp")) else c for c in self.commands()]
+        deleted, fetched = dict(self.deletes), {n: s for n, s, _ in self.downloads}   # a name may be in both
+        lines = []
+        for c in self.commands():
+            sizes = deleted if c.startswith("delete") else fetched if c.startswith(("sftp", "copy")) else {}
+            n = c.rsplit("flash:", 1)[-1].lstrip("/")
+            lines.append(f"{c}   # {_mb(sizes[n])}" if n in sizes else c)
         return "\n".join([f"# {self.header}", *lines,
                           f"# free flash after the downloads: {_mb(self.free_after)} (now {_mb(self.total_free)})"])
 
@@ -200,9 +220,24 @@ class UpgradeJobs(DeployJobs):
             raise UpgradeError(f"{device} has no management address")
         return ip
 
+    async def _arista(self, device: str) -> str | None:
+        """The management VRF of an Arista switch's fabric; None for a Huawei switch."""
+        found = await self.netbox.find_one("dcim/devices", name=device)
+        if not is_arista(found):
+            return None
+        site = ((found or {}).get("site") or {}).get("slug")
+        context = await documents.find(self.netbox, f"fabric-{site}") or {}
+        return ((context.get("data") or {}).get("fabric") or {}).get("management_vrf") or naming.ARISTA_MANAGEMENT_VRF
+
     async def plan(self, device: str, ip: str, system, patch) -> Plan | None:
         """Read the switch (display only) and work out what the upgrade does there. None: it already
         runs what was asked."""
+        vrf = await self._arista(device)
+        for image in (system, patch):
+            if image is not None and (vendor(image.name) == "arista") != (vrf is not None):
+                raise UpgradeError(f"{image.name} is not {'an Arista EOS' if vrf else 'a Huawei'} image")
+        if vrf is not None:
+            return await self._eos_plan(device, ip, system, patch, vrf)
         out_version, out_startup, out_dir = await self.annet.commands(
             device, ip, [switch_cli.DISPLAY_VERSION, switch_cli.DISPLAY_STARTUP, switch_cli.DIR])
         release, running_patch = switch_cli.version(out_version)
@@ -248,6 +283,36 @@ class UpgradeJobs(DeployJobs):
         header = (f"runs {release}" + (f" with patch {running_patch}" if running_patch else "")
                   + f"; next startup {boot.get('next system')}" + (f", {boot['next patch']}" if boot.get("next patch") else ""))
         return Plan(header, release, checks, deletes, downloads, startups, free_after, free)
+
+    async def _eos_plan(self, device: str, ip: str, system, patch, vrf: str) -> Plan | None:
+        if patch is not None or system is None:
+            raise UpgradeError("Arista EOS has no patches: choose its .swi as system software only")
+        if not system.sha512:
+            raise UpgradeError(f"{system.name} has no SHA-512 in the store: upload it again")
+        release, boot, files, free = switch_cli.eos_state(*await self.annet.commands(
+            device, ip, [switch_cli.EOS_VERSION, switch_cli.EOS_BOOT, switch_cli.EOS_DIR], vendor="arista"))
+        if release is None or boot is None:
+            raise UpgradeError("could not read the running version or the boot image")
+        if release == system.release and boot == system.name:
+            return None
+        checks, deletes, downloads = [], [], []
+        if files.get(system.name) == system.size:
+            checks.append((system.name, system.sha512))
+        elif system.name in files:
+            if system.name == boot:
+                raise UpgradeError(f"flash:{system.name} is the boot image and differs from the store's "
+                                   f"({files[system.name]} bytes, not {system.size})")
+            deletes.append((system.name, files[system.name]))
+            downloads.append((system.name, system.size, system.sha512))
+        else:
+            downloads.append((system.name, system.size, system.sha512))
+        total = free + sum(s for _, s in deletes)
+        free_after = total - sum(s for _, s, _ in downloads)
+        if free_after < self.settings.flash_margin:
+            raise UpgradeError(f"not enough flash: {_mb(free_after)} would be left after the download (at least "
+                               f"{_mb(self.settings.flash_margin)}); delete old .swi files by hand")
+        return Plan(f"runs {release}; boots flash:{boot}", release, checks, deletes, downloads,
+                    [("system", system.name)], free_after, free, "arista", vrf)
 
     async def _prepare(self, job_id: int) -> None:
         job = await self._job(job_id)
@@ -362,10 +427,12 @@ class UpgradeJobs(DeployJobs):
                                "or fix it first")
         await self._peer_ready(device)   # before the long downloads too, not only before the reboot
         links_before = await self.verifier.links_up(device)
+        eos = plan.vendor == "arista"
+        run = lambda steps: self.annet.commands(device, ip, steps, vendor=plan.vendor)   # noqa: E731
         checks = [plan.verify(n, h) for n, h in plan.checks]
         if checks or plan.deletes:
             await say(f"checking {len(checks)} copy(ies) on flash, deleting {len(plan.deletes)} old image(s)")
-            await self.annet.commands(device, ip, checks + [switch_cli.delete(n) for n, _ in plan.deletes])
+            await run(checks + [(switch_cli.eos_delete if eos else switch_cli.delete)(n) for n, _ in plan.deletes])
         host, port = server()
         for name, size, sha256 in plan.downloads:
             await say(f"downloading {name} ({_mb(size)})")
@@ -373,23 +440,26 @@ class UpgradeJobs(DeployJobs):
             self._downloading[step.job_id] = {"device": device, "file": name, "size": size, "login": login,
                                               "started": time.time()}
             try:
-                await self.annet.commands(device, ip, [switch_cli.SYSTEM_VIEW,
-                                                       switch_cli.download(host, port, login, password, name, size),
-                                                       switch_cli.RETURN])
+                await run([switch_cli.eos_download(host, port, plan.vrf, login, password, name, size)] if eos else
+                          [switch_cli.SYSTEM_VIEW, switch_cli.download(host, port, login, password, name, size),
+                           switch_cli.RETURN])
             finally:
                 self.accounts.revoke(login)
                 self._downloading.pop(step.job_id, None)
-            if not switch_cli.has_digest(plan.release):   # R023: the exact size first, then the package check
+            if not eos and not switch_cli.has_digest(plan.release):   # R023: the exact size first, then the package check
                 (listing,) = await self.annet.commands(device, ip, [switch_cli.size_of(name)])
                 got = switch_cli.flash(listing)[0].get(name)
                 if got != size:
                     raise UpgradeError(f"flash:/{name} is {got} bytes after the download, not {size}")
-            await self.annet.commands(device, ip, [plan.verify(name, sha256)])
-            await say(f"{name} downloaded, " + ("digest matched" if switch_cli.has_digest(plan.release)
+            await run([plan.verify(name, sha256)])
+            await say(f"{name} downloaded, " + ("digest matched" if eos or switch_cli.has_digest(plan.release)
                                                  else "size and integrity check passed"))
-        *_, boot = await self.annet.commands(device, ip, [switch_cli.startup(k, n) for k, n in plan.startups]
-                                             + [switch_cli.DISPLAY_STARTUP])
-        boot = switch_cli.startup_files(boot)
+        if eos:
+            *_, boot = await run([s for _, n in plan.startups for s in switch_cli.eos_boot(n)] + [switch_cli.EOS_BOOT])
+            boot = {"next system": switch_cli.eos_boot_image(boot)}
+        else:
+            *_, boot = await run([switch_cli.startup(k, n) for k, n in plan.startups] + [switch_cli.DISPLAY_STARTUP])
+            boot = switch_cli.startup_files(boot)
         for kind, name in plan.startups:
             if boot.get(f"next {kind}") != name:
                 raise UpgradeError(f"next startup {kind} is {boot.get(f'next {kind}')}, not {name}")
@@ -398,7 +468,7 @@ class UpgradeJobs(DeployJobs):
         await self._set_step(step.id, status="rebooting")
         await say("rebooting")
         try:
-            await self.annet.commands(device, ip, [switch_cli.REBOOT])
+            await run([switch_cli.EOS_SAVE, switch_cli.EOS_RELOAD] if eos else [switch_cli.REBOOT])
         except Exception as exc:   # the session goes down with the switch; whether it rebooted is seen below
             log.info("reboot of %s: %s", device, exc)
         await self._wait(device, ip, up=False, timeout=self.settings.down_timeout)
@@ -406,17 +476,21 @@ class UpgradeJobs(DeployJobs):
         back = time.time()
         await self._set_step(step.id, status="verifying")
         await say("back on SSH; verifying (release, diff, collector, links)")
-        await self._verify(device, ip, system, patch, links_before, back)
+        await self._verify(device, ip, system, patch, links_before, back, plan.vendor)
         await self._record_in_sync(job_id, device)
         await self._set_step(step.id, status="verified", finished_at=now())
         await say("verified on " + " ".join(i.release for i in (system, patch) if i))
 
-    async def _verify(self, device, ip, system, patch, links_before, back: float) -> None:
+    async def _verify(self, device, ip, system, patch, links_before, back: float, vendor: str = "huawei") -> None:
         deadline = time.monotonic() + self.settings.verify_timeout
         while True:
             try:   # SSH may answer before login works, links take a while to come up
-                (out,) = await self.annet.commands(device, ip, [switch_cli.DISPLAY_VERSION])
-                release, running_patch = switch_cli.version(out)
+                if vendor == "arista":
+                    (out,) = await self.annet.commands(device, ip, [switch_cli.EOS_VERSION], vendor=vendor)
+                    release, running_patch = json.loads(out).get("version"), None
+                else:
+                    (out,) = await self.annet.commands(device, ip, [switch_cli.DISPLAY_VERSION])
+                    release, running_patch = switch_cli.version(out)
                 if system and release != system.release or patch and running_patch != patch.release:
                     raise UpgradeError(f"the switch came back on {release}"
                                        + (f" with patch {running_patch}" if running_patch else ""))

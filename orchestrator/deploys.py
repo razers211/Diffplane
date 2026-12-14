@@ -305,10 +305,6 @@ class DeployJobs:
             )
         if not names:
             raise DeployError("no active devices in scope")
-        # shortcut: switch software upgrades are Huawei's (SFTP, startup files) only.
-        other = [n for n in names if is_arista(by_name[n])]
-        if other and self.KIND not in ("deploy", "snmp-password"):
-            raise DeployError(f"{self.KIND}s of Arista switches are not built yet: {', '.join(other)}")
         return names
 
     async def request(self, user: str, site: str | None = None, devices: list[str] | None = None,

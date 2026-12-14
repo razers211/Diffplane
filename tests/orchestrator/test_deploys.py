@@ -426,11 +426,14 @@ def test_an_arista_deploy_that_loses_a_fabric_link_fails(database_url, monkeypat
     assert any("fabric links down after the deploy: Ethernet1" in line["message"] for line in job["log"])
 
 
-def test_upgrades_of_arista_switches_are_refused(database_url, monkeypatch):
+def test_an_arista_switch_is_upgraded_through_its_fabrics_management_vrf(database_url, monkeypatch, tmp_path):
+    from orchestrator.images import ImageStore
+    from orchestrator.upgrades import UpgradeJobs
+
     jobs, _ = _eos_jobs(database_url, monkeypatch)
-    jobs.KIND = "upgrade"
-    with pytest.raises(DeployError, match="upgrades of Arista switches are not built yet: eos-leaf1"):
-        run(jobs._targets("eos", None))
+    upgrades = UpgradeJobs(jobs, ImageStore(jobs.sessions, tmp_path))
+    assert run(upgrades._targets("eos", None)) == ["eos-leaf1"]
+    assert run(upgrades._arista("eos-leaf1")) == "MGMT"
 
 
 def test_a_fabric_turned_off_after_preparing_cannot_be_approved(database_url, monkeypatch):

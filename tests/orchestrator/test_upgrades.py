@@ -4,6 +4,7 @@ did on the console: plan, approval, one switch at a time, the M-LAG peer check."
 import asyncio
 import re
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -151,12 +152,12 @@ class FakeAnnet:
         self.switches = switches
         self.sent: list[tuple[str, str]] = []
 
-    async def commands(self, device, ip, steps):
+    async def commands(self, device, ip, steps, vendor="huawei"):
         outputs = []
         for step in steps:
             self.sent.append((device, step.command))
             output = self.switches[device].answer(step)
-            switch_cli.check_output(step, output)
+            switch_cli.check_output(step, output, vendor)
             outputs.append(output)
         return outputs
 
@@ -367,3 +368,107 @@ def test_an_upgrade_scheduled_for_a_window_waits_then_runs_and_is_rechecked_firs
     assert waiting["status"] == "scheduled" and sent_before == []
     assert done["status"] == "verified", done["log"]
     assert any(row["message"] == "window opened" for row in done["log"])
+
+
+SWI = "EOS-4.34.0F.swi"
+EOS_VERSION_FILE = "SWI_ARCH=x86_64\nSWI_VERSION=4.34.0F\nSWI_RELEASE=1.4340F\n"
+
+
+class EosSwitch:
+    """An Arista switch as vEOS-lab 4.33.1.1F answered on the console (JSON forms, `copy sftp:`)."""
+
+    def __init__(self, accounts, image):
+        self.accounts, self.image = accounts, image
+        self.version, self.boot = "4.33.1.1F", "vEOS-lab.swi"
+        self.files = {"vEOS-lab.swi": 601_526_592, "startup-config": 2000}
+        self.mode, self.saved, self.down = "enable", False, 0
+
+    def answer(self, step):
+        import json
+
+        command = step.command
+        if command == "show version | json":
+            return json.dumps({"modelName": "vEOS-lab", "version": self.version})
+        if command == "show boot-config | json":
+            return json.dumps({"softwareImage": f"flash:/{self.boot}", "abootPassword": "(not set)"})
+        if command == "dir flash: | json":
+            entries = {n: {"permissions": "-rw-", "size": s} for n, s in self.files.items()} | {
+                "aboot": {"permissions": "drwx", "size": 4096}}
+            return json.dumps({"urls": {"flash:/": {"entries": entries, "filesystem": {
+                "name": "flash:", "totalBytes": 4143677440, "freeBytes": 2903658496}}}})
+        if command.startswith("copy sftp:"):
+            login, rest = command.removeprefix("copy sftp:").split("@", 1)
+            ((question, password),) = step.questions
+            assert step.secret and question == f"{login}@198.51.100.2's password:" and " vrf MGMT " in command
+            name = rest.split("/", 1)[1].split()[0]
+            assert self.accounts.check(login, password) == [name] and name not in self.files
+            self.files[name] = self.image["size"]
+            return f"Fetching /{name} to /mnt/flash/{name}.x\nCopy completed successfully."
+        if command.startswith("verify /sha512 flash:"):
+            name = command.rsplit(":", 1)[1]
+            return f"verify /sha512 (flash:{name}) = {self.image['sha512']}"
+        if command == "configure":
+            self.mode = "config"
+            return ""
+        if command.startswith("boot system flash:"):
+            assert self.mode == "config"
+            self.boot = command.removeprefix("boot system flash:")
+            return ""
+        if command == "end":
+            self.mode = "enable"
+            return ""
+        assert self.mode == "enable", f"{command} sent in config mode"
+        if command == "write memory":
+            self.saved = True
+            return "Copy completed successfully."
+        if command == "reload now":
+            assert self.saved
+            self.version, self.down = "4.34.0F", 2
+            raise ConnectionError("session closed")
+        raise AssertionError(f"unexpected command {command}")
+
+
+def test_an_arista_switch_downloads_its_swi_through_the_management_vrf_and_boots_it(env):
+    import io
+    import zipfile
+
+    make, made, switches, accounts = env
+    jobs, annet = make()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("version", EOS_VERSION_FILE)
+
+    async def body(data):
+        yield data
+
+    image = asyncio.run(jobs.images.add(SWI, body(out.getvalue()), None, "root"))
+    switches["leaf1"] = EosSwitch(accounts, image)
+
+    async def arista(device):   # the fixture's fabric is Huawei: leaf1 stands in for an Arista switch
+        return "MGMT" if device == "leaf1" else None
+
+    jobs._arista = arista
+    with pytest.raises(UpgradeError, match="is not a Huawei image"):
+        asyncio.run(jobs.plan("leaf2", "172.24.0.105", SimpleNamespace(name=SWI, kind="system"), None))
+
+    async def scenario():
+        job_id = await jobs.request("alice", ["leaf1"], system=image["id"])
+        await jobs.wait()
+        planned = await get_deploy(jobs.sessions, job_id, "upgrade")
+        await jobs.approve(job_id, "bob")
+        await jobs.wait()
+        return planned, await get_deploy(jobs.sessions, job_id, "upgrade")
+
+    planned, job = asyncio.run(scenario())
+    plan = planned["steps"][0]["patch"].splitlines()
+    assert plan[0] == "# runs 4.33.1.1F; boots flash:vEOS-lab.swi"
+    assert plan[1:3] == [f"copy sftp:<one-time>@198.51.100.2:2222/{SWI} vrf MGMT flash:{SWI}   # {image['size'] / 1e6:.1f} MB",
+                             f"verify /sha512 flash:{SWI}"]
+    assert plan[3:8] == ["configure", f"boot system flash:{SWI}", "end", "write memory", "reload now"]
+    assert job["status"] == "verified", job["log"]
+    eos = switches["leaf1"]
+    assert (eos.version, eos.boot) == ("4.34.0F", SWI) and "vEOS-lab.swi" in eos.files   # nothing deleted
+    assert accounts.path.read_text().strip() in ("{}", "")
+    assert not any("password" in line["message"] for line in job["log"])
+    with pytest.raises(UpgradeError, match="no patches"):
+        asyncio.run(jobs.plan("leaf1", "172.24.0.11", None, None))

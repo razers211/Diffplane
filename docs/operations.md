@@ -945,4 +945,11 @@ in `_management_vpn_`, one switch at a time, each switch's plan approved like a 
 - **A failed job** never reboots: the switch keeps running what it ran. Check `display startup`:
   a startup already set stays set (it takes effect at the next reboot, by hand or the next job).
   A restart of the orchestrator fails a running upgrade job; request it again.
+- **Arista EOS:** upload the `.swi` (its release is read from the image's own version file; type
+  Arista's SHA-512 or SHA-256 if you have it). There are no patches. The switch downloads it with
+  `copy sftp:` through the fabric's management VRF, and the job boots it only once `verify /sha512`
+  on the switch gives the store's digest: EOS pins SSH host keys for port 22 only, so the image's
+  digest, not the server's key, is what is trusted. Then `boot system`, `write memory` and
+  `reload now`. The job deletes nothing on an Arista switch's flash (EOS does not say which file it
+  booted from): with too little space it refuses, and old `.swi` files are deleted by hand.
 

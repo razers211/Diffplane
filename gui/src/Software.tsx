@@ -66,9 +66,10 @@ function Images({ images, error, reload }: { images: SoftwareImage[] | null; err
     <section data-tour="software-images">
       <div className="toolbar"><h1>Switch software</h1></div>
       <p className="muted">
-        Huawei's system software (<span className="mono">.cc</span>) and patches (<span className="mono">.PAT</span>), uploaded
-        once under Huawei's own file name. The platform computes each file's SHA-256; type the one from Huawei's download page
-        too and a damaged download is refused. Switches fetch them from the platform when an upgrade runs.
+        Huawei's system software (<span className="mono">.cc</span>) and patches (<span className="mono">.PAT</span>), and Arista
+        EOS images (<span className="mono">.swi</span>), uploaded once under the vendor's own file name. The platform computes
+        each file's SHA-256 and SHA-512; type the one from the vendor's download page too and a damaged download is refused.
+        Switches fetch them from the platform when an upgrade runs.
       </p>
       {error && <p className="error">Could not load the images: {error}</p>}
       {images && images.length === 0 && <p className="muted">No image yet.</p>}
@@ -89,7 +90,7 @@ function Images({ images, error, reload }: { images: SoftwareImage[] | null; err
                 <td className="mono">{i.release}</td>
                 <td className="num">{size(i.size)}</td>
                 <td className="mono small" title={i.sha256}>
-                  {i.sha256.slice(0, 16)}…{i.sha256_typed && <span className="pill good" title="matched the one typed at upload">matched Huawei's</span>}
+                  {i.sha256.slice(0, 16)}…{i.sha256_typed && <span className="pill good" title="matched the one typed at upload">matched the vendor's</span>}
                 </td>
                 <td>{when(i.uploaded_at)}<div className="faint small">by {i.uploaded_by ?? "—"}</div></td>
                 {isAdmin && (
@@ -112,8 +113,8 @@ function Images({ images, error, reload }: { images: SoftwareImage[] | null; err
       )}
       {isAdmin && (
         <div className="upload-row" data-tour="software-upload">
-          <input id="image-file" type="file" accept=".cc,.PAT,.pat" onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={progress !== null} />
-          <input id="image-sha256" className="mono" placeholder="SHA-256 from Huawei's download page (optional)" value={sha256}
+          <input id="image-file" type="file" accept=".cc,.PAT,.pat,.swi" onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={progress !== null} />
+          <input id="image-sha256" className="mono" placeholder="SHA-256 or SHA-512 from the vendor's download page (optional)" value={sha256}
             onChange={(e) => setSha256(e.target.value)} disabled={progress !== null} />
           <button className="primary" onClick={upload} disabled={!file || progress !== null}>
             {progress === null ? "Upload" : `Uploading ${Math.round(progress * 100)} %`}

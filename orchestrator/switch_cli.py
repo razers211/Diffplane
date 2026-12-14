@@ -83,8 +83,8 @@ async def run(device: str, ip: str, steps: list, abort: Step | None = None, vend
                         queue = [abort]
                     continue
                 try:
-                    result = await session.cmd(
-                        cmd=step.command, cmd_timeout=step.timeout, host_params=params,
+                    result = await session.cmd(   # a quiet command (EOS `copy` prints nothing until done) is bounded by its timeout
+                        cmd=step.command, cmd_timeout=step.timeout, read_timeout=step.timeout, host_params=params,
                         qa=[QA(question=q, answer=a) for q, a in step.questions],
                     )
                 except Exception as exc:
@@ -252,3 +252,55 @@ def flash(output: str) -> tuple[dict[str, int], int]:
     if free is None:
         raise SwitchCliError("dir flash:/ did not show the free space")
     return files, int(free.group(2).replace(",", "")) * 1024
+
+
+# -- the upgrade's commands on Arista EOS (vEOS-lab 4.33) --------------------------------
+# EOS has no patches: one .swi, set with `boot system`. The switch trusts any SFTP server (EOS pins
+# known hosts for port 22 only), so the image counts only once `verify /sha512` gives the store's digest.
+
+EOS_VERSION = Step("show version | json")
+EOS_BOOT = Step("show boot-config | json")
+EOS_DIR = Step("dir flash: | json")
+EOS_SAVE = Step("write memory", expect="Copy completed successfully.")
+EOS_RELOAD = Step("reload now", timeout=120.0)   # "now": no confirmation; the config was saved just before
+
+
+def eos_delete(name: str) -> Step:
+    return Step(f"delete flash:{name}")   # asks nothing
+
+
+def eos_download(host: str, port: int, vrf: str, login: str, password: str, name: str, size: int) -> Step:
+    """`copy` asks only the one-time password; the destination is never there (deleted or checked first)."""
+    return Step(f"copy sftp:{login}@{host}:{port}/{name} vrf {vrf} flash:{name}",
+                ((f"{login}@{host}'s password:", password),), timeout=600.0 + size / 100_000,
+                secret=True, hide=(login, password), expect="Copy completed successfully.")
+
+
+def eos_verify(name: str, sha512: str) -> Step:
+    # prints `verify /sha512 (flash:<name>) = <hex>`
+    return Step(f"verify /sha512 flash:{name}", timeout=600.0, expect=f") = {sha512}")
+
+
+def eos_boot(name: str) -> list[Step]:
+    return [Step("configure"), Step(f"boot system flash:{name}"), Step("end")]
+
+
+def eos_boot_image(boot: str) -> str | None:
+    """`show boot-config | json`: softwareImage "flash:/vEOS-lab.swi" -> "vEOS-lab.swi"."""
+    import json
+
+    return (json.loads(boot).get("softwareImage") or "").removeprefix("flash:").lstrip("/") or None
+
+
+def eos_state(version: str, boot: str, listing: str) -> tuple[str | None, str | None, dict[str, int], int]:
+    """(running version, next boot image, {file: bytes} on flash, free bytes) from the three JSON replies."""
+    import json
+
+    try:
+        running = json.loads(version).get("version")
+        image = eos_boot_image(boot)
+        root = json.loads(listing)["urls"]["flash:/"]
+        files = {n: int(e["size"]) for n, e in root["entries"].items() if not e["permissions"].startswith("d")}
+        return running, image, files, int(root["filesystem"]["freeBytes"])
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise SwitchCliError(f"could not read the switch's version, boot image or flash: {exc}") from None
