@@ -424,6 +424,18 @@ and an ISP service) gave an empty patch on every switch. Attaching or detaching 
 an Arista fabric's segments, so a pair's VRF peering follows a routed segment's first and last port
 there.
 
+Switch detection is done. An Arista switch has no NETCONF, so New fabric and Add switches read
+its model, release, serial and front-panel ports over SSH with the approved port-22 key (`enable`,
+`terminal length 0`, `show version`, `show interfaces status`); a Huawei switch is still read
+over NETCONF, and a switch without NETCONF whose prompt is VRP's is sent nothing and reported. The
+same read keeps an active Arista switch's model, serial and ports in step (Read from the switch, and
+the hourly sweep). A port's type comes from the Type and Speed columns: `10GBASE-T` copper, an
+optic or an empty cage by its speed; vEOS-lab's test ports stay `other`. Read on vEOS-lab: model,
+release, serial and all eight ports, and a second read changed nothing. Unverified: real hardware's
+Type column, breakout ports (`Ethernet1/1`), and line cards. A detected Arista switch is activated
+with its SSH key; its gNMI certificate is pinned afterwards from its page, as for any switch given an
+address.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

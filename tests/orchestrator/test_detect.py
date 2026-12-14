@@ -6,7 +6,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from orchestrator import hostkeys, imports as imp, switch_inventory as si
+from orchestrator import hostkeys, imports as imp, ssh_read, switch_inventory as si
 from orchestrator.app import _intent_unfrozen, app, get_accounts, get_imports, get_netbox
 from seed import ports
 from tests.orchestrator.test_fabric_build import device, nb  # noqa: F401  (fixture)
@@ -32,7 +32,16 @@ def http(nb):  # noqa: F811
         reads.append((host, tuple(keys), login))
         return other_model()
 
-    imports = imp.Imports(fetch=switch.fetch, inventory=inventory,
+    def inventory_ssh(host, keys, login, password):   # the real one, the switch's prompt not EOS's
+        def read(*_):
+            raise ssh_read.NotArista(f"{host}: not an Arista switch (EOS commands asked)")
+        original, ssh_read.read = ssh_read.read, read
+        try:
+            return si.read_ssh_at(host, keys, login, password)
+        finally:
+            ssh_read.read = original
+
+    imports = imp.Imports(fetch=switch.fetch, inventory=inventory, inventory_ssh=inventory_ssh,
                           env={"COLLECTOR_LOGIN": "reader", "COLLECTOR_PASSWORD": "secret-pw"})
     app.dependency_overrides.update({get_netbox: lambda: nb, get_accounts: lambda: accounts,
                                      get_imports: lambda: imports, _intent_unfrozen: lambda: None})
@@ -92,4 +101,51 @@ def test_netconf_off_is_reported_not_guessed(http):
     client.post(f"/imports/{session}/approve", json={"address": ADDRESS, "keys": [switch.key]})
     view = client.post(f"/imports/{session}/detect").json()["switches"][0]
     assert view["detected"] is None and "NETCONF" in view["error"]
+
+
+
+VERSION = """Arista vEOS-lab
+Hardware version:
+Serial number: TESTSERIAL0001
+Hardware MAC address: 5000.0003.0000
+System MAC address: 5000.0003.0000
+
+Software image version: 4.33.1F
+Architecture: x86_64
+"""
+
+STATUS = """Port       Name                 Status       Vlan     Duplex Speed  Type            Flags Encapsulation
+Et1                             connected    in Po1   full   1G     EbraTestPhyPort
+Et2                             connected    trunk    full   1G     EbraTestPhyPort
+Et10                            notconnect   1        full   10G    10GBASE-T
+Et11       to SPINE-1 Ethernet1 connected    routed   full   100G   100GBASE-SR4
+Et12                            notconnect   1        full   25G    Not Present
+Ma1                             connected    routed   a-full a-1G   10/100/1000
+Po1                             connected    trunk    full   2G     N/A
+"""
+
+
+def test_an_arista_switch_reports_its_model_and_ports():
+    found = si.parse_eos(VERSION, STATUS)
+    assert (found.model, found.version, found.serial, found.vendor) == ("vEOS-lab", "4.33.1F", "TESTSERIAL0001", "arista")
+    assert found.ports == {"Ethernet1": "other", "Ethernet2": "other", "Ethernet10": "10gbase-t",
+                           "Ethernet11": "100gbase-x-qsfp28", "Ethernet12": "25gbase-x-sfp28"}   # no MAC, no trunk
+
+
+def test_an_arista_switch_without_netconf_is_detected_over_ssh(http, nb):  # noqa: F811
+    client, switch, reads, imports = http
+    switch.netconf = False
+    asked = []
+
+    def eos(host, keys, login, password):
+        asked.append((host, tuple(keys), login))
+        return si.parse_eos(VERSION, STATUS)
+
+    imports.inventory_ssh = eos
+    session = client.post("/imports", json={"addresses": [ADDRESS]}).json()["id"]
+    client.post(f"/imports/{session}/approve", json={"address": ADDRESS, "keys": [switch.key]})
+    view = client.post(f"/imports/{session}/detect").json()["switches"][0]
+    assert reads == [] and asked == [("172.24.0.130", (switch.key,), "reader")]   # port 22's approved key only
+    assert view["error"] is None and view["detected"]["vendor"] == "arista"
+    assert view["detected"]["model"] == "vEOS-lab" and "Ethernet11" in view["detected"]["ports"]
 

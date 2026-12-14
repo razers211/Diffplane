@@ -103,6 +103,10 @@ def test_the_sweep_reads_active_pinned_switches_only_and_never_during_a_rollout(
         def __init__(self):
             self.asked = []
 
+        async def target(self, name):
+            from types import SimpleNamespace
+            return SimpleNamespace(gnmi=False)
+
         async def get_state(self, name, subtrees):
             self.asked.append(name)
             return [fixture("system-fibre"), fixture("ports-fibre")]

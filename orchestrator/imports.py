@@ -40,11 +40,12 @@ MAX_SWITCHES = 200
 
 
 class Imports:
-    def __init__(self, fetch=None, read=None, run_preview=None, env=os.environ, inventory=None):
+    def __init__(self, fetch=None, read=None, run_preview=None, env=os.environ, inventory=None, inventory_ssh=None):
         self.sessions: dict[str, dict] = {}
         self.fetch = fetch or hostkeys.fetch_keys
         self.reader = read or ssh_read.read_switch
         self.inventory = inventory or switch_inventory.read_at
+        self.inventory_ssh = inventory_ssh or switch_inventory.read_ssh_at   # Arista: no NETCONF
         self.run_preview = run_preview or _subprocess_preview
         self.env = env
 
@@ -159,20 +160,23 @@ class Imports:
 
     async def detect(self, session_id: str) -> dict:
         """New fabric and Add switches: each approved switch's model and ports, read over NETCONF
-        (`switch_inventory.read_at`) before it is placed, so any model can be built with its real ports."""
+        (`switch_inventory.read_at`) before it is placed, so any model can be built with its real ports;
+        a switch without NETCONF over SSH, which only an Arista switch answers (`read_ssh_at`)."""
         session = self._session(session_id)
         if not self.login:
             raise SegmentError("no read account (COLLECTOR_LOGIN or GNETCLI_DEV_LOGIN) is set")
         for address, switch in session["switches"].items():
             if switch["pins"] is None:
                 continue
-            if not switch["pins"].get(hostkeys.NETCONF_PORT):
-                switch.update(found=None, error="NETCONF (port 830) does not answer: a switch's model and ports "
-                                                "are read over NETCONF only")
-                continue
+            netconf = switch["pins"].get(hostkeys.NETCONF_PORT)
             try:
-                found = await asyncio.to_thread(self.inventory, address.split("/")[0],
-                                                switch["pins"][hostkeys.NETCONF_PORT], self.login, self.password)
+                if netconf:
+                    found = await asyncio.to_thread(self.inventory, address.split("/")[0], netconf, self.login,
+                                                    self.password)
+                else:
+                    found = await asyncio.to_thread(self.inventory_ssh, address.split("/")[0],
+                                                    switch["pins"].get(hostkeys.SSH_PORT) or [], self.login,
+                                                    self.password)
                 switch.update(found=found, error=None)
             except SegmentError as exc:
                 switch.update(found=None, error=str(exc))
@@ -241,7 +245,7 @@ class Imports:
 
 def _detected(found: switch_inventory.Found) -> dict:
     return {"model": found.model, "version": found.version, "patch": found.patch, "serial": found.serial,
-            "ports": found.ports}
+            "ports": found.ports, "vendor": found.vendor}
 
 
 async def _subprocess_preview(request: dict, module: str = "orchestrator.import_preview") -> dict:

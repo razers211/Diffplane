@@ -6,7 +6,7 @@ import { useCan } from "./role";
 
 // New fabric and Add switches: switches already reachable are detected before they are placed.
 // Their host keys are fetched, an approver compares and approves them (as in Import), then the
-// platform reads each one's model and front-panel ports over NETCONF. A detected switch is placed
+// platform reads each one's model and front-panel ports over NETCONF (Arista: over SSH, show commands only). A detected switch is placed
 // as one of the new switches: it is built with the ports it reported, whatever its model.
 
 const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\d+: /, "");
@@ -98,8 +98,8 @@ export function DetectSwitches({ session, onSession, names, onUse }: {
       <div className="pad">
       <p className="muted small">
         Give the management addresses of switches that already answer. After an approver has compared their host keys
-        with the console, the platform reads each switch's model and front-panel ports over NETCONF (nothing is changed
-        on it), so a switch of any model is built with the ports it really has. Place each one as a new switch below;
+        with the console, the platform reads each switch's model and front-panel ports (over NETCONF on Huawei, over
+        SSH with show commands on Arista; nothing is changed on it), so a switch of any model is built with the ports it really has. Place each one as a new switch below;
         its keys are pinned when the switches are written.
       </p>
       {error && <p className="error">{error}</p>}

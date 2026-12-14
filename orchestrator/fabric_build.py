@@ -49,6 +49,7 @@ class FabricBuilder(Seeder):
         self.imported = imported
         self.pools: set[str] = set()
         self.layouts: dict[str, dict[str, str]] = {}   # model -> ports, as detected switches of it reported
+        self.vendors: dict[str, str] = {}               # model -> vendor, as detected switches of it said
 
     def _fresh(self) -> None:
         f = self.new
@@ -110,7 +111,7 @@ class FabricBuilder(Seeder):
             raise SegmentError(f"model {model!r} has no known port layout (detect the switch from its management "
                                f"address so its ports are read, or add it by ZTP or import); "
                                f"known: {', '.join(seed_ports.known_models(vendor))}")
-        if seed_ports.vendor_of_model(model) != vendor:
+        if (self.vendors.get(model) or seed_ports.vendor_of_model(model)) != vendor:
             raise SegmentError(f"{model} is not a {vendor} switch: a fabric is one vendor "
                                f"(known: {', '.join(seed_ports.known_models(vendor))})")
         return ports
@@ -127,6 +128,7 @@ class FabricBuilder(Seeder):
         if self.layouts.get(model, found.ports) != found.ports:
             raise SegmentError(f"two detected {model} switches report different ports: add them separately")
         self.layouts[model] = found.ports
+        self.vendors[model] = found.vendor
         return hit
 
     async def _free_port(self, device: str, port: str) -> None:
@@ -440,7 +442,8 @@ class FabricBuilder(Seeder):
         """Detected models' ports as their device types' interface templates (as switch_inventory
         does), so the seed's steps create exactly those ports."""
         for model, layout in sorted(self.layouts.items()):
-            await switch_inventory.templates(self.nb, await switch_inventory.device_type(self.nb, model), layout)
+            await switch_inventory.templates(self.nb, await switch_inventory.device_type(self.nb, model,
+                                                                                       self.vendors.get(model)), layout)
             self.report.add(f"learn the ports of {model} ({len(layout)}) from the detected switch")
         if self.layouts:
             await seed_ports.refresh(self.nb)

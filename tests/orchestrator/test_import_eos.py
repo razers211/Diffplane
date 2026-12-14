@@ -145,6 +145,45 @@ class EosChannel:
         self.pending.append(f"{command}\r\nout of {command}\r\nleaf9>")
 
 
+def _fake_ssh(monkeypatch, channel):
+    import paramiko
+
+    class Transport:
+        def __init__(self, sock):
+            pass
+
+        def start_client(self, timeout):
+            pass
+
+        def get_remote_server_key(self):
+            return type("K", (), {"get_name": lambda s: "ssh-rsa", "get_base64": lambda s: "QUFB"})()
+
+        def auth_password(self, *_):
+            pass
+
+        def open_session(self, timeout):
+            return type("C", (), {"get_pty": lambda s, **k: None, "invoke_shell": lambda s: None})()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ssh_read.socket, "create_connection", lambda *a, **k: None)
+    monkeypatch.setattr(paramiko, "Transport", Transport)
+    shell = ssh_read.Shell(channel, 5)
+    monkeypatch.setattr(ssh_read, "Shell", lambda *_: shell)
+
+
+def test_detection_sends_nothing_to_a_huawei_switch(monkeypatch):
+    from orchestrator import switch_inventory as si
+
+    channel = EosChannel()
+    channel.pending = ["Info: welcome\r\n<leaf9>"]
+    _fake_ssh(monkeypatch, channel)
+    with pytest.raises(si.SegmentError, match="NETCONF"):
+        si.read_ssh_at("192.0.2.1", ["ssh-rsa QUFB"], "x", "y")
+    assert channel.sent == []   # the VRP prompt seen: not even screen-length
+
+
 def test_an_eos_switch_is_sent_eos_commands(monkeypatch):
     import paramiko
 

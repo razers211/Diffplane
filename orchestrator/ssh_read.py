@@ -34,10 +34,11 @@ ALLOWED = (
     "show version",
     "show lldp neighbors",
     "show running-config",
+    "show interfaces status",             # EOS: every port with its speed and media (switch detection)
 )
 # The VRP commands' EOS counterparts (same outputs, parsed by orchestrator/import_eos.py).
 EOS = {"display version": "show version", "display lldp neighbor brief": "show lldp neighbors",
-       "display current-configuration": "show running-config"}
+       "display current-configuration": "show running-config", "show interfaces status": "show interfaces status"}
 SSH_PORT = 22
 
 # VRP's user-view prompt <sysname>; EOS's <hostname>> or <hostname># (enable)
@@ -47,6 +48,10 @@ MORE = "---- More ----"
 
 class SshReadError(Exception):
     pass
+
+
+class NotArista(SshReadError):
+    """EOS commands were asked of a switch whose prompt is not EOS's: nothing was sent."""
 
 
 class NetconfUnavailable(Exception):
@@ -134,6 +139,8 @@ def read(host: str, keys: list[str], login: str, password: str, commands: list[s
             shell.run("enable")
             shell.run("terminal length 0")
             return sysname, [shell.run(EOS[c]) for c in commands]
+        if any(c.startswith("show ") for c in commands):
+            raise NotArista(f"{host}: not an Arista switch (EOS commands asked)")
         shell.run("screen-length 0 temporary")
         return sysname, [shell.run(c) for c in commands]
     except paramiko.SSHException as exc:

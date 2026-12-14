@@ -60,6 +60,7 @@ class Found:
     serial: str
     ports: dict[str, str] = field(default_factory=dict)   # front-panel port -> NetBox type, in order
     skipped: list[str] = field(default_factory=list)      # ports out of scope (breakout)
+    vendor: str = naming.HUAWEI
 
 
 def _text(element, ns: str, name: str) -> str:
@@ -92,6 +93,15 @@ def parse(system_xml: str, ports_xml: str) -> Found:
 
 
 async def read(reader, name: str) -> Found:
+    target = await reader.target(name)
+    if target.gnmi:   # Arista: over SSH with its pinned port-22 keys
+        import asyncio
+
+        from orchestrator import hostkeys
+
+        device = await reader.nb.find_one("dcim/devices", name=name)
+        return await asyncio.to_thread(read_ssh_at, target.address, hostkeys.pins(device)[hostkeys.SSH_PORT],
+                                       reader.login, reader.password)
     system_xml, ports_xml = await reader.get_state(name, [SYSTEM, PORTS])
     return parse(system_xml, ports_xml)
 
@@ -120,10 +130,68 @@ def read_at(host: str, keys: list[str], login: str, password: str, timeout: floa
     return parse(system_xml, ports_xml)
 
 
-async def device_type(nb, model: str) -> dict:
-    manufacturer = await nb.find_one("dcim/manufacturers", slug=MANUFACTURER.lower())
+# Arista (no NETCONF): `show version` and `show interfaces status` over SSH with the approved key.
+EOS_COMMANDS = ["display version", "show interfaces status"]   # ssh_read sends `show version` for the first
+EOS_SPEED = re.compile(r"(?:a-)?(\d+(?:\.\d+)?)([GM])$")
+
+
+def eos_type(kind: str, speed: str) -> str:
+    """A port's NetBox type from its Type and Speed columns: `10GBASE-T` 10G -> 10gbase-t, a cage
+    (`10GBASE-SR`, `Not Present`) by its speed; anything else (vEOS-lab's test ports) `other`."""
+    m = EOS_SPEED.match(speed)
+    mbps = int(float(m.group(1)) * (1000 if m.group(2) == "G" else 1)) if m else None
+    if re.search(r"BASE-T$", kind) or re.fullmatch(r"[\d/]+", kind):
+        return COPPER.get(mbps, "other")
+    if re.search(r"BASE-|Not Present|SFP|QSFP|OSFP", kind, re.IGNORECASE):
+        return FIBRE.get(mbps, "other")
+    return "other"
+
+
+def parse_eos(version: str, status: str) -> Found:
+    from orchestrator.import_eos import SHORT, model_of, software_of
+
+    model = model_of(version)
+    if model is None:
+        raise SegmentError("the switch did not report its model (show version)")
+    serial = re.search(r"^Serial number:\s*(\S+)", version, re.MULTILINE)
+    found = Found(model, software_of(version) or "", "", serial.group(1) if serial else "", vendor=naming.ARISTA)
+    lines = status.splitlines()
+    header = next((l for l in lines if l.startswith("Port ") and " Speed " in l and " Type " in l), None)
+    if header is None:
+        raise SegmentError("the switch's port list (show interfaces status) has no header")
+    speed, kind = header.index(" Speed ") + 1, header.index(" Type ") + 1
+    end = header.find(" Flags ") + 1 or None
+    named = {}
+    for line in lines[lines.index(header) + 1:]:
+        short = line.split()[0] if line.split() else ""
+        name = SHORT.get(short[:2], short[:2]) + short[2:]
+        if naming.is_front_panel(name):
+            named[name] = eos_type(line[kind:end].strip(), line[speed:kind].strip())
+    found.ports = dict(sorted(named.items(), key=lambda kv: ports._port_key(kv[0])))
+    if not found.ports:
+        raise SegmentError(f"the switch ({found.model}) reported no front-panel port")
+    return found
+
+
+def read_ssh_at(host: str, keys: list[str], login: str, password: str) -> Found:
+    """An Arista switch not in NetBox yet, over SSH (port 22) with an approved key."""
+    from orchestrator import ssh_read
+
+    try:
+        _, (version, status) = ssh_read.read(host, keys, login, password, EOS_COMMANDS)
+    except ssh_read.NotArista as exc:
+        raise SegmentError(f"{host}: NETCONF (port 830) does not answer, and a Huawei switch's model and ports "
+                           "are read over NETCONF only") from exc
+    except (ssh_read.SshReadError, OSError) as exc:
+        raise SegmentError(f"{host}: reading its model and ports failed: {exc}") from exc
+    return parse_eos(version, status)
+
+
+async def device_type(nb, model: str, vendor: str | None = None) -> dict:
+    maker = ports.MANUFACTURERS[vendor or ports.vendor_of_model(model)]
+    manufacturer = await nb.find_one("dcim/manufacturers", slug=maker.lower())
     if manufacturer is None:
-        manufacturer = await nb.create("dcim/manufacturers", {"name": MANUFACTURER, "slug": MANUFACTURER.lower()})
+        manufacturer = await nb.create("dcim/manufacturers", {"name": maker, "slug": maker.lower()})
     found = await nb.find_one("dcim/device-types", manufacturer_id=manufacturer["id"], model=model)
     return found or await nb.create("dcim/device-types", {"manufacturer": manufacturer["id"], "model": model,
                                                            "slug": model.lower()})
@@ -170,7 +238,7 @@ async def learn(nb, name: str, found: Found) -> dict:
     """Write what the switch reported: the model's layout always, the device unless blocked."""
     result = await plan(nb, name, found)
     device, interfaces = result.pop("_device"), result.pop("_interfaces")
-    dtype = await device_type(nb, found.model)
+    dtype = await device_type(nb, found.model, found.vendor)
     await templates(nb, dtype, found.ports)
     changed = bool(result["added"] or result["retyped"] or result["removed"]
                    or result["was_model"] != found.model or (found.serial and device.get("serial") != found.serial))
@@ -258,7 +326,8 @@ class Sweep:
         reader = reader or RouteReader(self.nb)
         results = []
         for device in await self.nb.find("dcim/devices", status="active"):
-            if hostkeys.netconf_check(device) is None or hostkeys.address(device) is None:
+            if hostkeys.address(device) is None or (hostkeys.netconf_check(device) is None
+                                                    and not hostkeys.pins(device).get(hostkeys.GNMI_PORT)):
                 continue
             try:
                 result = await learn(self.nb, device["name"], await read(reader, device["name"]))
