@@ -598,6 +598,15 @@ first blank switch and keep the console at hand.
    is pinned and activated, and its files are deleted.
 7. **Stop DHCP/TFTP** when no switch is waiting: `sudo docker compose stop ztp`.
 
+**An Arista switch** gets no intermediate file: DHCP option 67 names its first-boot script
+(`<name>.ztp`, an EOS CLI script, served over TFTP like the Huawei files). Register it with its
+Management1 MAC. The script makes the switch's own key and self-signed certificate, commits the
+hostname, the platform accounts (privilege 15, passwords in the script in clear, as in the Huawei
+file), Management1 in the fabric's management VRF with its address and default route, SSH and
+gNMI in that VRF over EOS's factory config (so nothing of ZTP mode is kept), and saves it; ZTP
+then reboots the switch. Approval shows its SSH keys and its gNMI certificate (port 6030) and pins
+both. A password must be printable with no spaces (64 characters at most) to fit an EOS line.
+
 The first-boot config holds the platform passwords in clear (TFTP on the management
 network): see the [security model](security-model.md). It exists from registration until approval.
 

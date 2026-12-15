@@ -4908,11 +4908,8 @@ export interface components {
             address: string;
             /** Gateway */
             gateway: string;
-            /**
-             * Interface
-             * @default MEth0/0/0
-             */
-            interface: string;
+            /** Interface */
+            interface?: string | null;
         };
     };
     responses: never;

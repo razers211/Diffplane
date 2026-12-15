@@ -436,6 +436,19 @@ Type column, breakout ports (`Ethernet1/1`), and line cards. A detected Arista s
 with its SSH key; its gNMI certificate is pinned afterwards from its page, as for any switch given an
 address.
 
+Zero-touch provisioning is done. A registered Arista switch gets its fixed address by DHCP and
+the name of its first-boot script in option 67 (a bare file name with the server in option 66: a
+`tftp://` URL there is sent whole as the TFTP file name), an EOS CLI script that makes the
+switch's own key and self-signed certificate, then commits, in a config session started from
+EOS's factory config (`rollback clean-config`), the hostname, the platform accounts, Management1
+in the management VRF with its address and default route, SSH and gNMI, and saves it. Saving ZTP
+mode's own running config instead kept its banner, logging filter, a default-VRF route from DHCP,
+IPv6 autoconfiguration and CoPP turned off. Approval pins the SSH keys and the gNMI certificate
+together. Proven on a blank vEOS-lab on its own network: DHCP, the script, ZTP's reboot, SSH and
+gNMI up in the management VRF with the switch's own certificate, a startup config of only those
+lines, and the platform's key fetch passing the pin check. Unverified: real hardware, and a
+switch whose other ports also get a DHCP answer.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.

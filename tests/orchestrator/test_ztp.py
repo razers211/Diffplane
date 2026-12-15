@@ -235,3 +235,63 @@ def test_api_register_preview_and_approve_roles(nb, monkeypatch, tmp_path):
         for dep in (get_netbox, get_accounts, _intent_unfrozen):
             app.dependency_overrides.pop(dep, None)
     assert [a for _, a, _ in accounts.events] == ["ztp.register", "ztp.approve"]
+
+
+# -- Arista ---------------------------------------------------------------------------------
+
+@pytest.fixture
+def eos_nb() -> FakeNetBox:
+    netbox = FakeNetBox()
+    run(seed(netbox, load(ROOT / "seed" / "fabrics" / "example-eos.yaml")))
+    return netbox
+
+
+def planned(nb) -> str:
+    return next(d["name"] for d in nb.objects["dcim/devices"].values()
+                if (d["status"].get("value") if isinstance(d["status"], dict) else d["status"]) == "planned")
+
+
+def test_an_arista_switch_gets_its_script_named_in_option_67(eos_nb, tmp_path):
+    ztp = zt.Ztp(eos_nb, directory=str(tmp_path), env=ENV)
+    name = planned(eos_nb)
+    reg = run(ztp.register(name, "02:00:00:00:0f:00", "172.24.0.115/24", "172.24.0.1"))
+    assert reg["interface"] == "Management1" and reg["vendor"] == "arista"
+    assert (tmp_path / "opts").read_text().splitlines()[-1] == f"tag:ztp_{name.replace('-', '_')},67,{name}.ztp"
+    folder = tmp_path / "tftp" / "172.24.0.115"
+    assert sorted(p.name for p in folder.iterdir()) == [f"{name}.ztp"]   # no Huawei intermediate file
+    script = (folder / f"{name}.ztp").read_text()
+    assert script.startswith("#!/usr/bin/Cli -p2\nenable\nsecurity pki key generate rsa 3072 gnmi.key\n")
+    for line in (f"hostname {name}", "username netconf privilege 15 role network-admin secret 0 Annet-pw1",
+                 "vrf instance MGMT", "interface Management1", "   vrf MGMT", "   ip address 172.24.0.115/24",
+                 "ip route vrf MGMT 0.0.0.0/0 172.24.0.1", "management api gnmi", "      vrf MGMT"):
+        assert line in script.splitlines(), line
+    assert "configure session first-boot\nrollback clean-config\n" in script
+    assert script.endswith("commit\ncopy running-config startup-config\n")
+    shown = run(ztp.preview(name))
+    assert shown["intermediate"] is None and "Annet-pw1" not in shown["config"] and "Admin-pw2" not in shown["config"]
+    with pytest.raises(SegmentError, match="Management1"):
+        run(ztp.register(name, "02:00:00:00:0f:00", "172.24.0.115/24", "172.24.0.1", "MEth0/0/0"))
+    with pytest.raises(SegmentError, match="EOS script line"):
+        run(zt.Ztp(eos_nb, directory=str(tmp_path), env={**ENV, "ZTP_ADMIN_PASSWORD": "has space"})
+            .register(name, "02:00:00:00:0f:00", "172.24.0.115/24", "172.24.0.1"))
+
+
+def test_an_arista_switch_is_approved_with_its_ssh_key_and_gnmi_certificate(eos_nb, tmp_path):
+    ztp = zt.Ztp(eos_nb, directory=str(tmp_path), env=ENV)
+    name = planned(eos_nb)
+    run(ztp.register(name, "02:00:00:00:0f:00", "172.24.0.115/24", "172.24.0.1"))
+    from tests.orchestrator.test_hostkeys import self_signed
+
+    key, (cert, _) = rsa_key(), self_signed()
+    asked = []
+
+    def fetch(host, port):
+        asked.append(port)
+        return hostkeys.Offer([cert if port == hostkeys.GNMI_PORT else key], [])
+
+    assert run(ztp.watch_once(probe=lambda ip: True, fetch=fetch)) == [name]
+    assert sorted(set(asked)) == [hostkeys.SSH_PORT, hostkeys.GNMI_PORT]   # never NETCONF on Arista
+    run(ztp.approve(name, [key, cert], fetch=fetch))
+    switch = device(eos_nb, name)
+    assert switch["custom_fields"][hostkeys.FIELD] == {"22": [key], "6030": [cert]}
+    assert not switch["custom_fields"].get(zt.FIELD)

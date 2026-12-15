@@ -69,7 +69,7 @@ class ZtpRegistration(BaseModel):
     mac: str
     address: str                    # management address with its mask
     gateway: str
-    interface: str = "MEth0/0/0"
+    interface: str | None = None    # MEth0/0/0 on Huawei, Management1 on Arista
 
 
 @router.get("/ztp", dependencies=[LOGIN])

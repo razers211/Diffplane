@@ -4,7 +4,7 @@ import { KeyRows } from "./HostKeys";
 import { useCan, useMayApprove } from "./role";
 import { useFetch } from "./useFetch";
 
-// Zero-touch provisioning of a planned switch: register its MEth MAC,
+// Zero-touch provisioning of a planned switch: register its management port's MAC (MEth or Management1),
 // management address and gateway; the switch boots blank, gets its address and first-boot config
 // from the platform's DHCP/TFTP; the orchestrator fetches its host keys once it answers SSH; an
 // approver compares them with the console and approves, which pins them and activates the switch.
@@ -16,7 +16,7 @@ export function ZtpPanel({ name, site, mac, onActivated }: { name: string; site?
   const canOperate = useCan("operator");
   const canApprove = useMayApprove(site);   // approvers, or an operator allowed on this fabric
   const [form, setForm] = useState({ mac: mac ?? "", address: "", gateway: "" });   // MAC from the inventory
-  const [files, setFiles] = useState<{ intermediate: string; config: string } | null>(null);
+  const [files, setFiles] = useState<{ intermediate: string | null; config: string } | null>(null);
   const [compared, setCompared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,9 @@ export function ZtpPanel({ name, site, mac, onActivated }: { name: string; site?
     }
   };
   const reported = reg?.offered_keys;
-  const keys = reg?.offered ? [...new Set([...(reg.offered["22"] ?? []), ...(reg.offered["830"] ?? [])])] : [];
+  const arista = reg?.vendor === "arista";
+  const second = arista ? "6030" : "830";   // Arista: its gNMI certificate, no NETCONF
+  const keys = reg?.offered ? [...new Set([...(reg.offered["22"] ?? []), ...(reg.offered[second] ?? [])])] : [];
 
   return (
     <div className="ztp">
@@ -53,7 +55,7 @@ export function ZtpPanel({ name, site, mac, onActivated }: { name: string; site?
       {ztp.error && <p className="error small">{ztp.error}</p>}
       {!reg && ztp.data && canOperate && (
         <div className="form-row">
-          <label>MEth MAC<input className="mono" value={form.mac} onChange={(e) => setForm({ ...form, mac: e.target.value })} placeholder="0200-fc12-3456" /></label>
+          <label>Management port MAC<input className="mono" value={form.mac} onChange={(e) => setForm({ ...form, mac: e.target.value })} placeholder="0200-fc12-3456" /></label>
           <label>Management address<input className="mono" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="172.24.0.110/24" /></label>
           <label>Gateway<input className="mono" value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })} placeholder="172.24.0.1" /></label>
           <button className="primary" disabled={busy || !form.mac || !form.address || !form.gateway}
@@ -88,9 +90,11 @@ export function ZtpPanel({ name, site, mac, onActivated }: { name: string; site?
           </div>
           {files && (
             <div className="ztp-files">
-              <b className="small">ztp.ini (intermediate file)</b>
-              <pre className="config">{files.intermediate}</pre>
-              <b className="small">{name}.cfg (first-boot config, passwords masked)</b>
+              {files.intermediate !== null && <>
+                <b className="small">ztp.ini (intermediate file)</b>
+                <pre className="config">{files.intermediate}</pre>
+              </>}
+              <b className="small">{arista ? `${name}.ztp (first-boot script, passwords masked)` : `${name}.cfg (first-boot config, passwords masked)`}</b>
               <pre className="config">{files.config}</pre>
             </div>
           )}
@@ -98,12 +102,17 @@ export function ZtpPanel({ name, site, mac, onActivated }: { name: string; site?
             <div className="offer">
               <p className="muted small">
                 Compare these fingerprints with the switch's own display of its host key on its console
-                (<code>display rsa local-key-pair public</code>) before approving. Approving pins them and activates {name} at{" "}
+                ({arista
+                  ? <><code>show management ssh hostkey ed25519 public</code>, also <code>rsa</code> and <code>ecdsa</code>; for the certificate{" "}
+                      <code>show management security ssl certificate gnmi.crt</code></>
+                  : <code>display rsa local-key-pair public</code>}) before approving. Approving pins them and activates {name} at{" "}
                 {reg.address}; the keys are fetched again first and must be exactly these.
               </p>
               <div className="key-ports">
-                <div><b className="small">Port 22 · SSH</b><KeyRows keys={reported["22"]} /></div>
-                <div><b className="small">Port 830 · NETCONF</b><KeyRows keys={reported["830"]} /></div>
+                <div><b className="small">Port 22 · SSH</b><KeyRows keys={reported["22"] ?? []} /></div>
+                {arista
+                  ? <div><b className="small">Port 6030 · gNMI certificate</b><KeyRows keys={reported["6030"] ?? []} /></div>
+                  : <div><b className="small">Port 830 · NETCONF</b><KeyRows keys={reported["830"] ?? []} /></div>}
               </div>
               {canApprove ? (
                 <div className="inline">

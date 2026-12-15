@@ -23,6 +23,10 @@ is deleted once the switch is activated; the API only shows it redacted.
 Unverified until a blank switch exists (option 1): which DHCP options V300 ZTP reads,
 the intermediate file format below, and whether plain passwords in a startup file are accepted.
 The bring-up lines themselves are the ones a test switch shows.
+
+An Arista switch gets no intermediate file: DHCP option 67 names its first-boot script, an EOS
+CLI script (`first_boot_script`) that also makes the switch's own key and self-signed certificate
+and turns gNMI on, so approval pins its SSH key (port 22) and gNMI certificate (port 6030) at once.
 """
 
 import asyncio
@@ -37,6 +41,7 @@ from pathlib import Path
 from orchestrator import hostkeys
 from orchestrator.lifecycle import Lifecycle
 from generators import naming
+from seed import ports
 from orchestrator.netbox import NetBoxClient
 from orchestrator.redact import redact
 from orchestrator.segments import SegmentError
@@ -61,6 +66,8 @@ SSH_LINES = (
     "ssh server key-exchange dh_group_exchange_sha256 dh_group16_sha512 curve25519_sha256",
 )
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}\Z")
+# Characters a password may hold in an EOS script line (`secret 0 <password>` ends the line).
+EOS_SECRET = re.compile(r"[!-~]{1,64}\Z")
 
 
 def normalize_mac(text: str) -> str:
@@ -109,6 +116,44 @@ def first_boot_config(name: str, reg: dict, users: list[tuple[str, str]]) -> str
               f"ip route-static vpn-instance _management_vpn_ 0.0.0.0 0.0.0.0 {reg['gateway']}", "#"]
     lines += [line.format(interface=reg["interface"]) for line in SSH_LINES]
     return "\n".join(lines + ["#", "return"]) + "\n"
+
+
+def eos_passwords(users: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The accounts, refused if a password cannot be one word of an EOS line (no spaces)."""
+    for login, password in users:
+        if not EOS_SECRET.match(password):
+            raise SegmentError(f"the password of {login} cannot be written into an EOS script line "
+                               "(printable characters, no spaces, at most 64)")
+    return users
+
+
+def first_boot_script(name: str, reg: dict, users: list[tuple[str, str]], vrf: str) -> str:
+    """An Arista switch's ZTP script (EOS CLI): hostname, accounts, Management1 in the management
+    VRF with its address and route, SSH and gNMI (TLS with its own self-signed certificate) there,
+    committed over EOS's factory config and saved as the startup config."""
+    address = ipaddress.IPv4Interface(reg["address"])
+    lines = ["#!/usr/bin/Cli -p2", "enable",
+             "security pki key generate rsa 3072 gnmi.key",
+             f"security pki certificate generate self-signed gnmi.crt key gnmi.key validity 30000 "
+             f"parameters common-name {name}",
+             # From EOS's factory config, not ZTP mode's (its banner, logging filter, DHCP route, CoPP off)
+             "configure session first-boot", "rollback clean-config", f"hostname {name}"]
+    for login, password in eos_passwords(users):
+        lines.append(f"username {login} privilege 15 role network-admin secret 0 {password}")
+    lines += [f"vrf instance {vrf}", f"interface {reg['interface']}", f"   vrf {vrf}",
+              f"   ip address {address}", "   exit",
+              f"ip route vrf {vrf} 0.0.0.0/0 {reg['gateway']}",
+              "management ssh", f"   vrf {vrf}", "      no shutdown", "      exit", "   exit",
+              "management security", "   ssl profile gnmi", "      certificate gnmi.crt key gnmi.key",
+              "      exit", "   exit",
+              "management api gnmi", "   transport grpc default", "      ssl profile gnmi", f"      vrf {vrf}",
+              "      exit", "   exit",
+              "commit", "copy running-config startup-config"]
+    return "\n".join(lines) + "\n"
+
+
+def script_name(name: str) -> str:
+    return f"{name}.ztp"
 
 
 def intermediate_file(name: str, reg: dict, server: str) -> str:
@@ -180,9 +225,15 @@ class Ztp:
         """The registrations inside their provisioning window: the only ones DHCP and TFTP answer."""
         return {name: reg for name, reg in (await self.registrations()).items() if not expired(reg, self.env)}
 
-    async def register(self, name: str, mac: str, address: str, gateway: str, interface: str = "MEth0/0/0") -> dict:
-        accounts(self.env)   # its first-boot config needs them: refuse before writing anything
+    async def register(self, name: str, mac: str, address: str, gateway: str, interface: str | None = None) -> dict:
+        users = accounts(self.env)   # its first-boot config needs them: refuse before writing anything
         device = await self._device(name)
+        vendor = ports.vendor_of_model((device.get("device_type") or {}).get("model"))
+        interface = interface or ("Management1" if vendor == naming.ARISTA else "MEth0/0/0")
+        if vendor == naming.ARISTA:
+            if interface != "Management1":
+                raise SegmentError(f"an Arista switch is provisioned on Management1, not {interface}")
+            eos_passwords(users)
         status = device.get("status")
         if (status.get("value") if isinstance(status, dict) else status) != "planned":
             raise SegmentError(f"{name} is active: only a planned switch is provisioned")
@@ -213,7 +264,7 @@ class Ztp:
             if ip.get("vrf") is None:
                 raise SegmentError(f"{addr.ip} is already a management address in NetBox")
         reg = {"mac": mac, "address": str(addr), "gateway": str(gw), "interface": interface,
-               "registered_at": int(time.time())}
+               "registered_at": int(time.time()), **({"vendor": vendor} if vendor == naming.ARISTA else {})}
         await self.nb.update("dcim/devices", device["id"], {"custom_fields": {FIELD: reg}})
         await self.publish()
         return {"device": name, **reg}
@@ -233,8 +284,21 @@ class Ztp:
             raise SegmentError(f"{name} is not registered for ZTP")
         server = self.env.get("ZTP_SERVER_ADDRESS") or "<ZTP_SERVER_ADDRESS>"
         masked = [(login, "******") for login, _ in accounts(self.env)]
+        if reg.get("vendor") == naming.ARISTA:
+            script = first_boot_script(name, reg, [(login, "PASSWORD") for login, _ in masked],
+                                       await self._management_vrf(name))
+            return {"device": name, "intermediate": None,
+                    "config": redact(script.replace("secret 0 PASSWORD", "secret 0 ******"))}
         return {"device": name, "intermediate": intermediate_file(name, reg, server),
                 "config": redact(first_boot_config(name, reg, masked))}
+
+    async def _management_vrf(self, name: str) -> str:
+        from orchestrator import documents
+
+        site = ((await self._device(name)).get("site") or {}).get("slug")
+        context = await documents.find(self.nb, f"fabric-{site}") if site else None
+        return (((context or {}).get("data") or {}).get("fabric") or {}).get("management_vrf") \
+            or naming.ARISTA_MANAGEMENT_VRF
 
     # -- files for dnsmasq -------------------------------------------------------------------
 
@@ -254,11 +318,18 @@ class Ztp:
             ip = str(ipaddress.IPv4Interface(reg["address"]).ip)
             tag = "ztp_" + re.sub(r"[^A-Za-z0-9]", "_", name)
             hosts.append(f"{reg['mac']},set:{tag},{ip}")
-            opts += [f"tag:{tag},3,{reg['gateway']}", f"tag:{tag},66,{server}", f"tag:{tag},67,{INTERMEDIATE}"]
             folder = tftp / ip
             folder.mkdir(exist_ok=True)
-            _write(folder / INTERMEDIATE, intermediate_file(name, reg, server))
-            _write(folder / f"{name}.cfg", first_boot_config(name, reg, users))
+            if reg.get("vendor") == naming.ARISTA:   # option 67 names the script itself (a URL there is
+                # sent whole as the TFTP file name: vEOS-lab)
+                opts += [f"tag:{tag},3,{reg['gateway']}", f"tag:{tag},66,{server}",
+                         f"tag:{tag},67,{script_name(name)}"]
+                _write(folder / script_name(name),
+                       first_boot_script(name, reg, users, await self._management_vrf(name)))
+            else:
+                opts += [f"tag:{tag},3,{reg['gateway']}", f"tag:{tag},66,{server}", f"tag:{tag},67,{INTERMEDIATE}"]
+                _write(folder / INTERMEDIATE, intermediate_file(name, reg, server))
+                _write(folder / f"{name}.cfg", first_boot_config(name, reg, users))
             wanted.add(ip)
         for folder in tftp.iterdir():   # switches no longer registered: their files go
             if folder.is_dir() and folder.name not in wanted:
@@ -282,11 +353,11 @@ class Ztp:
             ip = str(ipaddress.IPv4Interface(reg["address"]).ip)
             if not await asyncio.to_thread(probe, ip):
                 continue
+            device = await self._device(name)
             try:
-                offered = await _fetch(ip, fetch)
+                offered = await _fetch(ip, fetch, hostkeys.ports_of(device))
             except hostkeys.HostKeyError:
                 continue   # booting: SSH up before its keys are readable; try again next round
-            device = await self._device(name)
             await self.nb.update("dcim/devices", device["id"], {"custom_fields": {FIELD: {
                 **reg, "offered": {str(p): k for p, k in offered.items()}, "reported_at": int(time.time())}}})
             reported.append(name)
@@ -301,9 +372,10 @@ class Ztp:
         if not given:
             raise SegmentError("no keys approved")
         ip = str(ipaddress.IPv4Interface(reg["address"]).ip)
+        wanted = hostkeys.ports_of(await self._device(name))
         try:
-            fetched = await _fetch(ip, fetch)
-            new = hostkeys.plan_pin(fetched, given)
+            fetched = await _fetch(ip, fetch, wanted)
+            new = hostkeys.plan_pin(fetched, given, wanted)
         except hostkeys.HostKeyError as exc:
             raise SegmentError(str(exc)) from exc
         if sorted({k for v in new.values() for k in v}) != given:
@@ -311,16 +383,16 @@ class Ztp:
         await Lifecycle(self.nb).activate(name, reg["address"], reg["interface"], allow_ztp=True)
         device = await self._device(name)
         await self.nb.update("dcim/devices", device["id"], {"custom_fields": {
-            hostkeys.FIELD: {str(p): new[p] for p in hostkeys.PORTS}, FIELD: None}})
+            hostkeys.FIELD: {str(p): new[p] for p in wanted}, FIELD: None}})
         await self.publish()
         return {"device": name, "address": reg["address"],
                 "fingerprints": [hostkeys.fingerprint(k) for k in given]}
 
 
-async def _fetch(ip: str, fetch=None) -> dict[int, list[str]]:
+async def _fetch(ip: str, fetch=None, ports=hostkeys.PORTS) -> dict[int, list[str]]:
     fetch = fetch or hostkeys.fetch_keys
-    offered = {port: sorted((await asyncio.to_thread(fetch, ip, port)).keys) for port in hostkeys.PORTS}
-    hostkeys.plan_pin(offered, [])   # every port must offer a key
+    offered = {port: sorted((await asyncio.to_thread(fetch, ip, port)).keys) for port in ports}
+    hostkeys.plan_pin(offered, [], ports)   # every port must offer a key
     return offered
 
 

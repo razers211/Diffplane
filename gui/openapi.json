@@ -18119,9 +18119,15 @@
             "title": "Gateway"
           },
           "interface": {
-            "type": "string",
-            "title": "Interface",
-            "default": "MEth0/0/0"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interface"
           }
         },
         "type": "object",

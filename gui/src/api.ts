@@ -612,8 +612,9 @@ export interface ZtpRegistration {
   gateway: string;
   interface: string;
   registered_at: number;
-  offered?: Record<"22" | "830", string[]>; // host keys the switch reported, waiting for approval
-  offered_keys?: Record<"22" | "830", KeyInfo[]>; // the same with fingerprints
+  vendor?: "arista";    // an Arista switch: a first-boot script, keys on 22 and its gNMI certificate on 6030
+  offered?: Partial<Record<"22" | "830" | "6030", string[]>>; // host keys the switch reported, waiting for approval
+  offered_keys?: Partial<Record<"22" | "830" | "6030", KeyInfo[]>>; // the same with fingerprints
   expires_at?: number; // end of its provisioning window (unix seconds): DHCP and TFTP stop serving it
   expired?: boolean; // past that window and not booted: register again to retry
   reported_at?: number;
