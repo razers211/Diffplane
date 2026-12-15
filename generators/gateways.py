@@ -107,6 +107,13 @@ class Gateways(PartialGenerator):
                 else:
                     yield "ip address", own.with_prefixlen
                     yield "ip virtual-router address", str(service.address.ip)
+                if (six := service.ipv6) is not None:   # the same in IPv6 (vEOS-lab 4.33, stored as typed)
+                    yield "ipv6 enable"
+                    if (own6 := dict(six.leaf_addresses).get(device.name)) is None:
+                        yield "ipv6 address", six.address.with_prefixlen
+                    else:
+                        yield "ipv6 address", ipaddress.IPv6Interface(own6).with_prefixlen
+                        yield "ipv6 virtual-router address", str(six.address.ip)
 
 
 

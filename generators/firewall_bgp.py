@@ -4,7 +4,7 @@ from typing import Any
 from annet.generators import PartialGenerator
 
 from generators.bgp_evpn import fabric_asn
-from generators.bgp_peers import _eos_family
+from generators.bgp_peers import _eos_family, eos_address
 from generators.fabric import (address, device_routing, firewall_hops, has_overlay, in_segment, is_segment_vpn,
                                local_services, owned,
                                retired_firewalls, scheme_vpns, service_scheme, service_vpn)
@@ -147,13 +147,15 @@ class FirewallBgp(PartialGenerator):
         hops: dict[str, set[str]] = {}
         for s in local_services(device):
             if s.kind == "firewall":
-                hops.setdefault(s.vrf, set()).add(s.next_hop)
+                hops.setdefault(s.vrf, set()).update(eos_address(h) for h in (s.next_hop, *([s.ipv6.next_hop] if s.ipv6 else [])))
         for r in retired_firewalls(device):
-            hops.setdefault(r[0], set()).update(h for h in r[1:] if ":" not in h)
+            hops.setdefault(r[0], set()).update(eos_address(h) for h in r[1:])
         rows = ["router bgp */\\d+/ %cant_delete=1"]
         for vrf, found in sorted(hops.items()):
-            rows += [f"    vrf {vrf} %cant_delete=1", *(f"        neighbor {h} ~" for h in sorted(found)),
-                     "        address-family ipv4 %cant_delete=1", *(f"            neighbor {h} ~" for h in sorted(found))]
+            rows += [f"    vrf {vrf} %cant_delete=1", *(f"        neighbor {h} ~" for h in sorted(found))]
+            for family, six in (("ipv4", False), ("ipv6", True)):
+                if mine := sorted(h for h in found if (":" in h) == six):
+                    rows += [f"        address-family {family} %cant_delete=1", *(f"            neighbor {h} ~" for h in mine)]
         return "\n".join(rows)
 
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
@@ -169,12 +171,14 @@ class FirewallBgp(PartialGenerator):
         with self.block("router bgp", fabric_asn(device)):
             for vrf, group in sorted(by_vrf.items()):
                 with self.block("vrf", vrf):
-                    for service in group:
-                        yield "neighbor", service.next_hop, "remote-as", service.asn
-                        yield "neighbor", service.next_hop, "bfd"
-                        if (filters.get((vrf, service.next_hop)) or {}).get("allow_as_loop"):
-                            yield "neighbor", service.next_hop, "allowas-in 1"
-                    with self.block("address-family ipv4"):
-                        for service in group:
-                            yield from _eos_family({**(filters.get((vrf, service.next_hop)) or {}),
-                                                    "address": service.next_hop})
+                    sessions = [(s, s.next_hop) for s in group] + [(s, s.ipv6.next_hop) for s in group if s.ipv6]
+                    for service, hop in sessions:
+                        yield "neighbor", eos_address(hop), "remote-as", service.asn
+                        yield "neighbor", eos_address(hop), "bfd"
+                        if (filters.get((vrf, hop)) or {}).get("allow_as_loop"):
+                            yield "neighbor", eos_address(hop), "allowas-in 1"
+                    for family, six in (("ipv4", False), ("ipv6", True)):   # each session in its own family
+                        if mine := [hop for _, hop in sessions if (":" in hop) == six]:
+                            with self.block("address-family", family):
+                                for hop in mine:
+                                    yield from _eos_family({**(filters.get((vrf, hop)) or {}), "address": hop})

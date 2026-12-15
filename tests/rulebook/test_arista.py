@@ -268,6 +268,14 @@ def test_radius_servers_compare_by_address_and_vrf():
     assert sorted(lines(stored, "")) == sorted("no " + line for line in stored.splitlines())
 
 
+def test_a_service_ipv6_removed_leaves_its_ipv4():
+    """Turning a service's IPv6 off removes its interface addresses, inter-VRF IPv6 routes, the IPv6
+    session and the VRF's IPv6 routing; the IPv4 service is untouched."""
+    removed = lines(golden("example-eos-services-ipv6/eos-border1.cfg"), golden("example-eos-services/eos-border1.cfg"))
+    assert not [line for line in removed if not line.startswith(("no ", "default ", "interface", "router bgp", "vrf",
+                                                                 "address-family", "exit"))]
+
+
 def test_local_accounts_compare_by_name_and_rights():
     """EOS stores the password as `secret sha512 <hash>`, a new hash at every write: the same account,
     no diff; another level retypes it; a removed one goes with `no username <n>` (vEOS-lab 4.33)."""

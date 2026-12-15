@@ -1,8 +1,10 @@
+import ipaddress
 from collections.abc import Iterator
 from typing import Any
 
 from annet.generators import PartialGenerator
 
+from generators.bgp_peers import eos_address
 from generators.fabric import (segment_vpn_acl, firewalled_here, has_overlay, in_segment, is_segment_vpn, local_routed, local_services,
                                retired_firewalls, scheme_vpns, v6)
 
@@ -92,14 +94,18 @@ class FirewallServices(PartialGenerator):
 
         seg = f"*/{SEGMENT_VRF}/"
         firewalls = [s for s in local_services(device) if s.kind == "firewall"]
-        own = [(s.vrf, s.next_hop) for s in firewalls if in_segment(device, s)]
+        own = [(s.vrf, h) for s in firewalls if in_segment(device, s)
+               for h in (s.next_hop, *([s.ipv6.next_hop] if s.ipv6 else []))]
         retired = retired_firewalls(device)
-        own += [(r[0], h) for r in retired if is_segment_vpn(r[0]) for h in r[1:] if ":" not in h]
+        own += [(r[0], h) for r in retired if is_segment_vpn(r[0]) for h in r[1:]]
         names = sorted({s.vrf for s in firewalls if not in_segment(device, s)}
                        | {r[0] for r in retired if not is_segment_vpn(r[0])})
         routes = [line for name in names for line in (f"ip route vrf {name} * egress-vrf {seg} *",
-                                                      f"ip route vrf {seg} 0.0.0.0/0 egress-vrf {name} *")]
-        routes += [f"ip route vrf {vrf} 0.0.0.0/0 {hop}" for vrf, hop in sorted(set(own))]
+                                                      f"ip route vrf {seg} 0.0.0.0/0 egress-vrf {name} *",
+                                                      f"ipv6 route vrf {name} * egress-vrf {seg} *",
+                                                      f"ipv6 route vrf {seg} ::/0 egress-vrf {name} *")]
+        routes += [f"ipv6 route vrf {vrf} ::/0 {eos_address(hop)}" if ":" in hop else f"ip route vrf {vrf} 0.0.0.0/0 {hop}"
+                   for vrf, hop in sorted(set(own))]
         return "\n".join(routes)
 
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
@@ -109,8 +115,11 @@ class FirewallServices(PartialGenerator):
         gateways = {s.vni for s in local_routed(device)}
         for segment in firewalled_here(device):
             service = services[segment.firewall]
+            both6 = segment.ipv6 is not None and service.ipv6 is not None   # IPv6 needs both dual-stack
             if service.vrf == segment.vrf:   # the firewall sits in the segment's own VRF: its default only
                 yield "ip route vrf", segment.vrf, "0.0.0.0/0", service.next_hop
+                if both6:
+                    yield "ipv6 route vrf", segment.vrf, "::/0", eos_address(service.ipv6.next_hop)
                 continue
             if segment.vni in gateways:
                 # shortcut: EOS leaks a subnet only via a next hop, never the switch's own gateway address
@@ -126,3 +135,12 @@ class FirewallServices(PartialGenerator):
             if segment.relay and any(r.service == service.name for r in segment.relay.servers):
                 for _, address in sorted(segment.relay.loopbacks):
                     yield ("ip route vrf", service.vrf, address, "egress-vrf", segment.vrf, str(segment.gateway.ip))
+            if not both6:
+                continue
+            gateway6 = segment.ipv6.gateway
+            yield ("ipv6 route vrf", service.vrf, str(gateway6.network), "egress-vrf", segment.vrf, str(gateway6.ip))
+            yield "ipv6 route vrf", segment.vrf, "::/0 egress-vrf", service.vrf, eos_address(service.ipv6.next_hop)
+            if segment.relay and any(r.service == service.name for r in segment.ipv6.servers):
+                for _, address in sorted(segment.relay.loopbacks6):
+                    yield ("ipv6 route vrf", service.vrf, str(ipaddress.ip_network(address, strict=False)), "egress-vrf",
+                           segment.vrf, str(gateway6.ip))

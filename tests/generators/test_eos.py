@@ -124,7 +124,7 @@ def test_routed_segments_never_touch_the_management_vrf():
     assert not _manages_management(lines)
 
 
-def test_what_arista_does_not_build_yet_is_refused():
+def test_a_service_ipv6_is_accepted_on_arista():
     import asyncio
 
     import pytest
@@ -136,8 +136,8 @@ def test_what_arista_does_not_build_yet_is_refused():
     asyncio.run(Segments(nb).create("example-eos", "web", 10500, 500))
     routing = Routing(nb)
     assert asyncio.run(routing.set_routing("example-eos", 10500, True))["routed"]
-    with pytest.raises(SegmentError, match="a service's IPv6 is not built for Arista"):
-        asyncio.run(routing._ipv6("example-eos", {"address": "fd00:1::1/64", "next_hop": "fd00:1::2"}, None))
+    six = asyncio.run(routing._ipv6("example-eos", {"address": "fd00:1::1/64", "next_hop": "fd00:1::2"}, None))
+    assert six["next_hop"]   # a service's IPv6 is built for Arista
 
 
 

@@ -232,7 +232,6 @@ class Routing:
         """A service's IPv6 checked; `leaves`: a pair service's two leaves, sorted."""
         from orchestrator import ipv6 as v6
 
-        await refuse_on_arista(self.nb, fabric, "a service's IPv6")
         six = v6.service_ipv6(ipv6.get("address", ""), ipv6.get("next_hop", ""), leaves, ipv6.get("addresses"))
         pool, _ = await v6.prefixes(self.nb, fabric)
         if pool is not None and ipaddress.ip_network(six["address"], strict=False).overlaps(
@@ -261,6 +260,16 @@ class Routing:
             six = await self._ipv6(fabric, ipv6, service["devices"] if service["addresses"] else None)
             if service["kind"] == "firewall":
                 await self._no_peer_at(fabric, service["devices"], service["vrf"], [six["next_hop"]])
+        old = await self._service_json(vrf)
+        if old["kind"] == "firewall" and old.get("ipv6") and (six is None or six["next_hop"] != old["ipv6"]["next_hop"]):
+            # EOS keeps a peer when its VRF's IPv6 family goes (VRP drops it with the family): the old
+            # IPv6 session is retired like a deleted firewall's, owned until a verified deploy removed it.
+            from orchestrator.routing_intent import RoutingStore, status_of
+
+            entry = f"{old['vrf']} {v6(ipaddress.ip_address(old['ipv6']['next_hop']))}"
+            for device in old["devices"]:
+                if status_of(await self.nb.find_one("dcim/devices", name=device)) == "active":
+                    await RoutingStore(self.nb).retire_service(fabric, device, entry)
         updated = await self.nb.update("ipam/vrfs", vrf["id"], {"custom_fields": {"service_ipv6": six}})
         await self.segments.publish(fabric)
         return await self._service_json(updated)

@@ -101,6 +101,21 @@ async def eos_services(nb):
 
 
 
+async def eos_services_ipv6(nb):
+    """The Arista services dual-stack: web on IPv6 behind the firewall FW (its IPv6 eBGP session and
+    the inter-VRF IPv6 routes), the ISP service on the MLAG pair with each switch's own IPv6 address
+    and the shared one as virtual router."""
+    from orchestrator import ipv6
+    from orchestrator.routing import Routing
+
+    await eos_services(nb)
+    await ipv6.set_pool(nb, "example-eos", "fd12:3456:789b::/48")
+    await ipv6.set_ipv6(nb, "example-eos", 10500, True)
+    routing = Routing(nb)
+    await routing.set_service_ipv6("example-eos", "FW", {"address": "2001:db8:3000::1/64", "next_hop": "2001:db8:3000::6"})
+    await routing.set_service_ipv6("example-eos", "ISP", {"address": "2001:db8:3001::/64", "next_hop": "2001:db8:3001::6"})
+
+
 async def eos_relay(nb):
     """DHCP relay on the Arista services example: web to a server in its own VRF and one behind its
     firewall FW, db (peered with web, dual-stack on DHCPv6) to servers in web."""
@@ -602,6 +617,10 @@ CASES = [
 ] + [
     ("example-eos-services", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_services)
+    if device.hostname in ("eos-leaf1", "eos-border1", "eos-border2")
+] + [
+    ("example-eos-services-ipv6", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_services_ipv6)
     if device.hostname in ("eos-leaf1", "eos-border1", "eos-border2")
 ] + [
     ("example-central-routed", device)

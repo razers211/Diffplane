@@ -63,7 +63,7 @@ export function NewFabric({ onCreated }: { onCreated: (site: string) => void }) 
               <label className="check" key={v}>
                 {/* the models offered are the vendor's: a new vendor asks for the plan again */}
                 <input type="radio" checked={s.vendor === v} onChange={() => { set({ vendor: v, prefixes: null }); setPlan(null); }} />
-                {v === "huawei" ? "Huawei CloudEngine (VRP)" : "Arista EOS (not deployable yet: config generation comes next)"}
+                {v === "huawei" ? "Huawei CloudEngine (VRP)" : "Arista EOS"}
               </label>
             ))}
           </fieldset>

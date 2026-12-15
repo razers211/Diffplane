@@ -394,3 +394,17 @@ def test_a_verified_leaf_drops_stale_entries_of_its_planned_peer(nb):
     run(store.clear_retired("leaf1"))
 
     assert run(store.load("example")).retired_services == {}
+
+
+def test_a_firewall_losing_its_ipv6_retires_its_ipv6_session(nb):
+    """EOS keeps a BGP peer when its VRF's IPv6 family goes, so the old IPv6 next hop stays owned
+    until a verified deploy removed it; a changed IPv6 next hop retires the old one too."""
+    from orchestrator.routing_intent import RoutingStore
+
+    r, store = Routing(nb), RoutingStore(nb)
+    run(r.create_service("example", "FW", **FW, asn=65100))
+    run(r.set_service_ipv6("example", "FW", {"address": "2001:db8:3000::1/64", "next_hop": "2001:db8:3000::6"}))
+    run(r.set_service_ipv6("example", "FW", {"address": "2001:db8:3000::1/64", "next_hop": "2001:db8:3000::7"}))
+    assert run(store.load("example")).retired_services == {"leaf1": ["FW 2001:DB8:3000::6"]}
+    run(r.set_service_ipv6("example", "FW", None))
+    assert run(store.load("example")).retired_services == {"leaf1": ["FW 2001:DB8:3000::6", "FW 2001:DB8:3000::7"]}

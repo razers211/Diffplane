@@ -244,6 +244,16 @@ behind. EOS leaks a subnet only through a next hop, never the switch's own gatew
 Arista a firewall may not sit on a switch holding its segment's gateway (a border leaf never does).
 Segment VRFs now carry a router ID: EOS kept BGP off in a border leaf's segment VRFs without one.
 
+A service's IPv6 came later: its VLAN interface takes `ipv6 address` (on an MLAG pair each switch's
+own, and the shared one as `ipv6 virtual-router address`), the service's VRF gets `ipv6
+unicast-routing vrf`, and a dual-stack segment behind a dual-stack firewall gets the two IPv6
+inter-VRF routes (`ipv6 route vrf <service> <subnet> egress-vrf <segment> <gateway>` and `::/0` the
+other way) and an IPv6 session with the firewall in the service VRF's `address-family ipv6`, both
+VRFs redistributing their statics there. EOS keeps a BGP peer when its VRF's IPv6 family is removed
+(VRP drops it with the family), so taking a firewall's IPv6 away, or changing its IPv6 next hop,
+retires the old session like a deleted firewall's. On vEOS-lab web, the firewall FW and the ISP pair
+service were made dual-stack on the border pair and verified, then turned off with nothing left.
+
 Routing intent is done on Arista too: prefix lists, AS-path and community lists, route-maps, static
 routes, BGP peers (global or in a VRF) with their route-maps and prefix lists, aggregates, OSPF
 processes in a VRF, and the firewall session's filters and `allowas-in`. Auto-import reads them back

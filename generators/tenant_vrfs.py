@@ -71,6 +71,7 @@ class TenantVrfs(PartialGenerator):
         # One instance per VPN name: services may share one, which keeps the RD of
         # the service that made it; a service in a segment's instance has none of its own.
         instances: dict[str, tuple[int, bool]] = {}
+        six_vrfs = {s.vrf for s in services if s.ipv6 is not None}
         for service in services:
             if in_segment(device, service):
                 continue
@@ -87,8 +88,8 @@ class TenantVrfs(PartialGenerator):
 
     # Arista EOS: a VRF per routed segment with its L3 VNI on Vxlan1 and its EVPN routes in BGP
     # (RD <Loopback0>:<bd_id>, the L3 route target both ways, peered segments' imported, connected
-    # routes redistributed; a dual-stack segment's IPv6 routing and IPv6 family too). Symmetric fabrics
-    # only; a service's IPv6 and DHCP relay are refused by the API.
+    # routes redistributed; a dual-stack segment's IPv6 routing and IPv6 family too, and a service's
+    # VRF the same once the service has IPv6). Symmetric fabrics only.
     # An MLAG pair's shared VTEP advertises the pair's system MAC as router MAC, so routed traffic
     # sent to the VTEP is accepted by either switch.
     def acl_arista(self, device: Any) -> str:
@@ -101,8 +102,9 @@ class TenantVrfs(PartialGenerator):
                  "        rd ~", "        router-id ~", "        route-target ~", "        redistribute ~",
                  "        address-family ipv6", "            redistribute ~"]
         for name in service_vrfs(device):   # by exact name: a VRF the platform never made is left alone
-            lines[7:7] = [f"vrf instance {name}", "    ~ %global", f"ip routing vrf {name}"]
-            lines += [f"    vrf {name}", "        rd ~", "        router-id ~", "        redistribute ~"]
+            lines[7:7] = [f"vrf instance {name}", "    ~ %global", f"ip routing vrf {name}", f"ipv6 unicast-routing vrf {name}"]
+            lines += [f"    vrf {name}", "        rd ~", "        router-id ~", "        redistribute ~",
+                      "        address-family ipv6", "            redistribute ~"]
         return "\n".join(lines)
 
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
@@ -115,8 +117,11 @@ class TenantVrfs(PartialGenerator):
         asn = fabric_asn(device)
         routed = routed_segments(device)
         stitched = {s.vni for s in firewalled_here(device)}   # their default route via the firewall, to every leaf
+        firewalls6 = {s.name for s in services if s.ipv6 is not None}
+        stitched6 = {s.vni for s in firewalled_here(device) if s.firewall in firewalls6}
         # one VRF per service name; services sharing one keep the RD of the service that made it
         instances: dict[str, tuple[int, bool]] = {}
+        six_vrfs = {s.vrf for s in services if s.ipv6 is not None}
         for service in services:
             if not in_segment(device, service):
                 rd_vlan, bgp = instances.get(service.vrf, (service.rd_vlan or service.vlan, False))
@@ -128,6 +133,8 @@ class TenantVrfs(PartialGenerator):
         for segment in segments:
             if segment.ipv6 is not None:
                 yield "ipv6 unicast-routing vrf", segment.vrf
+        for vrf in sorted(set(instances) & six_vrfs):
+            yield "ipv6 unicast-routing vrf", vrf
         if segments:
             with self.block("interface", "Vxlan1"):
                 if mlag_peer_name(device) is not None:
@@ -151,9 +158,14 @@ class TenantVrfs(PartialGenerator):
                     if segment.ipv6 is not None:   # the same EVPN route targets carry both families
                         with self.block("address-family ipv6"):
                             yield "redistribute connected"
+                            if segment.vni in stitched6:   # its IPv6 default via the firewall
+                                yield "redistribute static"
             for vrf, (rd_vlan, bgp) in sorted(instances.items()):
                 with self.block("vrf", vrf):
                     yield "rd", f"{router_id}:{rd_vlan}"
                     yield "router-id", str(router_id)
                     if bgp:   # the segment subnets leaked in, sent to the firewall
                         yield "redistribute static"
+                        if vrf in six_vrfs:
+                            with self.block("address-family ipv6"):
+                                yield "redistribute static"
