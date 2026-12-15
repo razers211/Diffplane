@@ -58,7 +58,8 @@ async def get_microsegmentation(site: str, netbox: NetBoxClient = Depends(get_ne
 @router.get("/devices/{name}/microsegmentation", dependencies=[LOGIN])
 async def device_microsegmentation(name: str, reader=Depends(_microseg_reader)) -> dict:
     """Read now from the switch: TCAM use per chip, each contract's counters (classifier
-    `GBP-<from>-<to>`), and rules or members it could not install. Read only, nothing stored."""
+    `GBP-<from>-<to>`), and rules or members it could not install. Read only, nothing stored.
+    Huawei only: an Arista switch's traffic policy keeps no such state (400)."""
     try:
         return await microseg.state(reader, name)
     except segs.SegmentError as exc:
@@ -71,8 +72,9 @@ async def device_microsegmentation(name: str, reader=Depends(_microseg_reader)) 
 async def set_microsegmentation_mode(site: str, body: MicrosegMode, user: str = Depends(current_user),
                                      netbox: NetBoxClient = Depends(get_netbox), accounts: Accounts = Depends(get_accounts),
                                      reader=Depends(_microseg_reader)) -> dict:
-    """Off, Learn or Enforce. Turning it on is refused while an active switch that would get it
-    does not announce the huawei-microsegmentation module (V300R025 or later)."""
+    """Off, Learn or Enforce. On Huawei, turning it on is refused while an active switch that would
+    get it does not announce the huawei-microsegmentation module (V300R025 or later); Arista
+    switches get an EOS traffic policy and are not asked."""
     async def change():
         if body.mode != "off":
             await microseg.check_software(netbox, site, lambda name: reader.has_module(name, microseg.MODULE))

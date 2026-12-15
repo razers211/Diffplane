@@ -222,8 +222,8 @@ single trunks and port settings; firewall and ISP services, routing intent and t
 IPv6 segments; DHCP relay; SNMPv3; OSPF authentication; port protection; path trace and
 reachability; QoS; flow export as sFlow (GoFlow2 already decodes it); switch login over RADIUS
 (EOS has no login domains: local accounts first, then RADIUS, under a self-reverting commit timer); software
-upgrades; DC links; import of an existing fabric; switch detection; ZTP; microsegmentation (EOS's
-segment security depends on the hardware: researched first). Fans, power, temperatures and optics
+upgrades; DC links; import of an existing fabric; switch detection; ZTP; microsegmentation (as an
+EOS traffic policy: vEOS-lab has no segment security). Fans, power, temperatures and optics
 need a hardware Arista switch.
 
 Done so far: single trunks (a Port-Channel of one switch, `channel-group <n> mode active` on its
@@ -448,6 +448,22 @@ together. Proven on a blank vEOS-lab on its own network: DHCP, the script, ZTP's
 gNMI up in the management VRF with the switch's own certificate, a startup config of only those
 lines, and the platform's key fetch passing the pin check. Unverified: real hardware, and a
 switch whose other ports also get a DHCP answer.
+
+Microsegmentation is done, as an EOS traffic policy: vEOS-lab has no segment security ("not
+supported on this hardware platform"), and a traffic policy works on any EOS switch. Each group is
+a prefix field set (a segment's own minus the groups inside it, with `except`, so a host is in one
+group only), and one policy is applied as input on every port or Port-Channel that carries a routed
+segment. It is not applied on the VLAN interface, where vEOS-lab refuses it. Its rules run in this
+order: traffic to the anycast gateways (always forwarded), each contract with its reply rule, each
+group's inside behaviour, then between groups (dropped in Enforce, forwarded in Learn), then EOS's
+two defaults. EOS matches the rules in the order they are typed, so the policy is named by its
+content: a change types a new policy, moves the ports to it and removes the old one, in one config
+session. Groups are prefixes only (no host MACs), and there are no per-contract counters to read
+(Learn drops nothing and counts nothing). Deployed on eos-lab: Learn, then Enforce stopped the test
+hosts' ping between two segments, while each host still reached its own gateway. A contract for ICMP
+let it through again. Off removed every line. Each deploy was verified. A hand-made traffic policy
+is left alone. Unverified: real hardware's TCAM limits, IPv6 rules with real hosts, and a group
+inside a segment with real hosts.
 
 ## Ideas
 

@@ -2,6 +2,7 @@
 groups inside segments, contracts with their stored precedence, and the per-chip limits."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -189,8 +190,16 @@ def test_the_switch_state_is_read_as_tcam_per_chip_contract_counters_and_failure
     assert found["failed_members"] == []
 
     class Reader:
+        def __init__(self, gnmi=False):
+            self.gnmi = gnmi
+
+        async def target(self, name):
+            return SimpleNamespace(gnmi=self.gnmi)
+
         async def get_state(self, name, subtree):
             assert "<resources/>" in subtree and "<classifier-based-statistics/>" in subtree
             return xml
 
     assert run(microseg.state(Reader(), "leaf1"))["device"] == "leaf1"
+    with pytest.raises(SegmentError, match="Arista switch"):   # an EOS traffic policy keeps no such state
+        run(microseg.state(Reader(gnmi=True), "eos-leaf1"))

@@ -39,6 +39,7 @@ export interface Microseg {
   epgs: Epg[];
   contracts: Contract[];
   usage: Usage;
+  vendor: string;   // "arista": an EOS traffic policy (no host MACs, no counters to read)
 }
 
 export const MODES: { mode: MicrosegMode; label: string; text: string }[] = [

@@ -147,7 +147,7 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
 
     import pytest
 
-    from orchestrator import fabric_ntp, microseg, qos, switch_login
+    from orchestrator import fabric_ntp, qos, switch_login
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
     nb = _seeded_eos()
@@ -161,14 +161,12 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
         "IPv6 routing": RoutingStore(nb).set_device(site, "eos-leaf1", six),
         "an aggregate's suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
         "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
-        "microsegmentation": microseg.set_mode(nb, site, "learn"),
         "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
     }
     for what, call in refused.items():
         with pytest.raises(SegmentError, match=f"{what} is not built for Arista"):
             asyncio.run(call)
 
-    assert asyncio.run(microseg.set_mode(nb, site, "off")) == {"mode": "off"}
     assert asyncio.run(qos.set_enabled(nb, site, False)) == {"enabled": False}
     asyncio.run(RoutingStore(nb).set_device(site, "eos-leaf1", DeviceRouting()))
 
@@ -445,3 +443,30 @@ def test_arista_port_protection_has_no_watch():
     with pytest.raises(SegmentError, match="Watch is not built for Arista"):
         asyncio.run(protection.set_mode(nb, "example-eos", "watch"))
     assert asyncio.run(protection.set_mode(nb, "example-eos", "on")) == {"mode": "on"}
+
+
+def test_arista_microsegmentation_is_prefixes_only_with_no_software_check():
+    """Groups of host MACs are refused on Arista (a traffic policy matches addresses); turning it on
+    reads nothing from the switches (every EOS release has traffic policies)."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import microseg
+    from orchestrator.routing import Routing
+    from orchestrator.segments import SegmentError, Segments
+    nb = _seeded_eos()
+    asyncio.run(Segments(nb).create("example-eos", "web", 10500, 500))
+    asyncio.run(Routing(nb).set_routing("example-eos", 10500, True))
+
+    async def never(name):
+        raise AssertionError("an Arista switch is not asked for a software module")
+    asyncio.run(microseg.check_software(nb, "example-eos", never))
+    assert asyncio.run(microseg.set_mode(nb, "example-eos", "learn")) == {"mode": "learn"}
+    view = asyncio.run(microseg.get(nb, "example-eos"))
+    assert view["vendor"] == "arista"
+    subnet = view["epgs"][0]["prefixes"][0]
+    with pytest.raises(SegmentError, match="prefixes only"):
+        asyncio.run(microseg.set_group(nb, "example-eos", 10500, "admins", [], ["0200-0000-0001"]))
+    group = asyncio.run(microseg.set_group(nb, "example-eos", 10500, "admins", [subnet.replace("/24", "/28")], []))
+    assert group["macs"] == []

@@ -12,7 +12,10 @@ no vlan %order_reverse
 # are removed after them
 class-map
 policy-map
+# microsegmentation's field sets and traffic policies too (rulebook test_microsegmentation_*)
+traffic-policies
 interface
+no traffic-policies %order_reverse
 no policy-map %order_reverse
 no class-map %order_reverse
 no qos profile %order_reverse

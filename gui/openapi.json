@@ -9853,7 +9853,7 @@
     "/devices/{name}/microsegmentation": {
       "get": {
         "summary": "Device Microsegmentation",
-        "description": "Read now from the switch: TCAM use per chip, each contract's counters (classifier\n`GBP-<from>-<to>`), and rules or members it could not install. Read only, nothing stored.",
+        "description": "Read now from the switch: TCAM use per chip, each contract's counters (classifier\n`GBP-<from>-<to>`), and rules or members it could not install. Read only, nothing stored.\nHuawei only: an Arista switch's traffic policy keeps no such state (400).",
         "operationId": "device_microsegmentation_devices__name__microsegmentation_get",
         "parameters": [
           {
@@ -9911,7 +9911,7 @@
     "/fabrics/{site}/microsegmentation/mode": {
       "put": {
         "summary": "Set Microsegmentation Mode",
-        "description": "Off, Learn or Enforce. Turning it on is refused while an active switch that would get it\ndoes not announce the huawei-microsegmentation module (V300R025 or later).",
+        "description": "Off, Learn or Enforce. On Huawei, turning it on is refused while an active switch that would\nget it does not announce the huawei-microsegmentation module (V300R025 or later); Arista\nswitches get an EOS traffic policy and are not asked.",
         "operationId": "set_microsegmentation_mode_fabrics__site__microsegmentation_mode_put",
         "parameters": [
           {

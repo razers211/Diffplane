@@ -1,3 +1,4 @@
+import hashlib
 import ipaddress
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -120,6 +121,86 @@ def member_vpns(segment: RoutedSegment, device: Any) -> list[tuple[str, bool]]:
     return [(vpn, present[vpn]) for vpn in dict.fromkeys(wanted) if vpn in present]
 
 
+# -- Arista: EOS traffic policies --------------------------------------------------------------
+# vEOS-lab has no segment security ("not supported on this hardware platform"), so on Arista the
+# groups and contracts are a traffic policy on each port carrying a routed segment.
+EOS_PROTOCOLS = {1: "icmp", 6: "tcp", 17: "udp", 58: "icmpv6"}
+DROP = ("actions", "drop")   # a match's `actions` block holding `drop`
+
+
+def eos_protocol(rule: Rule) -> list:
+    """`protocol ...` as EOS stores it: ports as `source port <x> destination port <y>`, `all` for the other end."""
+    if rule.protocol is None:
+        return []
+    line = ["protocol", EOS_PROTOCOLS.get(rule.protocol, rule.protocol)]
+    if rule.ports is not None:
+        a, b = rule.ports
+        ports = str(a) if a == b else f"{a}-{b}"
+        line += ["source", "port", ports, "destination", "port", "all"] if rule.side == "source" else \
+            ["source", "port", "all", "destination", "port", ports]
+    return [tuple(line)]
+
+
+def eos_field_sets(groups: dict[int, "Epg"]) -> dict[tuple[int, str], list[tuple[str, ...]]]:
+    """{(version, field-set name): lines}: each EPG's networks, a segment's own without the groups
+    inside it (`except`, so a host is in exactly one EPG), ALL with every segment's networks and
+    GATEWAYS with their anycast gateways. EOS stores a set's prefixes on one line and its excepts on
+    another, each in address order."""
+    nets: dict[tuple[int, str], set] = {}
+    excepts: dict[tuple[int, str], set] = {}
+    inside: dict[int, list] = {}
+    for epg in groups.values():
+        if epg.group is not None:
+            inside.setdefault(epg.segment.vni, []).extend(epg.networks())
+    for epg in groups.values():
+        for net in epg.networks():
+            nets.setdefault((net.version, f"MSEG-{epg.id}"), set()).add(net)
+            if epg.group is None:
+                nets.setdefault((net.version, "MSEG-ALL"), set()).add(net)
+                excepts.setdefault((net.version, f"MSEG-{epg.id}"), set()).update(
+                    n for n in inside.get(epg.segment.vni, ()) if n.version == net.version and n.subnet_of(net))
+        if epg.group is None:   # the anycast gateways: a host always reaches its own
+            for gateway in [epg.segment.gateway] + ([epg.segment.ipv6.gateway] if epg.segment.ipv6 is not None else []):
+                nets.setdefault((gateway.version, "MSEG-GATEWAYS"), set()).add(ipaddress.ip_network(gateway.ip))
+    line = lambda networks: " ".join(str(n) for n in sorted(networks))   # noqa: E731
+    return {key: [(line(found),)] + ([("except", line(excepts[key]))] if excepts.get(key) else [])
+            for key, found in nets.items()}
+
+
+def eos_policy(device: Any, groups: dict[int, "Epg"], versions: set[int]) -> list[tuple[str, list]]:
+    """[(match line, its lines)]: to a gateway (a host's own, always), contracts with their replies, each EPG's inside rule, then between
+    EPGs (dropped in Enforce, forwarded in Learn: EOS logs only what it drops), then EOS's two defaults."""
+    matches = [(("match", f"GATEWAYS-v{version}", f"ipv{version}"),
+                [("destination", "prefix", "field-set", "MSEG-GATEWAYS")]) for version in sorted(versions)]
+    contracts = [c for c in document(device).get("contracts") or () if c["from"] in groups and c["to"] in groups]
+    for contract in sorted(contracts, key=lambda c: c["precedence"]):
+        source, destination = groups[contract["from"]], groups[contract["to"]]
+        rules = contract_rules(source.id, destination.id, source.versions & destination.versions, contract["services"])
+        for number, rule in enumerate(rules, 1):
+            matches.append((("match", f"C{source.id}-{destination.id}-{number * 10}", f"ipv{rule.version}"), [
+                ("source", "prefix", "field-set", f"MSEG-{rule.source}"),
+                ("destination", "prefix", "field-set", f"MSEG-{rule.destination}"), *eos_protocol(rule)]))
+    for epg in sorted(groups.values(), key=lambda e: e.id):
+        for version in sorted(epg.versions):
+            body = [("source", "prefix", "field-set", f"MSEG-{epg.id}"),
+                    ("destination", "prefix", "field-set", f"MSEG-{epg.id}")]
+            matches.append((("match", f"I{epg.id}-v{version}", f"ipv{version}"),
+                            body + ([DROP] if epg.inside == "deny" else [])))
+    for version in sorted(versions):
+        body = [("source", "prefix", "field-set", "MSEG-ALL"), ("destination", "prefix", "field-set", "MSEG-ALL")]
+        matches.append((("match", f"BETWEEN-v{version}", f"ipv{version}"),
+                        body + ([DROP] if mode(device) == "enforce" else [])))
+    matches += [(("match", "ipv4-all-default", "ipv4"), []), (("match", "ipv6-all-default", "ipv6"), [])]
+    return matches
+
+
+def eos_policy_name(field_sets: dict, matches: list) -> str:
+    """Named by its content: EOS matches in the order typed and a patch would append a new rule
+    after the drop, so a change types a whole new policy and moves the ports to it."""
+    text = repr((sorted(field_sets.items()), matches))
+    return "MSEG-" + hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
 def mask(network) -> str:
     """V300's stored form: a dotted IPv4 mask, a full upper-case IPv6 mask."""
     return str(network.netmask) if network.version == 4 else v6(network.netmask)
@@ -144,6 +225,50 @@ class Microsegmentation(PartialGenerator):
     """
 
     TAGS = ["microsegmentation", "security"]
+
+    def acl_arista(self, device: Any) -> str:
+        return "\n".join([
+            "traffic-policies %cant_delete=1",
+            "    field-set ipv4 prefix */MSEG-\\S+/",
+            "        ~",
+            "    field-set ipv6 prefix */MSEG-\\S+/",
+            "        ~",
+            "    traffic-policy */MSEG-\\S+/",
+            "        ~ %global",
+            "interface ~ %cant_delete=1",
+            "    traffic-policy input */MSEG-\\S+/",
+        ])
+
+    def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
+        """EOS traffic policies: every active EPG a field set, one policy (eos_policy) input on each
+        port or Port-Channel of this switch carrying a routed segment that is an EPG."""
+        if mode(device) == "off":
+            return
+        groups = epgs(device)
+        segments = {e.segment.vni for e in groups.values()}
+        ports = sorted({s.port for s in port_segments(device) if s.vni in segments})
+        if not ports:
+            return
+        sets = eos_field_sets(groups)
+        matches = eos_policy(device, groups, {version for version, name in sets if name == "MSEG-ALL"})
+        name = eos_policy_name(sets, matches)
+        with self.block("traffic-policies"):
+            for (version, set_name), lines in sorted(sets.items()):
+                with self.block("field-set", f"ipv{version}", "prefix", set_name):
+                    for line in lines:
+                        yield line
+            with self.block("traffic-policy", name):
+                for match, lines in matches:
+                    with self.block(*match):
+                        for line in lines:
+                            if line is DROP:
+                                with self.block("actions"):
+                                    yield "drop"
+                            else:
+                                yield line
+        for port in ports:
+            with self.block("interface", port):
+                yield "traffic-policy", "input", name
 
     def acl_huawei(self, device: Any) -> str:
         if not has_overlay(device):

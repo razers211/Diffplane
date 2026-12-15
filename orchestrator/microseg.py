@@ -22,7 +22,7 @@ import re
 from generators.microsegmentation import PROTOCOLS, contract_rules
 from orchestrator import documents
 from orchestrator.fabric_ntp import _context, _update_fabric
-from orchestrator.segments import SEGMENT_NAME, SegmentError, context_name, refuse_on_arista
+from orchestrator.segments import SEGMENT_NAME, SegmentError, _vendor, context_name
 
 KEY = "microsegmentation"
 MODES = ("off", "learn", "enforce")
@@ -200,7 +200,8 @@ async def get(nb, fabric: str) -> dict:
                      "prefixes": (list(epg.get("prefixes") or ()) if epg.get("name")
                                   else [str(n) for n in segment_networks(segments[vni])] if vni in segments else []),
                      "macs": list(epg.get("macs") or ())})
-    return {"mode": doc["mode"], "epgs": epgs, "contracts": doc["contracts"], "usage": estimate(doc, segments)}
+    return {"mode": doc["mode"], "epgs": epgs, "contracts": doc["contracts"], "usage": estimate(doc, segments),
+            "vendor": "arista" if await _arista(nb, fabric) else "huawei"}
 
 
 async def sync(nb, fabric: str, segments: dict) -> None:
@@ -225,8 +226,6 @@ async def sync(nb, fabric: str, segments: dict) -> None:
 async def set_mode(nb, fabric: str, mode: str) -> dict:
     if mode not in MODES:
         raise SegmentError(f"mode {mode!r}: off, learn or enforce")
-    if mode != "off":
-        await refuse_on_arista(nb, fabric, "microsegmentation")
     doc = await document(nb, fabric)
     await _save(nb, fabric, {**doc, "mode": mode})
     context = await documents.find(nb, context_name(fabric))
@@ -258,6 +257,9 @@ async def set_group(nb, fabric: str, segment: int, name: str, prefixes: list[str
     entry = {"segment": segment, "name": name, "prefixes": _prefixes(prefixes, segments[segment]), "macs": _macs(macs)}
     if not entry["prefixes"] and not entry["macs"]:
         raise SegmentError("a group needs at least one prefix or MAC")
+    if entry["macs"] and await _arista(nb, fabric):
+        raise SegmentError("an Arista fabric's groups are prefixes only: its switches filter traffic by address "
+                           "where it enters the fabric, which also covers traffic inside one subnet")
     if inside == "deny":
         entry["inside"] = "deny"
     epgs = dict(doc["epgs"])
@@ -361,9 +363,16 @@ async def switches(nb, fabric: str) -> list[str]:
     return sorted(leaves)
 
 
+async def _arista(nb, fabric: str) -> bool:
+    return _vendor(await documents.find(nb, f"fabric-{fabric}")) == "arista"
+
+
 async def check_software(nb, fabric: str, has_module) -> None:
     """Refuse turning it on while an active switch that would get it does not announce the
-    module (`has_module(name)` -> bool, reading the switch's NETCONF capabilities)."""
+    module (`has_module(name)` -> bool, reading the switch's NETCONF capabilities). Arista
+    switches get EOS traffic policies, which every EOS release has: nothing to read."""
+    if await _arista(nb, fabric):
+        return
     missing = []
     for name in await switches(nb, fabric):
         try:
@@ -412,4 +421,7 @@ def parse_state(data_xml: str) -> dict:
 
 async def state(reader, name: str) -> dict:
     """Read now from one switch (nothing stored), with the collector's read account."""
+    if (await reader.target(name)).gnmi:
+        raise SegmentError(f"{name} is an Arista switch: its groups are an EOS traffic policy, with no "
+                           "microsegmentation state to read")
     return {"device": name, **parse_state(await reader.get_state(name, STATE_FILTER))}

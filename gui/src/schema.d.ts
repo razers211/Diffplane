@@ -2452,6 +2452,7 @@ export interface paths {
          * Device Microsegmentation
          * @description Read now from the switch: TCAM use per chip, each contract's counters (classifier
          *     `GBP-<from>-<to>`), and rules or members it could not install. Read only, nothing stored.
+         *     Huawei only: an Arista switch's traffic policy keeps no such state (400).
          */
         get: operations["device_microsegmentation_devices__name__microsegmentation_get"];
         put?: never;
@@ -2472,8 +2473,9 @@ export interface paths {
         get?: never;
         /**
          * Set Microsegmentation Mode
-         * @description Off, Learn or Enforce. Turning it on is refused while an active switch that would get it
-         *     does not announce the huawei-microsegmentation module (V300R025 or later).
+         * @description Off, Learn or Enforce. On Huawei, turning it on is refused while an active switch that would
+         *     get it does not announce the huawei-microsegmentation module (V300R025 or later); Arista
+         *     switches get an EOS traffic policy and are not asked.
          */
         put: operations["set_microsegmentation_mode_fabrics__site__microsegmentation_mode_put"];
         post?: never;

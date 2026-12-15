@@ -15,7 +15,7 @@ rulebook (`rulebook/`).
 |---|---|---|
 | CE6881H-48S6CQ | V300R023C00SPC500, V300R025C00SPC500 | every generator, deployed and removed on a single lab switch with an empty diff afterwards; NETCONF reads of the collector |
 
-Microsegmentation needs V300R025 (V300R023 has no such module). `check file-digest` (used by
+Microsegmentation needs V300R025 (V300R023 has no such module). On Arista it is an EOS traffic policy on the ports carrying routed segments (prefix groups only, no counters). `check file-digest` (used by
 software upgrades) is missing on V300R023; the upgrade job then checks the file size and runs
 `check software` / `check patch` instead.
 

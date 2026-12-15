@@ -266,3 +266,48 @@ def test_radius_servers_compare_by_address_and_vrf():
     assert sorted(moved) == ["no radius-server host 192.0.2.20 vrf MGMT key 7 0815445C060E04001312412F2F326979",
                              "radius-server host 192.0.2.21 vrf MGMT key DocRadiusKey1"]
     assert sorted(lines(stored, "")) == sorted("no " + line for line in stored.splitlines())
+
+
+def _owned_patch(old: str, new: str, acl_text: str) -> list[str]:
+    """Annet's patch as a deploy builds it: both configs seen through the generator's ACL."""
+    from types import SimpleNamespace
+
+    from annet.annlib.netdev.views.hardware import HardwareView
+    from annet.annlib.rbparser.acl import compile_acl_text
+    from annet.api import _diff_and_patch, _format_patch_blocks
+    from annet.vendors import registry_connector, tabparser
+
+    hw = HardwareView(HW, "")
+    split = registry_connector.get().match(hw).make_formatter().split
+    acl = compile_acl_text(acl_text, hw.vendor)
+    _, tree = _diff_and_patch(SimpleNamespace(hostname="eos-leaf1", hw=hw), tabparser.parse_to_tree(old, split),
+                              tabparser.parse_to_tree(new, split), acl, None, False)
+    return [line.strip() for line in _format_patch_blocks(tree, hw, " ").splitlines()]
+
+
+def test_microsegmentation_policy_on_changed_and_off():
+    """On: field sets and the policy before the ports use it. A change is a new policy (named by its
+    content): the ports move to it, then the old one goes. Off: only the platform's MSEG-* field sets
+    and policy go, a hand-made traffic policy stays. Each was deployed on eos-lab and verified
+    (Learn, Enforce, a contract, Off)."""
+    from generators.microsegmentation import Microsegmentation
+
+    acl = Microsegmentation.acl_arista(None, None)
+    on = golden("example-eos-microseg/eos-leaf1.cfg")
+    plain = golden("example-eos-routed/eos-leaf1.cfg")
+    old = next(line.split()[-1] for line in on.splitlines() if line.strip().startswith("traffic-policy input"))
+    added = lines(plain, on)
+    assert added.index("traffic-policies") < added.index("interface Port-Channel1")
+    assert added.index(f"traffic-policy {old}") < added.index(f"traffic-policy input {old}")
+    changed = lines(on, on.replace("port 5432", "port 5433").replace(old, "MSEG-0000ffff"))
+    assert changed.index("traffic-policy MSEG-0000ffff") < changed.index("traffic-policy input MSEG-0000ffff")
+    assert "no traffic-policy input " + old in changed and "no traffic-policy " + old in changed
+    assert not any(line.startswith("no field-set") for line in changed)   # field sets change in place
+    hand = "traffic-policies\n  field-set ipv4 prefix FOO\n    10.9.9.0/24\n  traffic-policy BAR\n    match ipv4-all-default ipv4\n"
+    running = on.replace("traffic-policies\n", hand, 1)
+    removed = _owned_patch(running, plain, acl)
+    assert "no traffic-policies" not in removed and not any("FOO" in line or "BAR" in line for line in removed)
+    assert {line for line in removed if line.startswith("no ")} == {
+        "no field-set ipv4 prefix MSEG-1", "no field-set ipv4 prefix MSEG-2", "no field-set ipv4 prefix MSEG-3",
+        "no field-set ipv4 prefix MSEG-ALL", "no field-set ipv4 prefix MSEG-GATEWAYS", f"no traffic-policy {old}",
+        f"no traffic-policy input {old}"}

@@ -118,6 +118,7 @@ export function Security({ site }: { site: string }) {
     }
   };
 
+  const arista = data.vendor === "arista";
   const epgs = matrixEpgs(data.epgs);
   const byId = new Map(data.epgs.map((e) => [e.id, e]));
   const segments = epgs.filter((e) => e.group === null);
@@ -164,7 +165,9 @@ export function Security({ site }: { site: string }) {
               {m.label}
             </button>
           ))}
-          <span className="muted">{MODES.find((m) => m.mode === data.mode)?.text}</span>
+          <span className="muted">{arista && data.mode === "learn"
+            ? "The groups and contracts are on the switches, but everything is still allowed. Arista switches keep no counters for them."
+            : MODES.find((m) => m.mode === data.mode)?.text}</span>
         </div>
         <div className="usage" data-tour="security-usage">
           {(["epgs", "members", "rules"] as const).map((k) => (
@@ -227,9 +230,11 @@ export function Security({ site }: { site: string }) {
             <label htmlFor="g-prefixes">Prefixes inside the segment
               <input id="g-prefixes" value={group.prefixes} onChange={(ev) => setGroup({ ...group, prefixes: ev.target.value })} placeholder="10.100.0.16/28" spellCheck={false} />
             </label>
-            <label htmlFor="g-macs">Host MACs (bridged traffic)
-              <input id="g-macs" value={group.macs} onChange={(ev) => setGroup({ ...group, macs: ev.target.value })} placeholder="0200-fc00-0001" spellCheck={false} />
-            </label>
+            {!arista && (
+              <label htmlFor="g-macs">Host MACs (bridged traffic)
+                <input id="g-macs" value={group.macs} onChange={(ev) => setGroup({ ...group, macs: ev.target.value })} placeholder="0200-fc00-0001" spellCheck={false} />
+              </label>
+            )}
             <label className="check" htmlFor="g-deny">
               <input id="g-deny" type="checkbox" checked={group.deny} onChange={(ev) => setGroup({ ...group, deny: ev.target.checked })} />
               Deny between its own hosts
@@ -249,6 +254,9 @@ export function Security({ site }: { site: string }) {
             <h2>Contracts</h2>
             <span className="hint">Rows reach columns · click a cell to allow services · replies are allowed with them</span>
           </header>
+          {arista ? (
+            <p className="hint" data-tour="security-counters">Arista switches check each packet against the groups where it enters the fabric. They keep no per-contract counters to read.</p>
+          ) : (
           <div className="form-row" data-tour="security-counters">
             <label htmlFor="c-switch">Counters from
               <select id="c-switch" value={device} onChange={(ev) => setDevice(ev.target.value)}>
@@ -262,6 +270,7 @@ export function Security({ site }: { site: string }) {
             {live.state && <span className="hint">read from {live.state.device} · packets since the contract was deployed</span>}
             {live.error && <p className="error">{live.error}</p>}
           </div>
+          )}
           {live.state && <Failures state={live.state} />}
           <GroupMap epgs={epgs} contracts={data.contracts} chosen={cell} disabled={!canOperate} onPair={openCell} />
           {cell && (

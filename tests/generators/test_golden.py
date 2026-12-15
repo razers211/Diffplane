@@ -125,6 +125,26 @@ async def eos_snmp(nb):
     await snmp_access.set_reader(nb, "example-eos", "nms")
     await snmp_access.set_trap(nb, "example-eos", "nms-1", "192.0.2.10", "nms")
 
+async def eos_microseg(nb):
+    """Microsegmentation on the Arista example in Enforce: web and db routed and peered, a group
+    `admins` inside web (inside deny), a contract web -> db for TCP 5432 and ICMP."""
+    import ipaddress
+
+    from orchestrator import microseg
+
+    await eos_routing(nb)
+    await microseg.set_mode(nb, "example-eos", "enforce")
+    doc = await microseg.get(nb, "example-eos")
+    ids = {e["segment"]: e["id"] for e in doc["epgs"] if not e["group"]}
+    web = next(e for e in doc["epgs"] if e["segment"] == 10500)
+    subnet = ipaddress.ip_network(web["prefixes"][0])
+    admins = await microseg.set_group(nb, "example-eos", 10500, "admins", [str(next(subnet.subnets(new_prefix=28)))], [],
+                                      inside="deny")
+    await microseg.set_contract(nb, "example-eos", ids[10500], ids[10501],
+                                [{"protocol": "tcp", "ports": [5432, 5432]}, {"protocol": "icmp"}])
+    assert admins["id"] not in ids.values()
+
+
 async def eos_protection(nb):
     """Port protection on the Arista example: MLAG Port-Channel1 (web, db) with Server on both leaves,
     eos-leaf1's Ethernet2 (app) with Hypervisor; Ethernet3/4 stay unprotected."""
@@ -549,6 +569,10 @@ CASES = [
     ("example-eos-protection", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_protection)
     if device.hostname in ("eos-leaf1", "eos-leaf2")
+] + [
+    ("example-eos-microseg", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_microseg)
+    if device.hostname in ("eos-leaf1", "eos-leaf3", "eos-spine1")
 ] + [
     ("example-eos-qos", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_qos)
