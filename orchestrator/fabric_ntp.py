@@ -12,7 +12,7 @@ import re
 from generators import naming
 from orchestrator import documents
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError, refuse_on_arista
+from orchestrator.segments import SegmentError, _vendor
 
 VPN_NAME = re.compile(r"[A-Za-z0-9_.-]{1,31}")
 
@@ -199,7 +199,8 @@ async def _vnis_used(nb: NetBoxClient, site: str, switches: list[str]) -> set[in
 
 
 async def _sources(nb: NetBoxClient, site: str, vpn: str | None, switches: list[str], pool: str | None,
-                   current: dict | None, vni: int | None = None, route_target: str | None = None) -> dict | None:
+                   current: dict | None, vni: int | None = None, route_target: str | None = None,
+                   vendor: str = "huawei") -> dict | None:
     """Make each chosen switch's LoopBack1023 in NetBox (its /32 from the pool, NetBox picking it),
     delete the platform's on the others; the `inband` document, or None (MEth). A chosen switch
     without the instance gets it from the platform (`created`) when its L3 VNI and route target are
@@ -221,6 +222,9 @@ async def _sources(nb: NetBoxClient, site: str, vpn: str | None, switches: list[
             raise SegmentError(f"{name} is planned: only an active switch sends NetStream")
     created = [name for name in (switches if vpn else ()) if vpn not in await _vpns_on(nb, site, name)]
     created.sort()
+    if created and vendor == "arista":   # the platform creates a VRF for it only on Huawei
+        raise SegmentError(f"{', '.join(created)} {'has' if len(created) == 1 else 'have'} no VRF {vpn}: on Arista "
+                           "the VRF must already be there (a routed segment's or a service's)")
     if created:
         if vni is None or route_target is None:
             raise SegmentError(f"{', '.join(created)} {'has' if len(created) == 1 else 'have'} no VPN instance {vpn}: "
@@ -232,10 +236,11 @@ async def _sources(nb: NetBoxClient, site: str, vpn: str | None, switches: list[
         if vni in await _vnis_used(nb, site, created):
             raise SegmentError(f"VNI {vni} is already used in {site}")
     wanted = set(switches) if vpn else set()
-    loopbacks = {i["device"]["name"]: i for i in await nb.find("dcim/interfaces", site=site, name=SOURCE_LOOPBACK)}
+    source_loopback = naming.loopback(vendor, 1023)   # LoopBack1023, or Arista's Loopback1023
+    loopbacks = {i["device"]["name"]: i for i in await nb.find("dcim/interfaces", site=site, name=source_loopback)}
     for name in wanted:
         if name in loopbacks and loopbacks[name].get("description") != SOURCE_MARK:
-            raise SegmentError(f"{name} already has a {SOURCE_LOOPBACK} the platform did not make")
+            raise SegmentError(f"{name} already has a {source_loopback} the platform did not make")
     for name, iface in loopbacks.items():
         if name not in wanted and iface.get("description") == SOURCE_MARK:
             for ip in await nb.find("ipam/ip-addresses", interface_id=iface["id"]):
@@ -250,7 +255,7 @@ async def _sources(nb: NetBoxClient, site: str, vpn: str | None, switches: list[
     sources = {}
     for name in sorted(wanted):
         iface = loopbacks.get(name) or await nb.create("dcim/interfaces", {
-            "device": devices[name]["id"], "name": SOURCE_LOOPBACK, "type": "virtual", "description": SOURCE_MARK})
+            "device": devices[name]["id"], "name": source_loopback, "type": "virtual", "description": SOURCE_MARK})
         ips = await nb.find("ipam/ip-addresses", interface_id=iface["id"])
         if ips and ipaddress.ip_interface(ips[0]["address"]) in ipaddress.ip_network(found["prefix"]):
             sources[name] = ips[0]["address"]
@@ -276,9 +281,8 @@ async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | 
     `_management_vpn_`) or off; turning it off keeps the address for next time. `vpn` (with
     `switches`, and `pool` the first time) sends those switches' records in-band from their own
     LoopBack1023 in that VPN instance; an empty `vpn` puts them back on MEth."""
-    if vpn is not KEEP and vpn:   # Arista samples with sFlow over the management VRF only
-        await refuse_on_arista(nb, site, "NetStream in-band sources")
-    current = (((await _context(nb, site)).get("data") or {}).get("fabric") or {}).get("netstream") or {}
+    context = await _context(nb, site)
+    current = ((context.get("data") or {}).get("fabric") or {}).get("netstream") or {}
     host = (host or "").strip() or current.get("host")
     port = port or current.get("port") or 2055
     if host is not None:
@@ -295,7 +299,8 @@ async def set_netstream(nb: NetBoxClient, site: str, enabled: bool, host: str | 
         raise SegmentError("give the collector's address to turn NetStream on")
     inband = current.get("inband")
     if vpn is not KEEP:   # after every other check: this writes NetBox
-        inband = await _sources(nb, site, vpn, list(dict.fromkeys(switches or ())), pool, inband, vni, route_target)
+        inband = await _sources(nb, site, vpn, list(dict.fromkeys(switches or ())), pool, inband, vni, route_target,
+                                _vendor(context))
     setting = {"enabled": enabled, "host": host, "port": int(port)}
     if inband:
         setting["inband"] = inband

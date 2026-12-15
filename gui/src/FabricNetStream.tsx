@@ -70,7 +70,7 @@ export function FabricNetStream({ site, netstream, onSaved, arista = false }: { 
             <p>
               Except{" "}
               <span className="mono">{sources.map(([name, address]) => `${name} (${address.split("/")[0]})`).join(", ")}</span>
-              , which send through <span className="mono">{netstream.inband.vpn}</span> from LoopBack1023.
+              , which send through <span className="mono">{netstream.inband.vpn}</span> from {arista ? "Loopback1023" : "LoopBack1023"}.
             </p>
           )}
         </>
@@ -84,29 +84,29 @@ export function FabricNetStream({ site, netstream, onSaved, arista = false }: { 
             UDP port
             <input id="ns-port" value={port} onChange={(e) => setPort(e.target.value)} inputMode="numeric" />
           </label>
-          {!arista && <fieldset>
+          <fieldset>
             <legend>Send records through</legend>
-            <label><input type="radio" name="ns-path" checked={!inband} onChange={() => setInband(false)} /> MEth, the management network (every switch)</label>
-            <label><input type="radio" name="ns-path" checked={inband} onChange={() => setInband(true)} /> A VPN instance, from the switches ticked below (the others keep MEth)</label>
-          </fieldset>}
+            <label><input type="radio" name="ns-path" checked={!inband} onChange={() => setInband(false)} /> {arista ? "The management VRF (every switch)" : "MEth, the management network (every switch)"}</label>
+            <label><input type="radio" name="ns-path" checked={inband} onChange={() => setInband(true)} /> {arista ? "A VRF, from the switches ticked below (the others keep the management VRF)" : "A VPN instance, from the switches ticked below (the others keep MEth)"}</label>
+          </fieldset>
           {inband && (
             <>
               <label htmlFor="ns-vpn">
-                VPN instance
+                {arista ? "VRF" : "VPN instance"}
                 <input id="ns-vpn" value={vpn} onChange={(e) => setVpn(e.target.value)} placeholder="must reach the collector" />
               </label>
               <label htmlFor="ns-pool">
                 Source addresses
                 <input id="ns-pool" value={pool} onChange={(e) => setPool(e.target.value)} placeholder="a pool, e.g. 10.250.198.0/24" />
               </label>
-              <label htmlFor="ns-vni">
+              {!arista && <label htmlFor="ns-vni">
                 Its L3 VNI, for switches without it
                 <input id="ns-vni" inputMode="numeric" value={vni} onChange={(e) => setVni(e.target.value)} placeholder="as where it exists, e.g. 20110" />
-              </label>
-              <label htmlFor="ns-rt">
+              </label>}
+              {!arista && <label htmlFor="ns-rt">
                 Its route target, for switches without it
                 <input id="ns-rt" value={rt} onChange={(e) => setRt(e.target.value)} placeholder="as where it exists, e.g. 20110:20110" />
-              </label>
+              </label>}
               <fieldset>
                 <legend>Switches</legend>
                 {switches.length === 0 && <span className="faint small">No active switch.</span>}
@@ -122,7 +122,11 @@ export function FabricNetStream({ site, netstream, onSaved, arista = false }: { 
         </div>
       )}
       {arista ? (
-        <p className="faint small">Edge ports and their Port-Channels sample 1 packet in 1024; never the management port. Off by default.</p>
+        <p className="faint small">
+        Edge ports and their Port-Channels sample 1 packet in 1024; never the management port. Off by default. Through a VRF,
+        each ticked switch gets its own Loopback1023 with a /32 from the pool, announced in that VRF; the network there must
+        route those addresses back. Every ticked switch must already have the VRF (a routed segment's or a service's).
+        </p>
       ) : (
         <p className="faint small">
         Edge ports and leaf uplinks sample 1 packet in 1024; never MEth. Off by default. Through a VPN instance, each ticked switch

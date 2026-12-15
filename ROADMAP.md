@@ -371,6 +371,13 @@ ICMP from segment db to segment web scaled by the rate, and shown by the flows A
 left nothing behind. vEOS-lab samples few packets (none at all on some switches), so sampling under
 load is unverified.
 
+In-band sources came later: a chosen switch sends its samples through a VRF it already has (a routed
+segment's or a service's) instead of the management VRF, from its own `Loopback1023` with a /32 from
+the fabric's source pool, announced in that VRF like its other connected routes. Unlike Huawei, the
+platform does not create the VRF on a switch that lacks it: such a switch is refused with the reason.
+On vEOS-lab one leaf sent through a segment's VRF, its source /32 reached the border pair over EVPN,
+and turning it off left nothing behind.
+
 Switch login over RADIUS is done. EOS has no login domains, so an Arista fabric gets
 `radius-server host <server> vrf <management VRF> key <key>` per server, `ip radius vrf <management VRF>
 source-interface Management1` and `aaa authentication login default local group radius`, with

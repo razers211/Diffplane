@@ -179,6 +179,17 @@ async def eos_sflow(nb):
     await fabric_ntp.set_netstream(nb, "example-eos", True, "192.0.2.50", 2055)
 
 
+async def eos_sflow_inband(nb):
+    """sFlow in-band on the Arista example: eos-leaf1 sends through web's VRF from Loopback1023."""
+    from orchestrator import fabric_ntp
+
+    await eos_routing(nb)
+    leaf1 = await nb.find_one("dcim/devices", name="eos-leaf1")
+    await nb.update("dcim/devices", leaf1["id"], {"status": "active"})
+    await fabric_ntp.set_netstream(nb, "example-eos", True, "192.0.2.50", 2055, "web-500", ["eos-leaf1"],
+                                   "10.250.198.0/24")
+
+
 async def eos_qos(nb):
     """QoS on the Arista example: web marked storage (on Port-Channel1 of eos-leaf1/2 and eos-leaf3's
     Ethernet2), eos-leaf1's Ethernet2 (app) marked scavenger."""
@@ -602,6 +613,10 @@ CASES = [
     ("example-eos-sflow", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_sflow)
     if device.hostname in ("eos-leaf1", "eos-spine1")
+] + [
+    ("example-eos-sflow-inband", device)
+    for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_sflow_inband)
+    if device.hostname in ("eos-leaf1", "eos-leaf3")
 ] + [
     ("example-eos-ospf-auth", device)
     for device in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=eos_ospf_auth)

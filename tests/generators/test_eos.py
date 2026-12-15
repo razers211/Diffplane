@@ -528,3 +528,20 @@ def test_arista_microsegmentation_is_prefixes_only_with_no_software_check():
         asyncio.run(microseg.set_group(nb, "example-eos", 10500, "admins", [], ["0200-0000-0001"]))
     group = asyncio.run(microseg.set_group(nb, "example-eos", 10500, "admins", [subnet.replace("/24", "/28")], []))
     assert group["macs"] == []
+
+
+def test_sflow_in_band_needs_the_vrf_on_each_arista_switch():
+    """The platform creates an in-band VRF only on Huawei: on Arista every chosen switch must have it."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import fabric_ntp
+    from orchestrator.segments import SegmentError
+
+    nb = _seeded_eos()
+    spine = asyncio.run(nb.find_one("dcim/devices", name="eos-spine1"))
+    asyncio.run(nb.update("dcim/devices", spine["id"], {"status": "active"}))
+    with pytest.raises(SegmentError, match="has no VRF web-500: on Arista"):
+        asyncio.run(fabric_ntp.set_netstream(nb, "example-eos", True, "192.0.2.50", 2055, "web-500", ["eos-spine1"],
+                                             "10.250.198.0/24"))

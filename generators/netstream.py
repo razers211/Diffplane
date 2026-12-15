@@ -118,9 +118,13 @@ class NetStream(PartialGenerator):
     # the management VRF (only referenced) from Management1. The same collector decodes both
     # (GoFlow2's flow:// listener). Uplinks are not sampled: an sFlow sample of a VXLAN packet is
     # its outer header, and every flow is already seen at its edge port.
+    # In-band (a chosen switch): sent through an existing VRF from Loopback1023, its /32 from the
+    # fabric's source pool, instead of the management VRF.
     def acl_arista(self, device: Any) -> str:
         return "\n".join([
             "sflow ~",
+            "interface Loopback1023 %cant_delete=0",
+            "    ~ %global",
             "interface */(Ethernet|Port-Channel)\\d+(/\\d+)*/ %cant_delete=1",
             "    sflow ~",
         ])
@@ -129,9 +133,15 @@ class NetStream(PartialGenerator):
         setting = netstream(device)
         if setting is None:
             return
+        vrf, source = management_vrf(device), "Management1"
+        if (inband := inband_source(device)) is not None:
+            vrf, address, source = inband[0], inband[1], "Loopback1023"
+            with self.block("interface", source):
+                yield "vrf", vrf
+                yield "ip address", address
         yield "sflow sample", RATE
-        yield "sflow vrf", management_vrf(device), "destination", setting["host"], setting["port"]
-        yield "sflow vrf", management_vrf(device), "source-interface", "Management1"
+        yield "sflow vrf", vrf, "destination", setting["host"], setting["port"]
+        yield "sflow vrf", vrf, "source-interface", source
         yield "sflow interface disable default"
         yield "sflow run"
         for port in edge_ports(device):
