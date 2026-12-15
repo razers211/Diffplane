@@ -420,7 +420,7 @@ services:
     environment:
       LDAP_ORGANISATION: Example
       LDAP_DOMAIN: example.net
-      LDAP_ADMIN_PASSWORD: ldap-test-admin
+      LDAP_ADMIN_PASSWORD: ${DIRECTORY_TEST_PASSWORD:-}
       LDAP_TLS: "true"
       LDAP_TLS_VERIFY_CLIENT: never
       # Our own test certificate (directory-test/make-certs.sh): the image's bundled one has expired.

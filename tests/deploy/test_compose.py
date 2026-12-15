@@ -282,6 +282,8 @@ def test_the_test_directory_runs_only_when_asked_for():
         assert services[name]["profiles"] == ["directory-test"] and "ports" not in services[name]
         assert re.fullmatch(r"docker\.io/[a-z/-]+:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", services[name]["image"])   # pinned
     assert (DEPLOY / "directory-test" / "bootstrap.ldif").exists()
+    # its admin password comes from deploy/.env, never written in the repo
+    assert services["directory-ldap"]["environment"]["LDAP_ADMIN_PASSWORD"] == "${DIRECTORY_TEST_PASSWORD:-}"
 
 
 def test_every_image_is_pinned_by_digest():

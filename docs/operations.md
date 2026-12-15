@@ -83,7 +83,7 @@ otherwise). OpenLDAP has no nested-group search, so the filters below differ fro
    |---|---|
    | Servers | `ldaps://directory-ldap:636` |
    | Service account | `cn=admin,dc=example,dc=net` |
-   | Service account password | `ldap-test-admin` |
+   | Service account password | `DIRECTORY_TEST_PASSWORD` from `deploy/.env` |
    | Search base | `dc=example,dc=net` |
    | User filter | `(uid={username})` |
    | Group filter | `(&(objectClass=groupOfNames)(member={user_dn}))` |
