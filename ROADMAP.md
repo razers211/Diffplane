@@ -147,7 +147,7 @@ and every Huawei golden unchanged:
    a gateway MAC in the VRRP range (`0000-5e00-01xx`, `-02xx`), so Arista fabrics refuse one too.
    Only VRFs shaped `<name>-<bd>` are owned, so the management VRF is never touched, and every
    VLAN interface but the MLAG peer VLAN's. Firewall services, IPv6 and DHCP relay came later
-   (below); gateways in a centralized fabric are still refused by the API. On the vEOS-lab
+   (below); Arista fabrics are symmetric only: routing in a centralized fabric is refused, and not planned. On the vEOS-lab
    fabric two routed, peered segments with a host each, on two different pairs, ping each other
    through both anycast gateways over the L3 VNI; unrouting one segment removed its VRF, SVI,
    L3 VNI and BGP VRF, and every diff was empty after each step.
