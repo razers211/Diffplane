@@ -291,12 +291,14 @@ class _Collector:
 
     # -- EOS (the forms the Arista generators write; anything else is reported, never adopted) --
 
-    def eos_prefix_list(self, w: list[str]) -> None:
-        # ip prefix-list NAME seq N ACTION NET/LEN [ge G] [le L]
+    def eos_prefix_list(self, w: list[str], six: bool = False) -> None:
+        # ip prefix-list NAME seq N ACTION NET/LEN [ge G] [le L]; an IPv6 list's rows come from its
+        # `ipv6 prefix-list NAME` block, given here as the same words
         try:
             if w[3] != "seq":
                 raise ValueError("form")
-            rule = {"index": int(w[4]), "action": w[5], "prefix": str(ipaddress.IPv4Network(w[6]))}
+            network = ipaddress.IPv6Network if six else ipaddress.IPv4Network
+            rule = {"index": int(w[4]), "action": w[5], "prefix": str(network(w[6]))}
             rest = w[7:]
             while rest:
                 key, value, rest = rest[0], int(rest[1]), rest[2:]
@@ -328,7 +330,7 @@ class _Collector:
         node = {"node": int(w[3]), "action": w[2]}
         for child in children:
             c = _words(child)
-            if c[:4] == ["match", "ip", "address", "prefix-list"] and len(c) == 5:
+            if c[0] == "match" and c[1] in ("ip", "ipv6") and c[2:4] == ["address", "prefix-list"] and len(c) == 5:
                 node["match_ip_prefix"] = c[4]
             elif c[:2] == ["set", "local-preference"] and len(c) == 3:
                 node["apply_local_preference"] = int(c[2])
@@ -337,7 +339,7 @@ class _Collector:
         self.route_policies.setdefault(name, []).append(node)
 
     def eos_static_route(self, w: list[str]) -> None:
-        # ip route [vrf V] NET/LEN NEXT-HOP [DISTANCE]
+        # ip route [vrf V] NET/LEN NEXT-HOP [DISTANCE], ipv6 route the same
         rest, vpn = w[2:], None
         if rest[:1] == ["vrf"]:
             vpn, rest = rest[1], rest[2:]
@@ -346,8 +348,9 @@ class _Collector:
         if vpn is not None and vpn not in self.ex.platform_vpns:
             return   # the management VRF, or one the platform does not make
         try:
-            net = ipaddress.IPv4Network(rest[0])
-            next_hop = "NULL0" if rest[1] == "Null0" else str(ipaddress.IPv4Address(rest[1]))
+            six = w[0] == "ipv6"
+            net = (ipaddress.IPv6Network if six else ipaddress.IPv4Network)(rest[0])
+            next_hop = "NULL0" if rest[1] == "Null0" else str((ipaddress.IPv6Address if six else ipaddress.IPv4Address)(rest[1]))
             route = {"prefix": str(net), "next_hop": next_hop}
             if len(rest) == 3:
                 route["preference"] = int(rest[2])
@@ -356,7 +359,7 @@ class _Collector:
         except (IndexError, ValueError):
             self.unmanaged.append(f"static route {rest[0] if rest else '?'}{f' in {vpn}' if vpn else ''} (form not supported)")
             return
-        if vpn is None and net.prefixlen == 32 and self._in_pool(net.network_address):
+        if vpn is None and net.version == 4 and net.prefixlen == 32 and self._in_pool(net.network_address):
             return
         if vpn is not None and net.prefixlen == 0 and is_segment_vpn(vpn) and self._firewall(vpn, next_hop):
             return   # a segment's own firewall's default route (FirewallServices)
@@ -366,7 +369,7 @@ class _Collector:
 
     def _eos_address(self, word: str) -> bool:
         try:
-            ipaddress.IPv4Address(word)
+            ipaddress.ip_address(word)
             return True
         except ValueError:
             return False
@@ -390,7 +393,7 @@ class _Collector:
                     self.bad_peers.add(key)
             elif c[0] == "aggregate-address":
                 try:
-                    aggregate = {"prefix": str(ipaddress.IPv4Network(c[1])), **({"vpn": vpn} if vpn else {})}
+                    aggregate = {"prefix": str(ipaddress.ip_network(c[1])), **({"vpn": vpn} if vpn else {})}
                 except (IndexError, ValueError):
                     self.unmanaged.append("aggregate (form not supported)")
                     continue
@@ -400,7 +403,7 @@ class _Collector:
                     self.unmanaged.append(f"aggregate {aggregate['prefix']}{f' in {vpn}' if vpn else ''} (form not supported)")
                     continue
                 self.aggregates.append(aggregate)
-            elif c == ["address-family", "ipv4"]:
+            elif c in (["address-family", "ipv4"], ["address-family", "ipv6"]):
                 for row in grandchildren:
                     r = _words(row)
                     if r[0] != "neighbor" or len(r) < 3 or not self._eos_address(r[1]) or self._skip_peer(vpn, r[1]):
@@ -482,13 +485,16 @@ def routing_objects(text: str, exclusions: Exclusions, vendor: str = "huawei") -
             w = _words(row)
             if w[:2] == ["ip", "prefix-list"]:
                 collector.eos_prefix_list(w)
+            elif w[:2] == ["ipv6", "prefix-list"] and len(w) == 3:
+                for child in children:
+                    collector.eos_prefix_list([*w, *_words(child)], six=True)
             elif w[:3] == ["ip", "as-path", "access-list"]:
                 collector.eos_as_path(w)
             elif w[:2] == ["ip", "community-list"]:
                 collector.eos_community(w)
             elif w[0] == "route-map" and len(w) == 4 and w[3].isdigit():
                 collector.eos_route_map(w, children)
-            elif w[:2] == ["ip", "route"]:
+            elif w[:2] in (["ip", "route"], ["ipv6", "route"]):
                 collector.eos_static_route(w)
             elif w[:2] == ["router", "bgp"] and len(w) == 3:
                 collector.eos_bgp_level(None, children)

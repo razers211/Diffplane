@@ -69,16 +69,34 @@ class SwitchLogin(PartialGenerator):
     # while every server is unreachable: a server's reject locks the platform's own accounts out
     # (vEOS-lab 4.33). The privilege comes from the RADIUS answer (`shell:priv-lvl`), else 1.
     # The switch's RADIUS client is the platform's here: hand-made servers show as removals.
+    # People's local accounts are owned by exact name, as on VRP; EOS hashes the password
+    # (`secret sha512 ...`), so it is compared by presence (rulebook.arista.username).
+    # With switch login or local accounts, EOS command authorization is on: with no enable password,
+    # any privilege-1 session could `enable` into config (vEOS-lab 4.33), so each person's role
+    # decides; a RADIUS answer without a role gets no command at all ("Unknown role", vEOS-lab 4.33).
     def acl_arista(self, device: Any) -> str:
-        if not switch_login(device):
-            return ""
-        return "\n".join(["radius-server host ~", "ip radius vrf * source-interface ~",
-                          "aaa authentication login default ~", "aaa authorization exec default ~",
-                          "aaa accounting exec default ~"])
+        owned = local_accounts(device).get("owned", [])
+        acl = [f"username {name} ~" for name in owned]
+        if switch_login(device) or owned:
+            acl += ["aaa authorization exec default ~", "aaa authorization commands all default ~"]
+        if switch_login(device):
+            acl += ["radius-server host ~", "ip radius vrf * source-interface ~",
+                    "aaa authentication login default ~", "aaa accounting exec default ~"]
+        return "\n".join(acl)
 
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
-        login = switch_login(device)
+        login, accounts = switch_login(device), local_accounts(device)
+        passwords = json.loads(os.environ.get("LOCAL_PASSWORDS") or "{}").get(accounts.get("site")) or {}
+        for name, level in sorted((accounts.get("accounts") or {}).items()):
+            if name not in passwords:
+                raise MissingRadiusKey(f"the password of {name} is not in LOCAL_PASSWORDS")
+            # level 3 may change config; EOS stores privilege 1 (the default) without the word
+            rights = "privilege 15 role network-admin" if level == 3 else "role network-operator"
+            yield f"username {name} {rights} secret 0", passwords[name]   # 0: clear text, hashed by EOS
         if not login.get("enabled"):
+            if accounts.get("accounts"):
+                yield "aaa authorization exec default local"   # land at the account's own privilege
+                yield "aaa authorization commands all default local"
             return
         key, vrf = _key(login), management_vrf(device)
         for server in login["servers"]:
@@ -86,6 +104,7 @@ class SwitchLogin(PartialGenerator):
         yield "ip radius vrf", vrf, "source-interface Management1"
         yield "aaa authentication login default local group radius"
         yield "aaa authorization exec default local group radius"
+        yield "aaa authorization commands all default local"   # RADIUS gives no command answers: the role does
         yield "aaa accounting exec default start-stop group radius"
 
     def run_huawei(self, device: Any) -> Iterator[str | tuple[str, ...]]:

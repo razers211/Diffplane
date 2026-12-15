@@ -55,8 +55,10 @@ class RoutingFilters(PartialGenerator):
     # EOS (vEOS-lab 4.33 config session): prefix lists stored as typed; AS-path and community lists
     # have no index (entries kept in the order typed, written here in index order: nothing in intent
     # matches them, so their order changes no routing); an AS-path entry is stored with ` any`.
+    # An IPv6 list is a block, `ipv6 prefix-list <n>` with its `seq` lines (vEOS-lab 4.33).
     def acl_arista(self, device: Any) -> str:
         rows = [f"ip prefix-list {n} ~" for n in owned(device, "prefix_lists")]
+        rows += [f"ipv6 prefix-list {n}\n    ~ %global" for n in owned(device, "prefix_lists")]
         rows += [f"ip as-path access-list {n} ~" for n in owned(device, "as_path_filters")]
         rows += [f"ip community-list {n} ~" for n in owned(device, "community_filters")]
         return "\n".join(rows)
@@ -64,13 +66,20 @@ class RoutingFilters(PartialGenerator):
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
         routing = device_routing(device)
         for name, rules in sorted((routing.get("prefix_lists") or {}).items()):
+            six = ipaddress.ip_network(rules[0]["prefix"]).version == 6 if rules else False   # one family per list
+            entries = []
             for rule in sorted(rules, key=lambda r: r["index"]):
-                line = ["ip prefix-list", name, "seq", rule["index"], rule["action"], str(ipaddress.ip_network(rule["prefix"]))]
+                line = ["seq", rule["index"], rule["action"], str(ipaddress.ip_network(rule["prefix"]))]
                 if rule.get("ge") is not None:
                     line += ["ge", rule["ge"]]
                 if rule.get("le") is not None:
                     line += ["le", rule["le"]]
-                yield tuple(line)
+                entries.append(tuple(line))
+            if six:
+                with self.block("ipv6 prefix-list", name):
+                    yield from entries
+            else:
+                yield from (("ip prefix-list", name, *entry) for entry in entries)
         for name, rules in sorted((routing.get("as_path_filters") or {}).items()):
             for rule in sorted(rules, key=lambda r: r["index"]):
                 yield "ip as-path access-list", name, rule["action"], rule["regex"], "any"

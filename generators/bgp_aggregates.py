@@ -70,7 +70,8 @@ class BgpAggregates(PartialGenerator):
                         yield tuple(words)
 
     # EOS: `aggregate-address <net>/<len> [summary-only]` under `router bgp` or its VRF block
-    # (vEOS-lab 4.33, stored as typed). EOS has no suppress-policy: the API refuses one on Arista.
+    # (vEOS-lab 4.33, stored as typed), IPv6 ones too. EOS has no suppress-policy (only summary-only
+    # or a match-map choosing contributors): the API refuses one on Arista.
     def acl_arista(self, device: Any) -> str:
         from generators.tenant_vrfs import SEGMENT_VRF
 

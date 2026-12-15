@@ -37,10 +37,13 @@ class RoutePolicies(PartialGenerator):
         return "\n".join(f"route-map {n} ~\n    ~ %global" for n in owned(device, "route_policies"))
 
     def run_arista(self, device: Any) -> Iterator[str | tuple[str, ...]]:
-        for name, nodes in sorted((device_routing(device).get("route_policies") or {}).items()):
+        routing = device_routing(device)
+        lists = routing.get("prefix_lists") or {}
+        for name, nodes in sorted((routing.get("route_policies") or {}).items()):
             for node in sorted(nodes, key=lambda n: n["node"]):
                 with self.block("route-map", name, node["action"], node["node"]):
                     if match := node.get("match_ip_prefix"):
-                        yield "match ip address prefix-list", match
+                        six = ":" in str((lists.get(match) or [{}])[0].get("prefix", ""))
+                        yield "match ipv6" if six else "match ip", "address prefix-list", match
                     if node.get("apply_local_preference") is not None:
                         yield "set local-preference", node["apply_local_preference"]

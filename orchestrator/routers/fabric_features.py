@@ -87,9 +87,10 @@ async def get_fabric_switch_login(site: str, netbox: NetBoxClient = Depends(get_
 @router.put("/fabrics/{site}/switch-login", dependencies=INTENT_WRITE)
 async def set_fabric_switch_login(site: str, body: SwitchLoginSetting, user: str = Depends(current_user),
                                   netbox: NetBoxClient = Depends(get_netbox),
-                                  accounts: Accounts = Depends(get_accounts)) -> dict:
+                                  accounts: Accounts = Depends(get_accounts),
+                                  jobs: deploys.DeployJobs = Depends(get_deploys)) -> dict:
     return await _segment_call(switch_login.set_login(netbox, accounts.sessions, site, body.enabled, body.domain,
-                                                      body.servers, body.key, user),
+                                                      body.servers, body.key, user, jobs.annet),
                                accounts, user, "fabric.switch_login", f"{site} enabled={body.enabled}")
 
 

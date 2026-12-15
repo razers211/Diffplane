@@ -17,6 +17,10 @@ snmp-server user ~                  %diff_logic=rulebook.arista.snmp.user_diff %
 # and VRF are equal (rulebook.arista.radius).
 radius-server host ~                %diff_logic=rulebook.arista.radius.host_diff
 
+# EOS stores a local account's password hashed, a new hash each time: the same account when its name
+# and rights are equal (rulebook.arista.username).
+username *                          %diff_logic=rulebook.arista.username.user_diff %logic=annet.rulebook.arista.aaa.user
+
 # `no monitor loop-protection` leaves the mode's empty header behind; `default` removes it (vEOS-lab 4.33).
 monitor loop-protection             %logic=annet.rulebook.common.default_instead_undo
 

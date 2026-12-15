@@ -268,6 +268,18 @@ def test_radius_servers_compare_by_address_and_vrf():
     assert sorted(lines(stored, "")) == sorted("no " + line for line in stored.splitlines())
 
 
+def test_local_accounts_compare_by_name_and_rights():
+    """EOS stores the password as `secret sha512 <hash>`, a new hash at every write: the same account,
+    no diff; another level retypes it; a removed one goes with `no username <n>` (vEOS-lab 4.33)."""
+    wanted = "username alice.ops privilege 15 role network-admin secret 0 Doc-Pass-1\n"
+    stored = wanted.replace("secret 0 Doc-Pass-1", "secret sha512 $6$abc$def")
+    assert lines(stored, wanted) == []
+    assert lines(stored, "") == ["no username alice.ops"]
+    looks = lines(stored, "username alice.ops role network-operator secret 0 Doc-Pass-1\n")
+    assert looks == ["username alice.ops privilege 1", "username alice.ops role network-operator",
+                     "username alice.ops secret 0 Doc-Pass-1"]
+
+
 def _owned_patch(old: str, new: str, acl_text: str) -> list[str]:
     """Annet's patch as a deploy builds it: both configs seen through the generator's ACL."""
     from types import SimpleNamespace

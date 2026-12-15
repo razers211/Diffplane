@@ -63,7 +63,11 @@ export function FabricSwitchLogin({ site, onSaved, arista = false }: { site: str
         : arista ? <>On: people log in with their own name, checked by {l.servers.join(" and ")}. A name the switch has as a local account stays local.</>
         : <>On: people log in as <code>name@{l.domain}</code>, checked by {l.servers.join(" and ")}.</>}</p>
       <p className="muted">
-        The RADIUS answer sets what someone may do ({arista ? <code>Cisco-AVPair = "shell:priv-lvl=15"</code> : "Huawei-Exec-Privilege"}); with none they can only look. The platform's own
+        {arista
+          ? <>The RADIUS answer sets what someone may do: <code>Arista-AVPair = "shell:roles=network-admin"</code> to change config,{" "}
+            <code>shell:roles=network-operator</code> to look, with <code>Cisco-AVPair = "shell:priv-lvl=15"</code> to start privileged.
+            With no role every command is refused.</>
+          : <>The RADIUS answer sets what someone may do (Huawei-Exec-Privilege); with none they can only look.</>} The platform's own
         accounts are not affected. Each switch tests the change and takes it back by itself if the platform cannot log in again.
         {arista && " Arista switches send no Message-Authenticator: the RADIUS server must accept requests without it from them."}
       </p>
@@ -83,11 +87,12 @@ export function FabricSwitchLogin({ site, onSaved, arista = false }: { site: str
           {l.enabled && <button type="button" disabled={busy} onClick={() => save(false)}>Turn off</button>}
         </div>
       )}
-      {arista ? <p className="muted">Local accounts made from here are not built for Arista yet.</p> : <>
       <h3>Local accounts</h3>
       <p className="muted">
-        For when RADIUS cannot be reached. Accounts made here go on every active switch; the person changes the password at first
-        login. Accounts already on a switch are left alone. To reset a password, delete the account, deploy, and add it again.
+        For when RADIUS cannot be reached. Accounts made here go on every active switch; {arista
+          ? "keep the password with the person: Arista switches do not ask for a new one at first login. Every command is then checked against the account's role, so a hand-made account without a role must get one first."
+          : "the person changes the password at first login."} Accounts already on a switch are left alone. To reset a password,
+        delete the account, deploy, and add it again.
       </p>
       {l.accounts.length > 0 && (
         <div className="tablewrap">
@@ -118,7 +123,6 @@ export function FabricSwitchLogin({ site, onSaved, arista = false }: { site: str
             onClick={() => account(() => addSwitchAccount(site, name, level, password), `${name} added`)}>Add account</button>
         </div>
       )}
-      </>}
       {error && <p className="error">{error}</p>}
     </>
   );

@@ -707,22 +707,15 @@ def load(data: dict | None) -> RoutingDocument:
 # -- storage: the fabric's config context ------------------------------------------------------
 
 
-def arista_gaps(routing: DeviceRouting, library: "LibraryChange | None") -> str | None:
-    """What of this routing an Arista switch cannot have yet, or None: IPv6 objects (no IPv6 on
-    Arista yet), an aggregate's suppress-policy (EOS has none) and OSPF areas (EOS has no area
-    without networks)."""
+def arista_gaps(routing: DeviceRouting) -> str | None:
+    """Why this routing cannot be on an Arista switch, or None (vEOS-lab 4.33): EOS has no
+    suppress-policy and no OSPF area without a network in it."""
     data = routing.model_dump(mode="json")
-    rules = [r for rs in (data.get("prefix_lists") or {}).values() for r in rs]
-    rules += [r for rs in (library.model_dump(mode="json").get("prefix_lists") or {}).values() if rs for r in rs] \
-        if library is not None else []
-    if any(":" in str(r.get("prefix")) for r in rules) or any(
-            ":" in str(o.get(k)) for kind, k in (("static_routes", "prefix"), ("bgp_peers", "address"), ("aggregates", "prefix"))
-            for o in data.get(kind) or []):
-        return "IPv6 routing"
     if any(a.get("suppress_policy") for a in data.get("aggregates") or []):
-        return "an aggregate's suppress-policy"
+        return ("EOS has no suppress-policy for an aggregate (only summary-only, or a match-map choosing "
+                "its contributors)")
     if any(o.get("areas") for o in data.get("ospf") or []):
-        return "an OSPF area"
+        return "EOS has no OSPF area without a network in it, and the platform does not model OSPF networks"
     return None
 
 class RoutingStore:
@@ -826,11 +819,11 @@ class RoutingStore:
                          library: LibraryChange | None = None) -> RoutingDocument:
         """Replace a target's routing intent (a device, or an M-LAG pair '<leaf>+<leaf>'), and
         change the fabric's library with it (one write: a new list and the peer using it)."""
-        from orchestrator.segments import SegmentError, refuse_on_arista
+        from orchestrator.segments import SegmentError, _vendor
 
         devices = await self.check_target(fabric, target)
-        if what := arista_gaps(routing, library):   # emptying one stays allowed
-            await refuse_on_arista(self.nb, fabric, what)
+        if (why := arista_gaps(routing)) and _vendor(await documents.find(self.nb, f"fabric-{fabric}")) == "arista":
+            raise SegmentError(f"{fabric} is an Arista fabric: {why}")   # emptying one stays allowed
         for device in devices:
             await self._check_service_peers(fabric, device, routing)
         await self._check_vpns(fabric, target, routing)

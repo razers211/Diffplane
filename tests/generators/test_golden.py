@@ -190,24 +190,30 @@ async def eos_ospf_auth(nb):
 async def eos_routing_intent(nb):
     """Routing intent on eos-border1, next to the services: lists and filters, a route-map, static
     routes global and in the ISP VRF, the ISP's peer with a route-map in and a prefix list out, a
-    global peer, aggregates, an OSPF process in the ISP VRF, and the firewall session's filters."""
+    global peer, aggregates, an OSPF process in the ISP VRF, and the firewall session's filters; and
+    their IPv6 forms: a list, a route-map matching it, a global static route, peer and aggregate."""
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
 
     await eos_services(nb)
     await RoutingStore(nb).set_device("example-eos", "eos-border1", DeviceRouting.model_validate({
         "prefix_lists": {"OWN": [{"index": 10, "action": "permit", "prefix": "198.51.100.0/24", "le": 25},
-                                 {"index": 20, "action": "deny", "prefix": "0.0.0.0/0"}]},
+                                 {"index": 20, "action": "deny", "prefix": "0.0.0.0/0"}],
+                         "OWN6": [{"index": 10, "action": "permit", "prefix": "2001:db8:100::/48", "le": 56}]},
         "as_path_filters": {"ISP-PATHS": [{"index": 10, "action": "permit", "regex": "^64600_"}]},
         "community_filters": {"KEEP": [{"index": 10, "action": "permit", "community": "65020:100"}]},
         "route_policies": {"ISP-IN": [{"node": 10, "action": "permit", "apply_local_preference": 200}],
                            "OUT": [{"node": 10, "action": "permit", "match_ip_prefix": "OWN"},
-                                   {"node": 20, "action": "deny"}]},
+                                   {"node": 20, "action": "deny"}],
+                           "OUT6": [{"node": 10, "action": "permit", "match_ip_prefix": "OWN6"}]},
         "static_routes": [{"prefix": "198.51.100.0/24", "next_hop": "NULL0"},
+                          {"prefix": "2001:db8:100::/48", "next_hop": "NULL0"},
                           {"vpn": "ISP", "prefix": "198.51.100.0/24", "next_hop": "NULL0", "preference": 250}],
         "bgp_peers": [{"vpn": "ISP", "address": "10.255.1.6", "asn": 64600, "import_policy": "ISP-IN",
                        "export_prefix_list": "OWN"},
-                      {"address": "203.0.113.1", "asn": 65300, "export_policy": "OUT"}],
+                      {"address": "203.0.113.1", "asn": 65300, "export_policy": "OUT"},
+                      {"address": "2001:db8:ffff::1", "asn": 65300, "export_policy": "OUT6"}],
         "aggregates": [{"prefix": "198.51.100.0/23", "detail_suppressed": True},
+                       {"prefix": "2001:db8:100::/47", "detail_suppressed": True},
                        {"vpn": "ISP", "prefix": "198.51.100.0/24"}],
         "ospf": [{"process": 2, "router_id": "10.60.0.7", "vpn": "ISP"}],
         "service_sessions": [{"vpn": "FW", "address": "10.255.0.6", "import_policy": "ISP-IN",

@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Iterator
 from typing import Any
 
@@ -32,6 +33,11 @@ def _family_lines(peer: dict) -> list[tuple]:
 def family(peer_or_aggregate: dict, key: str = "address") -> str:
     """The BGP address family word: ipv4-family or ipv6-family."""
     return "ipv6-family" if ":" in str(peer_or_aggregate[key]) else "ipv4-family"
+
+
+def eos_address(value: str) -> str:
+    """An intent address as EOS stores it: IPv6 lower-case and compressed (vEOS-lab 4.33)."""
+    return str(ipaddress.ip_address(value))
 
 
 class BgpPeers(PartialGenerator):
@@ -110,9 +116,12 @@ class BgpPeers(PartialGenerator):
             return ""
 
         def level(indent: str, selected: list) -> list[str]:
-            found = sorted({address(p["address"]) for p in selected})
-            return [*(f"{indent}neighbor {a} ~" for a in found), f"{indent}address-family ipv4 %cant_delete=1",
-                    *(f"{indent}    neighbor {a} ~" for a in found)]
+            found = sorted({eos_address(p["address"]) for p in selected})
+            rows = [f"{indent}neighbor {a} ~" for a in found]
+            for family, six in (("ipv4", False), ("ipv6", True)):
+                if mine := [a for a in found if (":" in a) == six]:
+                    rows += [f"{indent}address-family {family} %cant_delete=1", *(f"{indent}    neighbor {a} ~" for a in mine)]
+            return rows
 
         rows = ["router bgp */\\d+/ %cant_delete=1"]
         if global_ := [p for p in peers if not p.get("vpn")]:
@@ -132,10 +141,12 @@ class BgpPeers(PartialGenerator):
 
         def level(selected: list) -> Iterator:
             for peer in selected:
-                yield "neighbor", address(peer["address"]), "remote-as", peer["asn"]
-            with self.block("address-family ipv4"):
-                for peer in selected:
-                    yield from _eos_family(peer)
+                yield "neighbor", eos_address(peer["address"]), "remote-as", peer["asn"]
+            for family, six in (("ipv4", False), ("ipv6", True)):   # each peer in its own family
+                if mine := [p for p in selected if (":" in str(p["address"])) == six]:
+                    with self.block("address-family", family):
+                        for peer in mine:
+                            yield from _eos_family(peer)
 
         with self.block("router bgp", fabric_asn(device)):
             if global_ := [p for p in peers if not p.get("vpn")]:
@@ -147,7 +158,7 @@ class BgpPeers(PartialGenerator):
 
 def _eos_family(peer: dict) -> list[tuple]:
     """A peer's lines in EOS's `address-family ipv4`: activated, then its filters per direction."""
-    hop = address(peer["address"])
+    hop = eos_address(peer["address"])
     lines = [("neighbor", hop, "activate")]
     for key, word, direction in (("import_policy", "route-map", "in"), ("export_policy", "route-map", "out"),
                                  ("import_prefix_list", "prefix-list", "in"), ("export_prefix_list", "prefix-list", "out")):

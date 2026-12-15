@@ -21,7 +21,7 @@ from orchestrator import documents
 from orchestrator import redact
 from orchestrator.db import Setting
 from orchestrator.netbox import NetBoxClient
-from orchestrator.segments import SegmentError, refuse_on_arista
+from orchestrator.segments import SegmentError, _vendor
 
 PREFIX = "radius-key:"
 ACCOUNTS = "local-passwords:"
@@ -31,7 +31,30 @@ DOMAIN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 KEYS: dict[str, str] = {}
 PASSWORDS: dict[str, dict[str, str]] = {}
 NAME = re.compile(r"[a-z][a-z0-9._-]{5,31}")   # VRP: six characters at least (a test switch)
-LOCAL_USER = re.compile(r"^\s*local-user (\S+) ", re.M)
+LOCAL_USER = re.compile(r"^\s*(?:local-user|username) (\S+) ", re.M)   # VRP, EOS
+EOS_USER = re.compile(r"^username (\S+) (?!ssh-key)(.*)$", re.M)
+
+
+async def _configs(nb: NetBoxClient, annet, site: str) -> dict[str, str]:
+    devices = sorted(d["name"] for d in await nb.find("dcim/devices", status="active", has_primary_ip="true", site=site))
+    try:
+        return dict(zip(devices, await asyncio.gather(*(annet.current(d) for d in devices))))
+    except Exception as exc:
+        raise SegmentError(f"cannot read the switches: {redact.redact(str(exc))[:200]}") from exc
+
+
+async def _check_roles(nb: NetBoxClient, annet, site: str) -> None:
+    """On Arista, switch login and local accounts turn EOS command authorization on (any privilege-1
+    session can otherwise `enable` into config: no enable password). A local account with no role
+    then falls back to network-operator and can no longer change config: refused until it has one."""
+    if annet is None or _vendor(await documents.find(nb, f"fabric-{site}")) != "arista":
+        return
+    roleless = sorted({f"{name} on {device}" for device, config in (await _configs(nb, annet, site)).items()
+                       for name, rest in EOS_USER.findall(config) if " role " not in f" {rest} "})
+    if roleless:
+        raise SegmentError("EOS will check every command against the account's role, and these accounts have none "
+                           f"(they would only look): {', '.join(roleless)}. Give each a role on the switch first, "
+                           "e.g. `role network-admin`")
 
 
 def remember(site: str, key: str | None) -> None:
@@ -117,17 +140,13 @@ async def add_account(nb: NetBoxClient, sessions, annet, site: str, name: str, l
         raise SegmentError("the level is 1 (can look) or 3 (can change config)")
     if not 8 <= len(password) <= 128 or re.search(r"[\s?'\x00-\x1f]", password):
         raise SegmentError("the password takes 8 to 128 characters, no spaces, ? or '")
-    await refuse_on_arista(nb, site, "switch accounts")
     context, held = await _accounts(nb, site)
     if name in (held.get("accounts") or {}):
         raise SegmentError(f"{name} already exists")
+    await _check_roles(nb, annet, site)
     if name not in (held.get("owned") or []):
-        devices = sorted(d["name"] for d in await nb.find("dcim/devices", status="active", has_primary_ip="true", site=site))
-        try:
-            configs = await asyncio.gather(*(annet.current(d) for d in devices))
-        except Exception as exc:
-            raise SegmentError(f"cannot check the switches for that name: {redact.redact(str(exc))[:200]}") from exc
-        if on := [d for d, config in zip(devices, configs) if name in LOCAL_USER.findall(config)]:
+        configs = await _configs(nb, annet, site)
+        if on := [d for d, config in configs.items() if name in LOCAL_USER.findall(config)]:
             raise SegmentError(f"{name} already exists on {', '.join(on)}, made by hand: it stays yours, pick another name")
     passwords = {**PASSWORDS.get(site, {}), name: password}
     await _store(sessions, ACCOUNTS + site, json.dumps(passwords, sort_keys=True), user)
@@ -165,10 +184,12 @@ def _checked(domain: str, servers: list[str], key: str | None) -> None:
 
 
 async def set_login(nb: NetBoxClient, sessions, site: str, enabled: bool, domain: str, servers: list[str],
-                    key: str | None, user: str) -> dict:
+                    key: str | None, user: str, annet=None) -> dict:
     context, login = await _context(nb, site)
     if enabled:   # on Arista the domain is kept but unused: EOS has no login domains
         _checked(domain, servers, key)
+        if not login.get("enabled"):
+            await _check_roles(nb, annet, site)
         if login.get("enabled") and domain != login["domain"]:
             raise SegmentError("the domain changes only with switch login off and deployed")
         if login.get("domain") and domain != login["domain"]:

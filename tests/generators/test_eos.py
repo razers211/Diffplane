@@ -147,7 +147,7 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
 
     import pytest
 
-    from orchestrator import fabric_ntp, qos, switch_login
+    from orchestrator import fabric_ntp, qos
     from orchestrator.routing_intent import DeviceRouting, RoutingStore
     from orchestrator.segments import SegmentError
     nb = _seeded_eos()
@@ -158,14 +158,13 @@ def test_features_with_no_arista_generator_cannot_be_turned_on():
     area = DeviceRouting.model_validate({"ospf": [{"process": 2, "router_id": "10.0.0.1", "vpn": "web-500",
                                                    "areas": ["0.0.0.0"]}]})
     refused = {
-        "IPv6 routing": RoutingStore(nb).set_device(site, "eos-leaf1", six),
-        "an aggregate's suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
-        "an OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
-        "switch accounts": switch_login.add_account(nb, None, None, site, "person1", 1, "password1", "test"),
+        "EOS has no suppress-policy": RoutingStore(nb).set_device(site, "eos-leaf1", suppress),
+        "EOS has no OSPF area": RoutingStore(nb).set_device(site, "eos-leaf1", area),
     }
-    for what, call in refused.items():
-        with pytest.raises(SegmentError, match=f"{what} is not built for Arista"):
+    for why, call in refused.items():
+        with pytest.raises(SegmentError, match=why):
             asyncio.run(call)
+    asyncio.run(RoutingStore(nb).set_device(site, "eos-leaf1", six))   # IPv6 routing is built
 
     assert asyncio.run(qos.set_enabled(nb, site, False)) == {"enabled": False}
     asyncio.run(RoutingStore(nb).set_device(site, "eos-leaf1", DeviceRouting()))
@@ -324,9 +323,68 @@ def test_switch_login_is_local_accounts_first_then_radius_through_the_management
                  "ip radius vrf MGMT source-interface Management1",
                  "aaa authentication login default local group radius",
                  "aaa authorization exec default local group radius",
+                 "aaa authorization commands all default local",
                  "aaa accounting exec default start-stop group radius"):
         assert line in lines, line
     assert not [line for line in lines if "group radius local" in line or line.startswith("username")]
+
+
+def test_local_accounts_on_arista_with_their_rights():
+    """Level 3 may change config (privilege 15, network-admin); level 1 only looks (network-operator,
+    privilege 1 left out as EOS stores it). Hand-made accounts stay out of the patch."""
+    from orchestrator import switch_login
+
+    class Annet:
+        async def current(self, device):
+            return "username admin role network-admin nopassword\n"
+
+    async def accounts(nb):
+        await switch_login.add_account(nb, None, Annet(), "example-eos", "alice.ops", 3, "Doc-Pass-1", "test")
+        await switch_login.add_account(nb, None, Annet(), "example-eos", "bob.noc", 1, "Doc-Pass-2", "test")
+
+    async def store(*args):
+        return None
+
+    old = switch_login._store
+    switch_login._store = store
+    try:
+        device = next(d for d in devices_from_fabric(ROOT / "seed" / "fabrics" / "example-eos.yaml", prepare=accounts)
+                      if d.hostname == "eos-leaf1")
+        lines = [line.strip() for line in patch_to(RUNNING, device).splitlines()]
+    finally:
+        switch_login._store = old
+        switch_login.remember_passwords("example-eos", {})
+    assert "username alice.ops privilege 15 role network-admin secret 0 Doc-Pass-1" in lines
+    assert "username bob.noc role network-operator secret 0 Doc-Pass-2" in lines
+    # roles are enforced: with no enable password, `enable` would otherwise give anyone config
+    assert "aaa authorization exec default local" in lines and "aaa authorization commands all default local" in lines
+    assert not [line for line in lines if "admin" in line and "alice" not in line]
+
+
+def test_arista_accounts_refused_while_a_hand_made_account_has_no_role(monkeypatch):
+    """Command authorization would leave a role-less account at network-operator (look only)."""
+    import asyncio
+
+    import pytest
+
+    from orchestrator import switch_login
+    from orchestrator.segments import SegmentError
+
+    async def configs(nb, annet, site):
+        return {"eos-leaf1": "username admin role network-admin nopassword\nusername admin ssh-key ssh-ed25519 AAAA\n"
+                             "username oldops privilege 15 secret sha512 $6$x$y\n"}
+
+    monkeypatch.setattr(switch_login, "_configs", configs)
+    nb = _seeded_eos()
+    with pytest.raises(SegmentError, match="these accounts have none .*: oldops on eos-leaf1"):
+        asyncio.run(switch_login.add_account(nb, None, object(), "example-eos", "alice.ops", 3, "Doc-Pass-1", "test"))
+    with pytest.raises(SegmentError, match="oldops on eos-leaf1"):
+        switch_login.remember("example-eos", "DocRadiusKey1")
+        try:
+            asyncio.run(switch_login.set_login(nb, None, "example-eos", True, "radius", ["192.0.2.20"], None, "test",
+                                               object()))
+        finally:
+            switch_login.remember("example-eos", None)
 
 
 def test_an_arista_management_vrf_is_never_a_segment_vrf():

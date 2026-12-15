@@ -146,8 +146,8 @@ and every Huawei golden unchanged:
    mlag-system-id`, so both switches advertise the pair's system MAC as router MAC. EOS refuses
    a gateway MAC in the VRRP range (`0000-5e00-01xx`, `-02xx`), so Arista fabrics refuse one too.
    Only VRFs shaped `<name>-<bd>` are owned, so the management VRF is never touched, and every
-   VLAN interface but the MLAG peer VLAN's. Not built for Arista yet, and refused by the API:
-   gateways in a centralized fabric, firewall services, IPv6 and DHCP relay. On the vEOS-lab
+   VLAN interface but the MLAG peer VLAN's. Firewall services, IPv6 and DHCP relay came later
+   (below); gateways in a centralized fabric are still refused by the API. On the vEOS-lab
    fabric two routed, peered segments with a host each, on two different pairs, ping each other
    through both anycast gateways over the L3 VNI; unrouting one segment removed its VRF, SVI,
    L3 VNI and BGP VRF, and every diff was empty after each step.
@@ -159,8 +159,8 @@ and every Huawei golden unchanged:
    `snmp-server vrf <vrf>`, and the platform's loghost `logging vrf <vrf> host <host> [<port>]` with
    `logging trap warnings`. EOS has one level for every loghost, so while the platform's syslog is
    on, a hand-made loghost also gets warnings and worse only. The management port is the VRF's only
-   interface, so no source line is written. SNMPv3 readers and trap targets are refused on Arista
-   for now. On the vEOS-lab fabric every diff was empty after each step; a v2c GET of `sysName`
+   interface, so no source line is written. SNMPv3 readers and trap targets came later (below).
+   On the vEOS-lab fabric every diff was empty after each step; a v2c GET of `sysName`
    answered in the management VRF (a wrong community got no answer); warnings reached a loghost
    and a notice did not; turning syslog off removed both lines. NTP was checked as config only
    (placeholder servers).
@@ -252,7 +252,15 @@ routing tables, BGP peers and tables, and a peer's simulation over the switch's 
 commands' JSON, only those the platform builds). On vEOS-lab all of it was deployed on a border, read
 back by the import with an empty diff, and removed with nothing left. EOS stores `no neighbor <ip>
 activate` and `no neighbor <ip> allowas-in` as explicit negations, so the platform removes them with
-`default`. Not on Arista yet: IPv6 routing, an aggregate's suppress-policy, OSPF areas (refused).
+`default`. IPv6 routing objects came later: an IPv6 prefix list is EOS's `ipv6 prefix-list <n>`
+block with its `seq` lines, a route-map matches it with `match ipv6 address prefix-list`, static routes
+are `ipv6 route`, a peer is enabled in `address-family ipv6`, and peer addresses are written in lower
+case as EOS stores them. Global IPv6 routing also writes `ipv6 unicast-routing`, which is never
+removed (it may be hand-made). The importer reads all of it back. On LEAF-1 a list, a route-map, a
+static route, a peer and an aggregate were deployed and verified, then removed with nothing left but
+`ipv6 unicast-routing`. Two things stay refused because EOS has nothing like them: an aggregate's
+suppress-policy (only `summary-only`, or a `match-map` choosing the routes that build it) and an OSPF
+area with no network in it (`area <id>` alone is incomplete on EOS).
 
 IPv6 segments are done: a dual-stack segment's VLAN interface takes `ipv6 address virtual` (its
 /64's ::1, the anycast gateway beside the IPv4 one), its VRF `ipv6 unicast-routing` and an IPv6
@@ -369,8 +377,24 @@ committed session's name again ("already completed"), so each trial has its own.
 Message-Authenticator: FreeRADIUS 3.2 drops its requests unless the client is allowed without one.
 Turned on and off on every lab switch, each verified with an empty diff: a RADIUS user logged in at
 privilege 15 or 1 by its attribute, a wrong password was refused, the platform's account was unaffected,
-and an aborted timed commit left nothing behind. Local accounts made from the GUI are not built for
-Arista.
+and an aborted timed commit left nothing behind.
+
+Local accounts made from the GUI are done for Arista too, and with them **command authorization**.
+On vEOS-lab, with no enable password, any session at privilege 1 typed `enable` and reached config,
+so a RADIUS user with no privilege attribute was not limited to looking. Whenever switch login or a
+local account is on, the platform now writes `aaa authorization commands all default local`, and
+`aaa authorization exec default local` (`local group radius` with switch login), so each person's role
+decides. A "Look" account is `username <n> role network-operator secret 0 <password>`; a "Change
+config" one adds `privilege 15 role network-admin`. EOS stores the password as `secret sha512 <hash>`,
+a new hash at every write, so an account is compared by name and rights; Annet's own rule removes it
+with `no username <n>`. A RADIUS user needs `Arista-AVPair = "shell:roles=network-admin"` to change
+config, or `shell:roles=network-operator` to look; with no role, every command is refused ("Unknown
+role"). A hand-made local account without a role would fall back to network-operator, so turning
+either on is refused while a switch has one, naming it. On every lab switch (each deploy under the
+timed commit, verified with an empty diff): a Change config account configured; a Look account
+typed `enable` but was refused `configure`; a RADIUS user with the network-admin role configured; one
+with no role could run nothing; turning everything off left no line behind. A level change retypes
+the account's privilege and role in place (Annet's rule); that form was not tried on a switch.
 
 Software upgrades are done. An EOS image (`.swi`) is uploaded like Huawei's; its release comes from
 the image's own `version` file (`SWI_VERSION`), and the store keeps its SHA-512 next to the SHA-256
