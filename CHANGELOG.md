@@ -3,6 +3,38 @@
 Each release's images are on ghcr.io (`diffplane-orchestrator`, `diffplane-ztp`), built for
 amd64 and arm64 and signed; `deploy/compose.yaml` pulls the release it names.
 
+## v0.3.0 (2026-12-16)
+
+- **Arista EOS:** a fabric is Huawei or Arista. Arista fabrics (symmetric) get the same platform:
+  underlay, MLAG pairs, the EVPN overlay, segments and anycast gateways, firewall and ISP services,
+  routing intent with its auto-import and route view, IPv6, DHCP relay, DC links (multi-domain
+  EVPN gateway), QoS, port settings and protection, sFlow (also in-band), syslog, NTP, SNMP v2c
+  and v3, OSPF authentication, switch login over RADIUS with local accounts and command
+  authorization, software upgrades, import of an existing fabric, switch detection, zero-touch
+  provisioning and microsegmentation (as an EOS traffic policy). The collector reads Arista
+  switches over gNMI, trusting only each switch's pinned certificate key. Checked on vEOS-lab;
+  real Arista hardware is unverified. Centralized routing is not planned for Arista.
+- **Services:** several services on one port, each in its own VLAN; joining another service's VPN
+  instance, also from another switch; one switch alone or both switches of an M-LAG pair; iBGP
+  firewalls and per-session filters set in Routing; allow-as-loop for routes back through a
+  firewall. A service on an M-LAG pair uses each switch's own address.
+- **Routing:** prefix lists and route-policies shared fabric-wide; each switch of a pair may have
+  routing of its own; a routed segment may take the operator's own network.
+- **Ports:** a server trunk's member ports have their own name, on/off and copper speed; an M-LAG
+  trunk's ports may differ between its two switches.
+- **Read path:** Overview › IPAM (each segment's hosts, read every 5 minutes); flows from outside
+  with time, server and port; raw flow records kept 30 days, with 7 d and 30 d windows; in-band
+  NetStream sources; switch logs in plain words.
+- **Speed:** saves, diffs and deploys faster (shared reads, Annet in reusable workers, one patch run
+  for many switches); deploy waves take half the fabric; verification reads the collector every
+  second. A switch refusing a counters poll stays polled.
+- **HA:** active-only services are started by the agent alone after a crash or reboot; NetBox
+  starts after a hard kill.
+- **Demo:** `scripts/demo.sh` shows the example fabric live: made-up traffic, state, flows, logs
+  and hosts, with a flapping port, a traffic spike and a weak optic.
+- **Security:** busybox 1.37.0 and OpenSSL 3.5.10 in the images; the test directory's admin
+  password comes from `deploy/.env`.
+
 ## v0.2.1 (2026-11-25)
 
 Security fixes found by code scanning:
