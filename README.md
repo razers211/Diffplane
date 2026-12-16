@@ -21,8 +21,9 @@ scripts/demo.sh
 You need Docker with Compose v2 and Python 3. The script pulls and starts the stack, loads two
 example fabrics and prints a sign-in. The first run takes about 18 minutes (the images download
 and NetBox sets up its database); later starts are much quicker. Open <https://127.0.0.1:8000/> (a self-signed certificate:
-the script prints its fingerprint). Nothing in the demo talks to a switch: every example switch
-is planned, and deploys are off.
+the script prints its fingerprint). Nothing in the demo talks to a switch: the "example" fabric's
+switches sit at documentation addresses, a demo collector makes up their traffic, state, flows and
+logs (with a flapping port, a traffic spike and a weak optic to find), and deploys are off.
 
 Then try the main loop: **Network › Segments**, create a segment and attach it to a leaf port;
 **Changes › Pending** shows the patch each switch would get. `scripts/demo.sh down` stops it,

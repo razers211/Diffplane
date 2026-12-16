@@ -64,6 +64,7 @@ COPY collector ./collector
 COPY flows ./flows
 COPY syslogs ./syslogs
 COPY sftpd ./sftpd
+COPY demo ./demo
 COPY deploy/annet/context.yml ./deploy/annet/context.yml
 COPY --from=gui /gui/dist ./gui/dist
 RUN pip install --no-cache-dir --no-deps .

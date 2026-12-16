@@ -30,7 +30,7 @@ dependencies = [
 test = ["pytest>=9.2.0", "pgserver==0.1.4"]
 
 [tool.setuptools]
-packages = ["orchestrator", "orchestrator.routers", "orchestrator.migrations", "orchestrator.migrations.versions", "seed", "generators", "collector", "flows", "syslogs", "sftpd", "rulebook", "rulebook.texts", "rulebook.huawei"]
+packages = ["orchestrator", "demo", "orchestrator.routers", "orchestrator.migrations", "orchestrator.migrations.versions", "seed", "generators", "collector", "flows", "syslogs", "sftpd", "rulebook", "rulebook.texts", "rulebook.huawei"]
 
 [tool.setuptools.package-data]
 "rulebook.texts" = ["*.rul", "*.order", "*.deploy"]

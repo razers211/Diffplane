@@ -1,0 +1,21 @@
+# The demo's living fabric (scripts/demo.sh): the collector is replaced by `python -m demo`, which
+# makes up what the example fabric's switches would report (traffic, state, control plane,
+# hardware) and writes flows, switch logs and seen hosts. Nothing here talks to a network device.
+#
+#   docker compose -f compose.yaml -f compose.demo.yaml up -d
+#
+# Never use this file on a platform that manages real switches: it reports switches that do not exist.
+services:
+  collector:
+    command: ["python", "-m", "demo"]
+    environment:
+      DEMO_FABRICS: example
+      DATABASE_URL: postgresql+asyncpg://platform:${PLATFORM_DB_PASSWORD:?run gen_env.py to create deploy/.env}@postgres:5432/platform
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: flows
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?add CLICKHOUSE_PASSWORD to deploy/.env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_started

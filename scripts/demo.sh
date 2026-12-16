@@ -1,6 +1,8 @@
 #!/bin/sh
 # One-command demo: start Diffplane on this machine with two example fabrics and an admin account.
-# Nothing talks to a switch: every example device is planned (modelled only), deploys stay off.
+# Nothing talks to a switch. The "example" fabric looks alive: its switches are active with
+# documentation addresses that nothing answers, and a demo collector (deploy/compose.demo.yaml)
+# makes up their traffic, state, flows and logs, with a few scripted problems. Deploys stay off.
 #
 #   scripts/demo.sh            start (again) and print how to sign in
 #   scripts/demo.sh down       stop, keeping the data
@@ -9,7 +11,7 @@
 # Needs Docker with Compose v2 and Python 3. Uses deploy/.env, made here if missing.
 set -eu
 cd "$(dirname "$0")/../deploy"
-dc() { docker compose "$@"; }
+dc() { docker compose -f compose.yaml -f compose.demo.yaml "$@"; }
 
 case "${1:-up}" in
   down) dc down; exit ;;
@@ -49,6 +51,16 @@ for fabric in example example-central; do
   done
 done
 
+# The example fabric's switches active, with segments; the demo collector picks them up within a minute.
+# A release image older than the demo collector has no `demo` package: then the real collector
+# comes back and every example switch stays planned.
+if dc exec -T orchestrator python -c 'import demo' 2>/dev/null; then
+  dc exec -T orchestrator python -m demo.setup example
+else
+  docker compose -f compose.yaml up -d collector
+  echo "note: this image has no demo collector, so the example fabric shows no traffic" >&2
+fi
+
 # The account is made once; a second run leaves it (and its password) alone.
 password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')
 if echo "$password" | dc exec -T orchestrator python -c '
@@ -74,8 +86,13 @@ Diffplane is running.
   Cert     self-signed, SHA-256 ${fingerprint:-in: docker compose -f deploy/compose.yaml logs orchestrator | grep TLS}
 
 Fabrics: "example" (symmetric: two spines, two M-LAG leaf pairs) and "example-central"
-(centralized: the gateways on one pair). Try Network › Segments: create a segment, attach it to a
-port, then Changes › Pending shows the patch every switch would get.
+(centralized: the gateways on one pair, all planned). "example" has made-up live traffic: look at
+Overview (health, the map, NOC), a switch's ports, Control plane and Hardware tabs, Overview ›
+Flows, IPAM and Capacity. Its problems are scripted: a server port flapping in the first 20 minutes
+of each hour, a traffic spike from minute 30 to 50, and a weak optic. Its switches' configs cannot
+be compared (nothing answers at their addresses), so the drift check reports errors for them.
+Try Network › Segments: create a segment, attach it to a port, then Changes › Pending shows the
+patch every switch would get.
 
 Stop: scripts/demo.sh down    Delete the demo's data: scripts/demo.sh reset
 EOF

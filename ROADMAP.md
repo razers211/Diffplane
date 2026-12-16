@@ -506,10 +506,21 @@ let it through again. Off removed every line. Each deploy was verified. A hand-m
 is left alone. Unverified: real hardware's TCAM limits, IPv6 rules with real hosts, and a group
 inside a segment with real hosts.
 
+## Demo with live traffic
+
+`scripts/demo.sh` starts the example fabric as if it were running: its switches are active at
+documentation addresses nothing answers, and a demo collector (`python -m demo`, through
+`deploy/compose.demo.yaml`) takes the real collector's place. It makes up what the switches would
+report (port traffic with a day and night rhythm, BGP, OSPF, M-LAG and tunnels up, fans, power,
+temperatures and optics), writes flow records, warnings and seen hosts, and back-fills four weeks
+of hourly traffic, a week of flows and a month of hosts so Capacity, Flows and IPAM have history.
+Three problems are scripted: a server port flapping in the first 20 minutes of each hour, a traffic
+spike from minute 30 to 50, and a weak optic. Nothing is sent anywhere; the drift check reports an
+error for each example switch because nothing answers at its address.
+
 ## Ideas
 
 - Speed and negotiation lists (`speed auto <list>`) on copper ports.
 - NTP authentication.
-- A public demo dataset with traffic for the read-path views.
 
 Proposals are welcome as issues; see [CONTRIBUTING.md](CONTRIBUTING.md).
