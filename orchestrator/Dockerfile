@@ -43,7 +43,7 @@ RUN npm test && npm run build
 
 # Alpine: no util-linux, systemd, perl or the rest of Debian's base system, whose CVEs Debian had
 # not fixed. Every locked dependency installs from a musl wheel; the Go binaries are static.
-FROM docker.io/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+FROM docker.io/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 # Alpine packages with a fixed CVE the pinned base image does not have yet (trivy image); drop
 # once Dependabot brings a base digest with them.
 RUN apk upgrade --no-cache krb5-libs busybox busybox-binsh ssl_client libcrypto3 libssl3
