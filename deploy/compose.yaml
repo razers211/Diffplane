@@ -73,7 +73,7 @@ services:
       interval: 15s
 
   netbox-postgres:
-    image: docker.io/postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    image: docker.io/postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     # JIT off: NetBox's config-context query is complex but runs on tiny tables, and compiling
     # it cost 1-3 s per device lookup; Annet fetches every device with its context. Measured:
     # one device with context 2.8-3.2 s -> 0.45 s,
@@ -94,7 +94,7 @@ services:
 
   # Platform database: jobs, approvals, diff snapshots, users. Separate from NetBox's.
   postgres:
-    image: docker.io/postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    image: docker.io/postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_DB: platform
       POSTGRES_USER: platform
@@ -105,7 +105,7 @@ services:
 
   # Daily backups of both databases and NetBox media into deploy/backups/ (kept 14 days).
   backup:
-    image: docker.io/postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    image: docker.io/postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint: ["/backup.sh"]
     environment:
       NETBOX_DB_PASSWORD: ${NETBOX_DB_PASSWORD:?run gen_env.py to create deploy/.env}
@@ -374,7 +374,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -395,7 +395,7 @@ services:
   # Receives Prometheus' alerts; receiver from the GUI. No published port: list alerts with
   # amtool inside the container (docs/operations.md, Alerts).
   alertmanager:
-    image: docker.io/prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
+    image: docker.io/prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     # Its configuration is the orchestrator's (receiver set in the GUI, orchestrator/alerting.py).
     command: ["--config.file=/config/alertmanager.yml", "--storage.path=/alertmanager"]
     volumes:
@@ -414,7 +414,7 @@ services:
   # Throwaway users (deploy/directory-test/); never part of a normal start, no published port.
   directory-ldap:
     profiles: ["directory-test"]
-    image: docker.io/osixia/openldap:1.5.0@sha256:18742e9c449c9c1afe129d3f2f3ee15fb34cc43e5f940a20f3399728f41d7c28
+    image: docker.io/osixia/openldap:2.6.15@sha256:b804ae8b3f3e50be7315916e929ad7b21897a2f7eb3a482096967f509c61d264
     hostname: directory-ldap
     command: ["--copy-service"]
     environment:
@@ -435,7 +435,7 @@ services:
 
   directory-radius:
     profiles: ["directory-test"]
-    image: docker.io/freeradius/freeradius-server:3.2.10@sha256:337856ea35b77472f15dad159064ce46219a54b499bef5f6a7cba38aefd39fe9
+    image: docker.io/freeradius/freeradius-server:3.2.11@sha256:41846934e7c38c17ac43be6a9e66413849a63d76d6457c1683822063f8392219
     volumes:
       - ./directory-test/clients.conf:/etc/raddb/clients.conf:ro
       - ./directory-test/authorize:/etc/raddb/mods-config/files/authorize:ro
