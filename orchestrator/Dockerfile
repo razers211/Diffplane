@@ -10,7 +10,7 @@
 # Both Go tools are built with a supported Go, and their dependencies with known CVEs are raised
 # to fixed versions (`go get`; x/net brings matching x/crypto and x/text). The upstream releases
 # stay pinned, and their whole test suites run. Raise them again when `trivy image` reports more.
-FROM --platform=$BUILDPLATFORM docker.io/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS gnetcli
+FROM --platform=$BUILDPLATFORM docker.io/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS gnetcli
 ARG TARGETOS TARGETARCH
 ARG GNETCLI_VERSION=v1.3.17
 COPY deploy/gnetcli/known-hosts.patch /tmp/known-hosts.patch
@@ -23,7 +23,7 @@ RUN git clone --quiet --depth 1 --branch ${GNETCLI_VERSION} https://github.com/a
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/gnetcli_server ./cmd/gnetcli_server
 
 # GoFlow2: the NetFlow v9 decoder the flows service runs (python -m flows). Pinned.
-FROM --platform=$BUILDPLATFORM docker.io/golang:1.27-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS goflow2
+FROM --platform=$BUILDPLATFORM docker.io/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS goflow2
 ARG TARGETOS TARGETARCH
 ARG GOFLOW2_VERSION=v2.2.3
 RUN git clone --quiet --depth 1 --branch ${GOFLOW2_VERSION} https://github.com/netsampler/goflow2 /src/goflow2 \
@@ -34,7 +34,7 @@ RUN git clone --quiet --depth 1 --branch ${GOFLOW2_VERSION} https://github.com/n
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/goflow2 ./cmd/goflow2
 
 # GUI: built once here, served by the orchestrator at /ui/.
-FROM --platform=$BUILDPLATFORM docker.io/node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS gui
+FROM --platform=$BUILDPLATFORM docker.io/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS gui
 WORKDIR /gui
 COPY gui/package.json gui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -43,7 +43,7 @@ RUN npm test && npm run build
 
 # Alpine: no util-linux, systemd, perl or the rest of Debian's base system, whose CVEs Debian had
 # not fixed. Every locked dependency installs from a musl wheel; the Go binaries are static.
-FROM docker.io/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+FROM docker.io/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 # Alpine packages with a fixed CVE the pinned base image does not have yet (trivy image); drop
 # once Dependabot brings a base digest with them.
 RUN apk upgrade --no-cache krb5-libs busybox busybox-binsh ssl_client libcrypto3 libssl3
